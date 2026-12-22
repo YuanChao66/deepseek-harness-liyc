@@ -11,10 +11,15 @@ import { DatabaseSync } from 'node:sqlite'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import {
   RISK_AGGREGATE_JOURNAL_ACTION,
+  type AdminCommandClaimResult,
+  type AdminCommandFinalize,
+  type ConfigSnapshotCommit,
+  type ConfigStorePort,
   type ExportDocument,
   type ExportOptions,
   type InboxReceiveInput,
   type InboxReceiveResult,
+  type InspectionCycleInsertResult,
   type OutboxClaimResult,
   type OutboxFailureOptions,
   type PersistencePort,
@@ -34,9 +39,12 @@ import {
   CONTRACT_SCHEMA_VERSION,
   MIGRATIONS,
   SCHEMA_V1_TABLES,
+  type AdminCommand,
+  type AdminNonce,
   type AttackEvent,
   type AttackEventLink,
   type AuditRecord,
+  type ConfigSnapshot,
   type Evidence,
   type Inbox,
   type InspectionCycle,
@@ -371,6 +379,166 @@ function mapAuditRecord(row: Row): AuditRecord {
     requestId: text(row, 'request_id'),
     configSnapshotId: textOrNull(row, 'config_snapshot_id'),
   }
+}
+
+/** Map a config_snapshot row to the domain object. */
+function mapConfigSnapshot(row: Row): ConfigSnapshot {
+  const loadedAt = text(row, 'loaded_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: loadedAt,
+    updatedAt: loadedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'config_snapshot_id'),
+    configSnapshotId: text(row, 'config_snapshot_id'),
+    version: num(row, 'version'),
+    dshConfigHash: text(row, 'dsh_config_hash'),
+    businessConfigHash: text(row, 'business_config_hash'),
+    scheduleSnapshotHash: text(row, 'schedule_snapshot_hash'),
+    credentialRefs: parseJson<ConfigSnapshot['credentialRefs']>(row.credential_refs_json),
+    loadedAt,
+    effectiveAt: text(row, 'effective_at'),
+    status: text(row, 'status') as ConfigSnapshot['status'],
+    validatedAt: text(row, 'validated_at'),
+    rolledBackFrom: textOrNull(row, 'rolled_back_from'),
+    validationErrors: parseJson<ConfigSnapshot['validationErrors']>(row.validation_errors_json),
+  }
+}
+
+/** Map an admin_command row to the domain object. */
+function mapAdminCommand(row: Row): AdminCommand {
+  const createdAt = text(row, 'created_at')
+  return {
+    schemaVersion: text(row, 'schema_version') || CONTRACT_SCHEMA_VERSION,
+    createdAt,
+    updatedAt: createdAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'command_id'),
+    commandId: text(row, 'command_id'),
+    operationType: text(row, 'operation_type') as AdminCommand['operationType'],
+    targetId: text(row, 'target_id'),
+    operator: text(row, 'operator'),
+    reason: text(row, 'reason'),
+    expectedVersion: num(row, 'expected_version'),
+    payload: parseJson<AdminCommand['payload']>(row.payload_json),
+    issuedAt: text(row, 'issued_at'),
+    nonce: text(row, 'nonce'),
+    payloadHash: text(row, 'payload_hash'),
+    authMode: text(row, 'auth_mode') as AdminCommand['authMode'],
+    signature: textOrNull(row, 'signature'),
+    keyId: textOrNull(row, 'key_id'),
+    status: text(row, 'status') as AdminCommand['status'],
+    result: parseOptionalJson<Record<string, unknown>>(row.result_json),
+    error: parseOptionalJson<NonNullable<AdminCommand['error']>>(row.error_json),
+    completedAt: textOrNull(row, 'completed_at'),
+  }
+}
+
+/** Map an admin_nonce row to the domain object. */
+function mapAdminNonce(row: Row): AdminNonce {
+  const issuedAt = text(row, 'issued_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: issuedAt,
+    updatedAt: issuedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'command_id'),
+    operator: text(row, 'operator'),
+    nonce: text(row, 'nonce'),
+    commandId: text(row, 'command_id'),
+    issuedAt,
+    expiresAt: text(row, 'expires_at'),
+  }
+}
+
+/** Insert a config_snapshot row. */
+function insertConfigSnapshotRow(db: DatabaseSync, snapshot: ConfigSnapshot): void {
+  db.prepare(
+    'INSERT INTO config_snapshot (config_snapshot_id, version, dsh_config_hash, business_config_hash, schedule_snapshot_hash, credential_refs_json, loaded_at, effective_at, status, validated_at, rolled_back_from, validation_errors_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    snapshot.configSnapshotId,
+    snapshot.version,
+    snapshot.dshConfigHash,
+    snapshot.businessConfigHash,
+    snapshot.scheduleSnapshotHash,
+    JSON.stringify(snapshot.credentialRefs),
+    snapshot.loadedAt,
+    snapshot.effectiveAt,
+    snapshot.status,
+    snapshot.validatedAt,
+    snapshot.rolledBackFrom ?? null,
+    JSON.stringify(snapshot.validationErrors),
+  )
+}
+
+/** Insert an admin_command row. */
+function insertAdminCommandRow(db: DatabaseSync, command: AdminCommand): void {
+  db.prepare(
+    'INSERT INTO admin_command (command_id, schema_version, operation_type, target_id, operator, reason, expected_version, payload_json, issued_at, nonce, payload_hash, auth_mode, signature, key_id, status, result_json, error_json, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    command.commandId,
+    command.schemaVersion,
+    command.operationType,
+    command.targetId,
+    command.operator,
+    command.reason,
+    command.expectedVersion,
+    JSON.stringify(command.payload),
+    command.issuedAt,
+    command.nonce,
+    command.payloadHash,
+    command.authMode,
+    command.signature ?? null,
+    command.keyId ?? null,
+    command.status,
+    command.result === null || command.result === undefined ? null : JSON.stringify(command.result),
+    command.error === null || command.error === undefined ? null : JSON.stringify(command.error),
+    command.createdAt,
+    command.completedAt ?? null,
+  )
+}
+
+/** Insert an admin_nonce row. */
+function insertAdminNonceRow(db: DatabaseSync, nonce: AdminNonce): void {
+  db.prepare(
+    'INSERT INTO admin_nonce (operator, nonce, command_id, issued_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(nonce.operator, nonce.nonce, nonce.commandId, nonce.issuedAt, nonce.expiresAt)
+}
+
+/** Read a config_snapshot row by id. */
+function readConfigSnapshot(db: DatabaseSync, configSnapshotId: string): ConfigSnapshot | null {
+  const row = db.prepare('SELECT * FROM config_snapshot WHERE config_snapshot_id = ?').get(configSnapshotId)
+  return row === undefined ? null : mapConfigSnapshot(toRow(row))
+}
+
+/** Read a config_snapshot row by version. */
+function readConfigSnapshotByVersion(db: DatabaseSync, version: number): ConfigSnapshot | null {
+  const row = db.prepare('SELECT * FROM config_snapshot WHERE version = ?').get(version)
+  return row === undefined ? null : mapConfigSnapshot(toRow(row))
+}
+
+/** Read the active config_snapshot row. */
+function readActiveConfigSnapshot(db: DatabaseSync): ConfigSnapshot | null {
+  const row = db.prepare("SELECT * FROM config_snapshot WHERE status = 'ACTIVE' ORDER BY version DESC LIMIT 1").get()
+  return row === undefined ? null : mapConfigSnapshot(toRow(row))
+}
+
+/** Read an admin_command row. */
+function readAdminCommand(db: DatabaseSync, commandId: string): AdminCommand | null {
+  const row = db.prepare('SELECT * FROM admin_command WHERE command_id = ?').get(commandId)
+  return row === undefined ? null : mapAdminCommand(toRow(row))
+}
+
+/** Read an admin_nonce row. */
+function readAdminNonce(db: DatabaseSync, operator: string, nonce: string): AdminNonce | null {
+  const row = db.prepare('SELECT * FROM admin_nonce WHERE operator = ? AND nonce = ?').get(operator, nonce)
+  return row === undefined ? null : mapAdminNonce(toRow(row))
+}
+
+/** Read an inspection_cycle row by idempotency key hash. */
+function readInspectionCycleByIdempotencyKey(db: DatabaseSync, idempotencyKeyHash: string): InspectionCycle | null {
+  const row = db.prepare('SELECT * FROM inspection_cycle WHERE idempotency_key_hash = ?').get(idempotencyKeyHash)
+  return row === undefined ? null : mapInspectionCycle(toRow(row))
 }
 
 /** Map a Journal audit row to its logical record. */
@@ -836,7 +1004,7 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 }
 
 /** Authoritative SQLite persistence adapter for the risk-monitor plugin. */
-export class SqlitePersistenceAdapter implements PersistencePort {
+export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePort {
   private readonly sqlitePath: string
   private readonly now: () => string
   private readonly migrations: readonly SchemaMigration[]
@@ -1513,6 +1681,144 @@ export class SqlitePersistenceAdapter implements PersistencePort {
       }
     })
   }
+
+  async listConfigSnapshots(): Promise<ConfigSnapshot[]> {
+    const rows = this.requireReader().prepare('SELECT * FROM config_snapshot ORDER BY version ASC').all()
+    return rows.map(row => mapConfigSnapshot(toRow(row)))
+  }
+
+  async getConfigSnapshot(configSnapshotId: string): Promise<ConfigSnapshot | null> {
+    return readConfigSnapshot(this.requireReader(), configSnapshotId)
+  }
+
+  async getConfigSnapshotByVersion(version: number): Promise<ConfigSnapshot | null> {
+    return readConfigSnapshotByVersion(this.requireReader(), version)
+  }
+
+  async getActiveConfigSnapshot(): Promise<ConfigSnapshot | null> {
+    return readActiveConfigSnapshot(this.requireReader())
+  }
+
+  async commitConfigSnapshot(commit: ConfigSnapshotCommit): Promise<void> {
+    await this.enqueueWrite(() => {
+      const db = this.requireDb()
+      this.withSyncTransaction(db, () => {
+        const current = readActiveConfigSnapshot(db)
+        if ((current?.version ?? null) !== commit.expectedActiveVersion) {
+          throw new HarnessError(
+            'Risk-monitor configuration snapshot version conflict',
+            'CONFLICT',
+          )
+        }
+        if (current !== null && commit.previousActiveStatus === null) {
+          throw new HarnessError('Previous active snapshot status is required', 'CONFLICT')
+        }
+        if (current === null && commit.previousActiveStatus !== null) {
+          throw new HarnessError('Previous active snapshot does not exist', 'CONFLICT')
+        }
+        if (readConfigSnapshotByVersion(db, commit.next.version) !== null) {
+          throw new HarnessError('Configuration snapshot version already exists', 'CONFLICT')
+        }
+        if (current !== null && commit.previousActiveStatus !== null) {
+          db.prepare('UPDATE config_snapshot SET status = ? WHERE config_snapshot_id = ?').run(
+            commit.previousActiveStatus,
+            current.configSnapshotId,
+          )
+        }
+        insertConfigSnapshotRow(db, commit.next)
+        insertAuditRow(db, commit.audit)
+      })
+    })
+  }
+
+  async recordConfigAudit(record: AuditRecord): Promise<void> {
+    await this.enqueueWrite(() => {
+      const db = this.requireDb()
+      this.withSyncTransaction(db, () => insertAuditRow(db, record))
+    })
+  }
+
+  async findAuditRefByRequestId(requestId: string): Promise<string | null> {
+    const row = this.requireReader()
+      .prepare('SELECT audit_id FROM audit_log WHERE request_id = ? ORDER BY at DESC, rowid DESC LIMIT 1')
+      .get(requestId)
+    return row === undefined ? null : text(toRow(row), 'audit_id')
+  }
+
+  async getAdminCommand(commandId: string): Promise<AdminCommand | null> {
+    return readAdminCommand(this.requireReader(), commandId)
+  }
+
+  async getAdminNonce(operator: string, nonce: string): Promise<AdminNonce | null> {
+    return readAdminNonce(this.requireReader(), operator, nonce)
+  }
+
+  async saveAdminCommand(command: AdminCommand): Promise<AdminCommand> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readAdminCommand(db, command.commandId)
+        if (existing !== null) return existing
+        insertAdminCommandRow(db, command)
+        return command
+      })
+    })
+  }
+
+  async claimAdminCommand(command: AdminCommand, nonce: AdminNonce): Promise<AdminCommandClaimResult> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readAdminCommand(db, command.commandId)
+        if (existing !== null) return { kind: 'EXISTING' as const, command: existing }
+        if (readAdminNonce(db, nonce.operator, nonce.nonce) !== null) {
+          throw new HarnessError('Administrator command nonce was already used', 'REPLAY_DETECTED')
+        }
+        insertAdminCommandRow(db, command)
+        insertAdminNonceRow(db, nonce)
+        return { kind: 'CLAIMED' as const, command }
+      })
+    })
+  }
+
+  async finalizeAdminCommand(update: AdminCommandFinalize): Promise<AdminCommand> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readAdminCommand(db, update.commandId)
+        if (existing === null) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+        db.prepare(
+          'UPDATE admin_command SET status = ?, result_json = ?, error_json = ?, completed_at = ? WHERE command_id = ?',
+        ).run(
+          update.status,
+          update.result === null ? null : JSON.stringify(update.result),
+          update.error === null || update.error === undefined ? null : JSON.stringify(update.error),
+          update.completedAt,
+          update.commandId,
+        )
+        const updated = readAdminCommand(db, update.commandId)
+        if (updated === null) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+        return updated
+      })
+    })
+  }
+
+  async getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): Promise<InspectionCycle | null> {
+    return readInspectionCycleByIdempotencyKey(this.requireReader(), idempotencyKeyHash)
+  }
+
+  async createInspectionCycleIfAbsent(cycle: InspectionCycle): Promise<InspectionCycleInsertResult> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readInspectionCycleByIdempotencyKey(db, cycle.idempotencyKeyHash)
+        if (existing !== null) return { cycle: existing, created: false }
+        upsertInspectionCycleRow(db, cycle)
+        return { cycle, created: true }
+      })
+    })
+  }
+
 
   private enqueueWrite<T>(action: () => T | Promise<T>): Promise<T> {
     const run = this.writeQueue.then(action)

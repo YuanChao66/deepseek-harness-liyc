@@ -1,5 +1,5 @@
 ---
-description: "Risk-monitor infrastructure adapters: directory lock, YAML business configuration, authoritative SQLite persistence with migration backup and recovery drills, deterministic scheduler, audit logging, and system clock and identifiers."
+description: "Risk-monitor infrastructure adapters: directory lock, YAML business configuration, immutable config snapshot content, authoritative SQLite persistence with migration backup and recovery drills, deterministic scheduler, audit logging, and system clock and identifiers."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` supplies the infrastructure adapters for the Host ports: a single-instance directory lock with PID and lease based stale-lock cleanup, the YAML business configuration loader and runtime configuration validator, an authoritative SQLite persistence adapter with transactional migrations, pre-migration backup, rollback, single-writer serialization, snapshot reads, risk-aggregate Journal records, task leases, cooperative cancellation, Outbox/Inbox idempotency, startup recovery coordination, export and recovery drills, a deterministic scheduler shell, a no-op administrator watcher, logging audit output, the system clock and identifier generator, and the unavailable-use-case adapter.
+`@deepseek-ai/dsh-risk-monitor-infrastructure` supplies the infrastructure adapters for the Host ports: a single-instance directory lock with PID and lease based stale-lock cleanup, the YAML business configuration loader and runtime configuration validator, an immutable config snapshot content store, an authoritative SQLite persistence adapter with transactional migrations, pre-migration backup, rollback, single-writer serialization, snapshot reads, risk-aggregate Journal records, task leases, cooperative cancellation, Outbox/Inbox idempotency, startup recovery coordination, export and recovery drills, a deterministic scheduler shell, a no-op administrator watcher, logging audit output, the system clock and identifier generator, and the unavailable-use-case adapter.
 
 ## Table of Contents
 
@@ -30,11 +30,11 @@ English | [中文](README.zh.md)
 
 ### Configuration
 
-`RuntimeConfigAdapter` validates raw Host configuration through `dshRuntimeConfigSchema`, rejecting unknown fields such as business rules. `YamlBusinessConfigAdapter` reads the YAML file at `businessConfigPath`, parses it with `js-yaml`, validates it with `businessConfigSchema`, and runs `validateBusinessConfig`; any parse, schema, or cross-reference failure throws `RiskMonitorBusinessConfigError` during startup.
+`RuntimeConfigAdapter` validates raw Host configuration through `dshRuntimeConfigSchema`, rejecting unknown fields such as business rules. `YamlBusinessConfigAdapter` reads the YAML file at `businessConfigPath`, parses it with `js-yaml`, validates it with `businessConfigSchema`, and runs `validateBusinessConfig`; any parse, schema, or cross-reference failure throws `RiskMonitorBusinessConfigError` during startup. `FileConfigSnapshotContentAdapter` stores each immutable business configuration sidecar at `dataDir/config-snapshots/<sha256(snapshotId)>.json`: the first write creates the file exclusively, an identical rewrite is idempotent, a differing rewrite raises `RISK_MONITOR_CONFIG_SNAPSHOT_CONFLICT`, and reads revalidate the stored configuration with `businessConfigSchema` and `validateBusinessConfig`.
 
 ### SQLite persistence
 
-`SqlitePersistenceAdapter` (also exported as the compatibility alias `SqliteBootstrapStorageAdapter`) opens the SQLite file with `node:sqlite` in WAL mode and serializes every write through one connection. `openAndMigrate` checks `schema_migration` versions and checksums, creates a `VACUUM INTO` backup before applying pending migrations to an existing database, runs pending migrations in one transaction with index rebuild (`REINDEX`) and integrity and foreign-key verification, and rolls back while preserving the original database when a migration fails. `restore` reads the unfinished work summary without changing database state. `rebuildIndexes` runs `REINDEX`, and `coordinateRecovery` then coordinates the reported work in one transaction: RUNNING tasks become UNKNOWN with leases cleared, PROCESSING Outbox rows become UNKNOWN, RECEIVED Inbox rows stay available for idempotent processing, and RUNNING inspection cycles become UNKNOWN; every coordination step writes an audit record. The adapter also implements task lease claim, heartbeat, expiry, and owner-checked release; cooperative `TASK_CANCEL` requests and worker checkpoints; Outbox claim, retry, UNKNOWN, and SENT transitions; Inbox deduplication and processing; pinned snapshot reads; JSON/JSONL export from one read transaction in rowid order; and WAL checkpoint on `flushOutbox`.
+`SqlitePersistenceAdapter` (also exported as the compatibility alias `SqliteBootstrapStorageAdapter`) opens the SQLite file with `node:sqlite` in WAL mode and serializes every write through one connection. `openAndMigrate` checks `schema_migration` versions and checksums, creates a `VACUUM INTO` backup before applying pending migrations to an existing database, runs pending migrations in one transaction with index rebuild (`REINDEX`) and integrity and foreign-key verification, and rolls back while preserving the original database when a migration fails. `restore` reads the unfinished work summary without changing database state. `rebuildIndexes` runs `REINDEX`, and `coordinateRecovery` then coordinates the reported work in one transaction: RUNNING tasks become UNKNOWN with leases cleared, PROCESSING Outbox rows become UNKNOWN, RECEIVED Inbox rows stay available for idempotent processing, and RUNNING inspection cycles become UNKNOWN; every coordination step writes an audit record. The adapter also implements task lease claim, heartbeat, expiry, and owner-checked release; cooperative `TASK_CANCEL` requests and worker checkpoints; Outbox claim, retry, UNKNOWN, and SENT transitions; Inbox deduplication and processing; pinned snapshot reads; JSON/JSONL export from one read transaction in rowid order; and WAL checkpoint on `flushOutbox`. As a `ConfigStorePort` it persists immutable configuration snapshots, performs compare-and-set activation and rollback transitions with the audit record in one transaction, rejects a commit whose `previousActiveStatus` does not match the observed active snapshot or whose version already exists, stores administrator commands and nonces with idempotency and replay checks, and looks up or inserts inspection cycles by idempotency key.
 
 ### Export and recovery drill
 
@@ -62,7 +62,8 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 | `src/directory-lock.ts` | `DirectoryLockAdapter` with lease heartbeat and stale-lock cleanup |
 | `src/runtime-config.ts` | `RuntimeConfigAdapter` validating Host configuration |
 | `src/business-config.ts` | `YamlBusinessConfigAdapter` loading and validating business YAML |
-| `src/persistence.ts` | `SqlitePersistenceAdapter`: migrations, backup and rollback, transactions, leases, Outbox/Inbox, recovery coordination, export |
+| `src/config-snapshot-content.ts` | `FileConfigSnapshotContentAdapter` storing immutable configuration snapshot sidecars |
+| `src/persistence.ts` | `SqlitePersistenceAdapter`: migrations, backup and rollback, transactions, leases, Outbox/Inbox, recovery coordination, export, configuration snapshots and administrator commands |
 | `src/storage.ts` | Compatibility re-export of the persistence adapter as `SqliteBootstrapStorageAdapter` |
 | `src/export.ts` | JSON/JSONL export with deterministic hash and `VACUUM INTO` backups |
 | `src/recovery-drill.ts` | Backup restore and post-migration integrity drill |
@@ -95,7 +96,7 @@ The adapters own filesystem and process work only; they import the application p
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-P2 replaces the bootstrap storage with the authoritative persistence adapter while keeping the P1 `StoragePort` lifecycle and plugin tests intact. The tests in `tests/` use temporary directories to exercise real lock files, real YAML files, real SQLite databases, crash copies, migration failures, lease expiry, Outbox/Inbox idempotency, snapshot isolation, and the export and recovery-drill helpers.
+P2 replaces the bootstrap storage with the authoritative persistence adapter while keeping the P1 `StoragePort` lifecycle and plugin tests intact. P3 adds immutable configuration snapshot sidecars and the configuration store methods on the persistence adapter. The tests in `tests/` use temporary directories to exercise real lock files, real YAML files, real SQLite databases, crash copies, migration failures, lease expiry, Outbox/Inbox idempotency, snapshot isolation, configuration snapshot persistence, and the export and recovery-drill helpers.
 
 </details>
 
@@ -105,6 +106,6 @@ P2 replaces the bootstrap storage with the authoritative persistence adapter whi
 ## Known Limitations and Deferred Work
 
 - V1 persistence provides pre-migration backups and the recovery drill only; it does not provide full backups, high availability, or point-in-time recovery.
-- Configuration snapshots, hot reload, and rollback belong to P3; credential resolution belongs to P4; PII-aware audit and logging belong to P5; the administrator command watcher belongs to P6.
+- Credential resolution belongs to P4; PII-aware audit and logging belong to P5; the administrator command watcher transport belongs to P6. Configuration snapshot persistence and the configuration store are implemented here; the configuration service and rollback policy live in the application package.
 - Retention jobs that archive or delete expired records are deferred; the business YAML carries the retention periods and the Host configuration introduces no additional threshold.
 - `DeterministicSchedulerAdapter` performs no scheduled collection, and `UnavailableToolUseCaseAdapter` answers every business tool with a structured `INTERNAL_ERROR` until the business use cases exist.

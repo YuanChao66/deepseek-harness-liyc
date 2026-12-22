@@ -1,8 +1,12 @@
 /** Runtime wiring of the Host plugin around explicit lifecycle ports. */
 import type { Context } from '@deepseek-ai/cordis'
 import { errorMessage } from '@deepseek-ai/dsh-error'
-import type { DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
+  AdminCommandService,
+  ConfigService,
+  InMemoryConfigSnapshotContentPort,
+  InMemoryConfigStore,
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
   RiskMonitorConfigError,
@@ -11,6 +15,8 @@ import {
   type AuditPort,
   type BusinessConfigPort,
   type ClockPort,
+  type ConfigSnapshotContentPort,
+  type ConfigStorePort,
   type DirectoryLockPort,
   type IdGeneratorPort,
   type LifecycleState,
@@ -25,6 +31,7 @@ import {
   type ToolUseCasePort,
 } from '@deepseek-ai/dsh-risk-monitor-application'
 import {
+  FileConfigSnapshotContentAdapter,
   DeterministicSchedulerAdapter,
   DirectoryLockAdapter,
   LoggingAuditAdapter,
@@ -87,6 +94,10 @@ export class RiskMonitorRuntime {
   readonly toolService: ToolService
   /** Lifecycle orchestrator driving ordered startup and shutdown. */
   readonly orchestrator: LifecycleOrchestrator
+  /** Configuration service owning snapshots, reload, rollback, and work bindings. */
+  readonly configService: ConfigService
+  /** Administrator command handler for CONFIG_RELOAD and CONFIG_ROLLBACK. */
+  readonly adminCommands: AdminCommandService
   private readonly persistenceHandle: { current: PersistencePort | null }
 
   /**
@@ -95,17 +106,23 @@ export class RiskMonitorRuntime {
    * @param toolService - tool invocation service.
    * @param orchestrator - lifecycle orchestrator.
    * @param persistenceHandle - mutable holder for the lazily constructed persistence adapter.
+   * @param configService - configuration service bound to the runtime.
+   * @param adminCommands - administrator command handler bound to the runtime.
    */
   constructor(
     readiness: ReadinessPort,
     toolService: ToolService,
     orchestrator: LifecycleOrchestrator,
     persistenceHandle: { current: PersistencePort | null } = { current: null },
+    configService: ConfigService,
+    adminCommands: AdminCommandService,
   ) {
     this.readiness = readiness
     this.toolService = toolService
     this.orchestrator = orchestrator
     this.persistenceHandle = persistenceHandle
+    this.configService = configService
+    this.adminCommands = adminCommands
   }
 
   /** Current lifecycle state. */
@@ -127,6 +144,14 @@ export class RiskMonitorRuntime {
   get transactions(): PersistenceTransactionCoordinator | null {
     const persistence = this.persistence
     return persistence === null ? null : new PersistenceTransactionCoordinator(persistence)
+  }
+
+  /**
+   * Read the currently active configuration snapshot.
+   * @returns the active configuration snapshot, or null before activation.
+   */
+  async getActiveSnapshot(): Promise<ConfigSnapshot | null> {
+    return this.configService.getActiveSnapshot()
   }
 
   /**
@@ -174,7 +199,16 @@ export function createRiskMonitorRuntime(
   const readiness: ReadinessPort = overrides.readiness ?? new ReadinessGate()
   const audit: AuditPort = overrides.audit ?? new LoggingAuditAdapter(logger)
   const useCases: ToolUseCasePort = overrides.toolUseCases ?? new UnavailableToolUseCaseAdapter()
-  const toolService = new ToolService({ readiness, useCases, audit, clock, idGenerator, logger })
+  let configService: ConfigService | null = null
+  const toolService = new ToolService({
+    readiness,
+    useCases,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
+  })
 
   const configPort: RuntimeConfigPort = {
     async resolve(raw: unknown): Promise<DshRuntimeConfig> {
@@ -182,16 +216,6 @@ export function createRiskMonitorRuntime(
       const resolved = await adapter.resolve(raw)
       resolvedConfig = resolved
       return resolved
-    },
-  }
-
-  let businessConfigAdapter: BusinessConfigPort | null = overrides.businessConfig ?? null
-  const businessConfigPort: BusinessConfigPort = {
-    async loadAndValidate() {
-      if (businessConfigAdapter === null) {
-        businessConfigAdapter = new YamlBusinessConfigAdapter(requireConfig().businessConfigPath)
-      }
-      return businessConfigAdapter.loadAndValidate()
     },
   }
 
@@ -214,6 +238,68 @@ export function createRiskMonitorRuntime(
   const persistenceHandle: { current: PersistencePort | null } = {
     current: overrides.persistence ?? (storageAdapter instanceof SqlitePersistenceAdapter ? storageAdapter : null),
   }
+  const memoryStore = new InMemoryConfigStore()
+  const resolveStore = (): ConfigStorePort => {
+    const current = persistenceHandle.current
+    return current instanceof SqlitePersistenceAdapter ? current : memoryStore
+  }
+  const dynamicStore: ConfigStorePort = {
+    listConfigSnapshots: () => resolveStore().listConfigSnapshots(),
+    getConfigSnapshot: configSnapshotId => resolveStore().getConfigSnapshot(configSnapshotId),
+    getConfigSnapshotByVersion: version => resolveStore().getConfigSnapshotByVersion(version),
+    getActiveConfigSnapshot: () => resolveStore().getActiveConfigSnapshot(),
+    commitConfigSnapshot: commit => resolveStore().commitConfigSnapshot(commit),
+    recordConfigAudit: record => resolveStore().recordConfigAudit(record),
+    findAuditRefByRequestId: requestId => resolveStore().findAuditRefByRequestId(requestId),
+    getAdminCommand: commandId => resolveStore().getAdminCommand(commandId),
+    getAdminNonce: (operator, nonce) => resolveStore().getAdminNonce(operator, nonce),
+    saveAdminCommand: command => resolveStore().saveAdminCommand(command),
+    claimAdminCommand: (command, nonce) => resolveStore().claimAdminCommand(command, nonce),
+    finalizeAdminCommand: update => resolveStore().finalizeAdminCommand(update),
+    getInspectionCycleByIdempotencyKey: hash => resolveStore().getInspectionCycleByIdempotencyKey(hash),
+    createInspectionCycleIfAbsent: cycle => resolveStore().createInspectionCycleIfAbsent(cycle),
+  }
+  const memoryContent = new InMemoryConfigSnapshotContentPort()
+  let fileContent: FileConfigSnapshotContentAdapter | null = null
+  const usesFileContent = (): boolean => persistenceHandle.current instanceof SqlitePersistenceAdapter
+    || (overrides.storage === undefined && overrides.persistence === undefined)
+  const resolveContent = (): ConfigSnapshotContentPort => {
+    if (!usesFileContent()) return memoryContent
+    if (fileContent === null) fileContent = new FileConfigSnapshotContentAdapter(requireConfig().dataDir)
+    return fileContent
+  }
+  const dynamicContent: ConfigSnapshotContentPort = {
+    write: (configSnapshotId, config) => resolveContent().write(configSnapshotId, config),
+    read: configSnapshotId => resolveContent().read(configSnapshotId),
+  }
+  const loader: BusinessConfigPort = overrides.businessConfig ?? {
+    async loadAndValidate() {
+      return new YamlBusinessConfigAdapter(requireConfig().businessConfigPath).loadAndValidate()
+    },
+  }
+  const service = new ConfigService({
+    loader,
+    content: dynamicContent,
+    runtimeConfig: () => resolvedConfig,
+    store: dynamicStore,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+  })
+  configService = service
+  const businessConfigPort: BusinessConfigPort = {
+    loadAndValidate: () => service.loadAndValidate(),
+  }
+  const adminCommands = new AdminCommandService({
+    configService: service,
+    store: dynamicStore,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    runtimeConfig: () => resolvedConfig,
+  })
   const storagePort: StoragePort = {
     async openAndMigrate() {
       if (storageAdapter === null) {
@@ -222,6 +308,7 @@ export function createRiskMonitorRuntime(
         persistenceHandle.current = adapter
       }
       await storageAdapter.openAndMigrate()
+      await service.activateInitialSnapshot()
     },
     async restore() {
       if (storageAdapter === null) {
@@ -291,7 +378,7 @@ export function createRiskMonitorRuntime(
     idGenerator,
   }, options.onStep === undefined ? {} : { onStep: options.onStep })
 
-  return new RiskMonitorRuntime(readiness, toolService, orchestrator, persistenceHandle)
+  return new RiskMonitorRuntime(readiness, toolService, orchestrator, persistenceHandle, service, adminCommands)
 }
 
 /**

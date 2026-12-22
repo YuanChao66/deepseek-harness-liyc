@@ -1,5 +1,5 @@
 ---
-description: "risk-monitor-host Cordis Host plugin: validated runtime configuration, lifecycle orchestration with authoritative SQLite persistence, and registration of the eleven risk-monitor business tools."
+description: "risk-monitor-host Cordis Host plugin: validated runtime configuration, lifecycle orchestration with authoritative SQLite persistence, configuration snapshots and reload handlers, and registration of the eleven risk-monitor business tools."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-plugin` is the profile-level `risk-monitor-host` Cordis function plugin. It validates its DSH runtime configuration, runs the lifecycle through the application layer (business configuration validation, single-instance directory lock, authoritative SQLite persistence and recovery, deterministic scheduler start, tool registration, administrator watcher start, readiness), and registers the eleven risk-monitor business tools through `ctx.tools.register`. Its cleanup effect stops the runtime on unload or HMR and releases tools, lock, watcher, scheduler, and storage handles. It creates no MCP server, private tool registry, or administrator Agent tool.
+`@deepseek-ai/dsh-risk-monitor-plugin` is the profile-level `risk-monitor-host` Cordis function plugin. It validates its DSH runtime configuration, runs the lifecycle through the application layer (business configuration validation and snapshot activation, single-instance directory lock, authoritative SQLite persistence and recovery, deterministic scheduler start, tool registration, administrator watcher start, readiness), exposes the configuration service and administrator command handler, and registers the eleven risk-monitor business tools through `ctx.tools.register`. Its cleanup effect stops the runtime on unload or HMR and releases tools, lock, watcher, scheduler, and storage handles. It creates no MCP server, private tool registry, or administrator Agent tool.
 
 ## Table of Contents
 
@@ -33,6 +33,10 @@ The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`,
 
 `apply` creates the runtime from `runtime.ts`, starts it, and registers one `ctx.effect` cleanup that awaits `runtime.stop()`. Startup follows the fixed port sequence `config.resolve`, `businessConfig.loadAndValidate`, `lock.acquire`, `storage.openAndMigrate`, `storage.restore`, `storage.rebuildIndexes`, `storage.coordinateRecovery`, `scheduler.start`, `tools.registerAll`, `admin.start`, `readiness.markReady`. Shutdown marks the runtime not ready and follows `scheduler.stopAcceptingSchedules`, `scheduler.stopClaimingTasks`, `scheduler.drainInFlightOrReleaseLeases`, `storage.flushOutbox`, `tools.unregisterAll`, `admin.stop`, `storage.close`, `lock.release`. The default storage is the authoritative `SqlitePersistenceAdapter`: `openAndMigrate` verifies and migrates the schema with a pre-migration backup, `restore` reads unfinished work, `rebuildIndexes` rebuilds indexes, and `coordinateRecovery` coordinates RUNNING/UNKNOWN tasks, pending Outbox rows, RECEIVED Inbox rows, and RUNNING inspection cycles before tools are registered. After storage initialization, `runtime.persistence` exposes the live `PersistencePort` and `runtime.transactions` exposes a `PersistenceTransactionCoordinator` bound to it. A second instance on the same data directory writes a `SYSTEM` audit record and fails to start; tools are registered only after recovery completes, so no business tool is visible before readiness.
 
+### Configuration snapshots and administrator commands
+
+`runtime.configService` loads and validates the business YAML, activates the initial immutable snapshot after storage opens, handles atomic `reload` and `rollback` with compare-and-set on the active version, and pins snapshots for new work through `bindNewWork` and `resolveBinding`. A validation failure during startup stops the plugin; during reload it logs a warning, writes a `REJECTED` audit record, and retains the active snapshot. The default Host composition stores snapshot sidecar content under `dataDir/config-snapshots` and records snapshot, audit, and administrator command rows in SQLite. `runtime.adminCommands` handles `CONFIG_RELOAD` and `CONFIG_ROLLBACK` through the frozen `admin_command` contract and fails closed with an audited `AUTHORIZATION_ERROR` when the administrator runtime configuration is unavailable; signature verification, ACL enforcement, and the directory watcher transport belong to P6. Tool envelopes and their audit records carry the active `configSnapshotId` from `runtime.configService`. Snapshot content reads verify the stored hash, and rollback revalidates credential references when `CredentialReferencePort` is wired; P3 does not wire a resolver, and P4 supplies it.
+
 ### Tool registration
 
 `ToolRegistrar` calls `ctx.tools.register` for each of the eleven `TOOL_NAMES`, stores each disposer, and releases all of them in `unregisterAll`. Tool handlers validate input through the frozen tool input schemas, return the unified envelope, and record an audit entry for every call; before readiness the tool service returns `PLUGIN_NOT_READY` with a `REJECTED` audit record. The administrator channel is not registered as an Agent tool.
@@ -49,7 +53,7 @@ The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`,
 |---|---|
 | `src/index.ts` | Function plugin entry: `name`, `inject`, `Config`, `apply` |
 | `src/config.ts` | Schemastery `Config` schema for the DSH runtime fields |
-| `src/runtime.ts` | Default adapter composition, authoritative persistence handle, and lifecycle runtime |
+| `src/runtime.ts` | Default adapter composition, configuration service and administrator command handler, authoritative persistence handle, and lifecycle runtime |
 | `src/tool-registrar.ts` | `ToolRegistrar` over `ctx.tools.register` |
 | `src/tool-definitions.ts` | Eleven `ToolDefinition` objects mapped to the contracts input schemas |
 | `src/readiness.ts` | `ReadinessGate` used by the tool service |
@@ -79,7 +83,7 @@ The entry exports only the Cordis plugin protocol symbols; internal helpers stay
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-`tests/composition.host.spec.ts` loads the plugin through the real Cordis Loader and Include plugins with the real tools stack, verifying registration, disable and re-enable through `entry.update`, and single-instance behavior. `tests/runtime.spec.ts`, `tests/tool-registrar.spec.ts`, and `tests/config.spec.ts` cover lifecycle order, tool registration and cleanup, configuration boundaries, and the P2 persistence handle. Persistence behavior and crash recovery are covered by the infrastructure package tests.
+`tests/composition.host.spec.ts` loads the plugin through the real Cordis Loader and Include plugins with the real tools stack, verifying registration, disable and re-enable through `entry.update`, and single-instance behavior. `tests/runtime.spec.ts`, `tests/tool-registrar.spec.ts`, and `tests/config.spec.ts` cover lifecycle order, tool registration and cleanup, configuration boundaries, and the P2 persistence handle. `tests/config-runtime.integration.spec.ts` covers invalid startup configuration, rejected reloads retaining the active snapshot, administrator reload and rollback commands, snapshot-pinned cycles and tasks, concurrent switch atomicity, and secret-free audit records. Persistence behavior and crash recovery are covered by the infrastructure package tests.
 
 </details>
 
@@ -96,6 +100,6 @@ None; this package neither assembles nor sends model requests.
 
 ## Known Limitations and Deferred Work
 
-- The plugin ships the lifecycle and P2 authoritative persistence; business use cases for the eleven tools are not implemented, and tool calls return a structured `INTERNAL_ERROR` until the business workflow tickets replace the default use-case adapter.
-- Configuration snapshots and hot reload (P3), credential resolution (P4), audit and PII handling (P5), and the administrator command watcher (P6) are injected through the application ports in later tickets. V1 persistence provides pre-migration backups and a recovery drill, not full backup, high availability, or point-in-time recovery.
+- The plugin ships the lifecycle, P2 authoritative persistence, and the P3 configuration snapshot and administrator command handlers; business use cases for the eleven tools are not implemented, and tool calls return a structured `INTERNAL_ERROR` until the business workflow tickets replace the default use-case adapter.
+- Credential resolution (P4), audit and PII handling (P5), and the administrator command watcher transport with signature verification and ACL enforcement (P6) are injected through the application ports in later tickets. V1 persistence provides pre-migration backups and a recovery drill, not full backup, high availability, or point-in-time recovery.
 - The sample `config/samples/cordis.patch.yml` uses test-only paths and is not production configuration; real business configuration is validated from `businessConfigPath` at startup.

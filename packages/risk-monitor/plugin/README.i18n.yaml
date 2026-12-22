@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/plugin/README.md
 /:
-  en: b0398045ed25572b
-  zh: ee0b5395e7fa22a7
+  en: c61ba68015de8226
+  zh: 44cb587367ed8962
 /deepseek-ai-dsh-risk-monitor-plugin:
   en: 2fca4f63e5fec805
   zh: 6d67c56c15c7b62f
 /deepseek-ai-dsh-risk-monitor-plugin/summary:
-  en: 8a527cbe936dfa9a
-  zh: 2aa484cb9ddccc1c
+  en: e1017826ae5e7dcb
+  zh: d7ee5a2bde819dd8
 /deepseek-ai-dsh-risk-monitor-plugin/table-of-contents:
   en: 07f3642294ee905d
   zh: 7b63a592fc032c27
@@ -23,18 +23,21 @@
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/lifecycle:
   en: 1fbbf22bbe0ebd06
   zh: 80ae3c03f311b3a1
+/deepseek-ai-dsh-risk-monitor-plugin/use-this-package/configuration-snapshots-and-administrator-commands:
+  en: 261cab1d30250e1b
+  zh: 9e9ebd6acd492a2e
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/tool-registration:
   en: 2ccac6c13e73722b
   zh: b599bc8b8ad0f4d5
 /deepseek-ai-dsh-risk-monitor-plugin/understand-the-implementation:
-  en: 6272dde6d4b4522f
-  zh: 5b56b95560f5088a
+  en: ec2c011e978870ca
+  zh: a9bb9a88e50c673d
 /deepseek-ai-dsh-risk-monitor-plugin/further-exploration:
   en: 96082feea01b4894
   zh: 9bcdbff140b1c222
 /deepseek-ai-dsh-risk-monitor-plugin/dev-note:
-  en: 29f7a3a4a25e9a95
-  zh: 07e730192dcd31bd
+  en: 4a8628f174a611de
+  zh: 222b630e682aba39
 /deepseek-ai-dsh-risk-monitor-plugin/model-experience:
   en: c2e87b47e4dfafd0
   zh: c2e87b47e4dfafd0
@@ -42,5 +45,5 @@
   en: 4f912e6f343086de
   zh: e8722697ed916fd0
 /deepseek-ai-dsh-risk-monitor-plugin/known-limitations-and-deferred-work:
-  en: 8b27e4056dfcd2e1
-  zh: fad8f6e3183950b9
+  en: 5e3353c726f5a305
+  zh: 13751c6aca0abee1

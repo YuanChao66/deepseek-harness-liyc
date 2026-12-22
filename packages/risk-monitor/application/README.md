@@ -1,5 +1,5 @@
 ---
-description: "Risk-monitor Host lifecycle orchestration, service and persistence ports, risk-aggregate transaction coordinator, tool invocation service, audit record builder, and structured lifecycle errors."
+description: "Risk-monitor Host lifecycle orchestration, service and persistence ports, configuration snapshot and reload service, administrator command service, risk-aggregate transaction coordinator, tool invocation service, audit record builder, and structured lifecycle errors."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the persistence transaction coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator for the documented startup and shutdown sequences through explicit ports, the ports implemented by the Host plugin and infrastructure adapters, the configuration service that validates, snapshots, switches, and rolls back business configuration, the administrator command service for `CONFIG_RELOAD` and `CONFIG_ROLLBACK`, the inspection-cycle snapshot binding service, the persistence coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against frozen contracts and writes audit records, and structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -36,9 +36,21 @@ English | [中文](README.zh.md)
 
 `PersistenceTransactionCoordinator.commitRiskAggregate` writes one `RiskEvent`, its `RiskCycle`, transitions, Evidence versions, attack events and links, Outbox rows, and a Journal logical record stored as a reserved `audit_log` row inside one SQLite transaction. The coordinator validates aggregate ownership before writing and returns an identical previously committed aggregate as a replay without duplicating rows; `verifyJournal` checks unique, contiguous Journal versions backed by persisted risk events.
 
+### Configuration snapshots and hot reload
+
+`ConfigService` loads business configuration through `BusinessConfigPort`, validates it with the frozen schema and cross-reference checks, computes canonical SHA-256 hashes for the DSH runtime configuration, business configuration, and schedule, and stores an immutable `ConfigSnapshot` row plus sidecar content through `ConfigSnapshotContentPort`. `activateInitialSnapshot` reuses an identical active snapshot or creates version 1 after storage opens. `reload` validates the new configuration, retains the active snapshot with a warning and a `REJECTED` audit record when validation fails, compares `expectedVersion` atomically in the configuration store, marks the previous active snapshot `SUPERSEDED`, and inserts the new active snapshot and audit record in one transaction. `rollback` validates the target snapshot's stored content and credential references, then creates a new active version with `rolledBackFrom` set to the previous active snapshot; the target row stays unchanged and the previous active row becomes `ROLLED_BACK`. `bindNewWork` and `resolveBinding` pin the active snapshot for newly created tasks and cycles. Every content read re-reads the sidecar and compares its canonical hash with the snapshot row, so missing or tampered content fails with `CONFIG_SNAPSHOT_CONTENT_INVALID` instead of serving cached data. Optional `CredentialReferencePort` validation reports missing credential references; P4 supplies the runtime resolver, so the default Host composition validates only YAML and schema references.
+
+### Administrator commands
+
+`AdminCommandService.handle` validates an `admin_command` envelope and payload hash, returns the stored result for an identical `commandId` and payload, rejects a conflicting payload with `IDEMPOTENCY_CONFLICT`, checks `allowedCommands` and `authMode`, rejects replayed nonces, claims the command and nonce atomically, dispatches `CONFIG_RELOAD` or `CONFIG_ROLLBACK` to `ConfigService`, and finalizes the command status, result, error, and audit reference. When the administrator runtime configuration is unavailable, the handler fails closed with `AUTHORIZATION_ERROR` and records a `REJECTED` audit entry; malformed envelopes are also audited before the error is thrown. Signature verification and ACL enforcement belong to the P6 administrator transport.
+
+### Inspection cycle snapshot binding
+
+`InspectionCycleBindingService.bindWindow` computes the `inspection_cycle` idempotency key from `scheduleId`, `windowStart`, and `windowEnd`. An existing cycle for that key is returned unchanged with its original snapshot; a new window binds the current active snapshot and creates a `PENDING` cycle with the snapshot id and schedule hash. The C9 scheduler invokes this service; the service itself starts no timers.
+
 ### Tool service
 
-`ToolService.invoke` returns the unified tool envelope. Before the runtime is ready it returns a `PLUGIN_NOT_READY` error envelope and writes a `REJECTED` audit record; after readiness it validates input and output through the contracts package and delegates the single use case to `ToolUseCasePort`. `buildAuditRecord` fills the frozen `AuditRecord` fields, and `RiskMonitorConfigError`, `RiskMonitorBusinessConfigError`, `RiskMonitorLockConflictError`, and `RiskMonitorLifecycleError` extend `HarnessError`.
+`ToolService.invoke` returns the unified tool envelope. Before the runtime is ready it returns a `PLUGIN_NOT_READY` error envelope and writes a `REJECTED` audit record; after readiness it validates input and output through the contracts package and delegates the single use case to `ToolUseCasePort`. `buildAuditRecord` fills the frozen `AuditRecord` fields, including optional before/after state for configuration changes, and `RiskMonitorConfigError`, `RiskMonitorBusinessConfigError`, `RiskMonitorLockConflictError`, and `RiskMonitorLifecycleError` extend `HarnessError`. The optional `configSnapshotIdProvider` records the active snapshot id on tool envelopes and audit records.
 
 -----
 
@@ -51,6 +63,10 @@ English | [中文](README.zh.md)
 | File | Responsibility |
 |---|---|
 | `src/ports.ts` | Lifecycle step constants and every Host port interface |
+| `src/config-service.ts` | `ConfigService`: business configuration validation, immutable snapshots, atomic reload, rollback, and snapshot binding |
+| `src/config-store.ts` | `ConfigStorePort` and in-memory configuration, administrator command, and cycle stores |
+| `src/admin-commands.ts` | `AdminCommandService` for `CONFIG_RELOAD` and `CONFIG_ROLLBACK` |
+| `src/inspection-cycle-binding.ts` | `InspectionCycleBindingService` fixing snapshots by cycle window idempotency key |
 | `src/persistence.ts` | `PersistencePort`, Journal and lease types, and `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` startup, shutdown, rollback, and state machine |
 | `src/tool-service.ts` | Tool envelope construction, readiness gate, input/output validation, audit and use-case delegation |
@@ -80,7 +96,7 @@ The orchestrator knows only the ports; it never imports infrastructure code. The
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together. P2 adds the persistence port and coordinator without changing the lifecycle order; the infrastructure package supplies the SQLite implementation.
+The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together. P2 adds the persistence port and coordinator without changing the lifecycle order; the infrastructure package supplies the SQLite implementation. P3 adds the configuration snapshot, administrator command, and cycle binding services without adding lifecycle steps; the Host plugin calls `activateInitialSnapshot` after storage opens.
 
 </details>
 
@@ -90,4 +106,6 @@ The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 0
 ## Known Limitations and Deferred Work
 
 - The tool service still delegates business use cases to `ToolUseCasePort`, and the default adapter returns a structured `INTERNAL_ERROR` until the business workflow tickets implement them.
-- Authoritative persistence is implemented by the infrastructure package; configuration snapshots and hot reload, credential resolution, audit and PII handling, retention jobs, and the administrator command channel belong to later tickets and are injected through the ports.
+- Credential resolution belongs to P4: `ConfigService` validates credential references only when a `CredentialReferencePort` is supplied, and the default Host composition does not resolve secret values.
+- Rule evaluation belongs to R3, scheduled cycle execution to C9, and administrator command transport, signature verification, and ACL enforcement to P6; this package supplies the configuration and command handlers only.
+- Authoritative persistence is implemented by the infrastructure package; audit and PII handling and retention jobs belong to later tickets and are injected through the ports.

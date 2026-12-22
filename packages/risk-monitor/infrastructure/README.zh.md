@@ -1,5 +1,5 @@
 ---
-description: "risk-monitor 基础设施适配器：目录锁、YAML 业务配置、带迁移前备份与恢复演练的权威 SQLite 持久化、确定性调度器、审计日志与系统时钟和标识符。"
+description: "risk-monitor 基础设施适配器：目录锁、YAML 业务配置、不可变配置快照内容、带迁移前备份与恢复演练的权威 SQLite 持久化、确定性调度器、审计日志与系统时钟和标识符。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供基础设施适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、带事务迁移、迁移前备份、回滚、单写者串行化、快照读、风险聚合 Journal 记录、任务租约、协作取消、Outbox/Inbox 幂等、启动恢复协调、导出与恢复演练的权威 SQLite 持久化适配器、确定性调度器外壳、空操作管理员 watcher、日志审计输出、系统时钟与标识符生成器，以及未实现用例适配器。
+`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供基础设施适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照内容存储、带事务迁移、迁移前备份、回滚、单写者串行化、快照读、风险聚合 Journal 记录、任务租约、协作取消、Outbox/Inbox 幂等、启动恢复协调、导出与恢复演练的权威 SQLite 持久化适配器、确定性调度器外壳、空操作管理员 watcher、日志审计输出、系统时钟与标识符生成器，以及未实现用例适配器。
 
 ## 目录
 
@@ -30,11 +30,11 @@ kind: "package-reference"
 
 ### 配置
 
-`RuntimeConfigAdapter` 通过 `dshRuntimeConfigSchema` 校验原始 Host 配置，拒绝业务规则等未知字段。`YamlBusinessConfigAdapter` 读取 `businessConfigPath` 指向的 YAML 文件，用 `js-yaml` 解析，用 `businessConfigSchema` 校验并运行 `validateBusinessConfig`；任何解析、模式或交叉引用失败都会在启动期间抛出 `RiskMonitorBusinessConfigError`。
+`RuntimeConfigAdapter` 通过 `dshRuntimeConfigSchema` 校验原始 Host 配置，拒绝业务规则等未知字段。`YamlBusinessConfigAdapter` 读取 `businessConfigPath` 指向的 YAML 文件，用 `js-yaml` 解析，用 `businessConfigSchema` 校验并运行 `validateBusinessConfig`；任何解析、模式或交叉引用失败都会在启动期间抛出 `RiskMonitorBusinessConfigError`。`FileConfigSnapshotContentAdapter` 把每个不可变业务配置旁路文件保存在 `dataDir/config-snapshots/<sha256(snapshotId)>.json`：首次写入以独占方式创建文件，相同内容重写是幂等的，不同内容重写抛出 `RISK_MONITOR_CONFIG_SNAPSHOT_CONFLICT`，读取时用 `businessConfigSchema` 与 `validateBusinessConfig` 重新校验保存的配置。
 
 ### SQLite 持久化
 
-`SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。
+`SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。作为 `ConfigStorePort`，它持久化不可变配置快照，在同一事务中执行带审计记录的比较并交换激活与回滚状态转换，拒绝 `previousActiveStatus` 与观察到的活动快照不一致或版本已存在的提交，存储带幂等与重放检查的管理员命令与 nonce，并按幂等键查询或插入巡检周期。
 
 ### 导出与恢复演练
 
@@ -62,7 +62,8 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 | `src/directory-lock.ts` | 带租约心跳与陈旧锁清理的 `DirectoryLockAdapter` |
 | `src/runtime-config.ts` | 校验 Host 配置的 `RuntimeConfigAdapter` |
 | `src/business-config.ts` | 加载并校验业务 YAML 的 `YamlBusinessConfigAdapter` |
-| `src/persistence.ts` | `SqlitePersistenceAdapter`：迁移、备份与回滚、事务、租约、Outbox/Inbox、恢复协调与导出 |
+| `src/config-snapshot-content.ts` | 保存不可变配置快照旁路文件的 `FileConfigSnapshotContentAdapter` |
+| `src/persistence.ts` | `SqlitePersistenceAdapter`：迁移、备份与回滚、事务、租约、Outbox/Inbox、恢复协调、导出、配置快照与管理员命令 |
 | `src/storage.ts` | 以 `SqliteBootstrapStorageAdapter` 兼容再导出持久化适配器 |
 | `src/export.ts` | 带确定性哈希的 JSON/JSONL 导出与 `VACUUM INTO` 备份 |
 | `src/recovery-drill.ts` | 备份恢复与迁移后完整性演练 |
@@ -95,7 +96,7 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StoragePort` 生命周期与插件测试不变。`tests/` 中的测试使用临时目录验证真实锁文件、真实 YAML 文件、真实 SQLite 数据库、崩溃副本、迁移失败、租约过期、Outbox/Inbox 幂等、快照隔离，以及导出与恢复演练辅助函数。
+P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StoragePort` 生命周期与插件测试不变。P3 加入不可变配置快照旁路文件与持久化适配器上的配置存储方法。`tests/` 中的测试使用临时目录验证真实锁文件、真实 YAML 文件、真实 SQLite 数据库、崩溃副本、迁移失败、租约过期、Outbox/Inbox 幂等、快照隔离、配置快照持久化，以及导出与恢复演练辅助函数。
 
 </details>
 
@@ -105,6 +106,6 @@ P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StorageP
 ## 已知限制与后续工作
 
 - V1 持久化只提供迁移前备份与恢复演练，不提供全量备份、高可用或时间点恢复。
-- 配置快照、热更新与回滚属于 P3；凭证解析属于 P4；PII 感知的审计与日志属于 P5；管理员命令 watcher 属于 P6。
+- 凭证解析属于 P4；PII 感知的审计与日志属于 P5；管理员命令 watcher 传输属于 P6。配置快照持久化与配置存储在此实现；配置服务与回滚策略位于应用包。
 - 归档或删除到期记录的保留任务暂缓；保留周期由业务 YAML 承载，Host 配置不引入额外阈值。
 - `DeterministicSchedulerAdapter` 不执行定时采集，`UnavailableToolUseCaseAdapter` 在业务用例实现前对每个业务工具返回结构化 `INTERNAL_ERROR`。

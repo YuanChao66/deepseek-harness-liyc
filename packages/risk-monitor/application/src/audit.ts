@@ -26,6 +26,10 @@ export interface AuditRecordInput {
   requestId: string
   /** Config snapshot identifier, when known. */
   configSnapshotId?: string | null
+  /** Structured state before the action, when known. */
+  beforeState?: Record<string, unknown> | null
+  /** Structured state after the action, when known. */
+  afterState?: Record<string, unknown> | null
 }
 
 /**
@@ -51,6 +55,8 @@ export function buildAuditRecord(input: AuditRecordInput): AuditRecord {
     traceId: input.traceId,
     requestId: input.requestId,
     configSnapshotId: input.configSnapshotId ?? null,
+    beforeState: input.beforeState ?? null,
+    afterState: input.afterState ?? null,
   }
   return auditRecordSchema.parse(record)
 }

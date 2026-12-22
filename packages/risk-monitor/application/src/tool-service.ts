@@ -61,6 +61,8 @@ export interface ToolServiceDeps {
   readonly idGenerator: IdGeneratorPort
   /** Structured logger. */
   readonly logger: LoggerPort
+  /** Resolves the active configuration snapshot identifier for envelopes and audit records. */
+  readonly configSnapshotIdProvider?: () => string | null
 }
 
 /**
@@ -172,7 +174,7 @@ export class ToolService {
           auditRef: auditId,
           idempotencyKeyHash: null,
           reused: false,
-          configSnapshotId: null,
+          configSnapshotId: this.currentConfigSnapshotId(),
           warnings: [...(result.warnings ?? [])],
         },
       })
@@ -215,6 +217,7 @@ export class ToolService {
     objectRefs: readonly ObjectRef[]
   }): Promise<string> {
     const auditId = this.deps.idGenerator.nextId('audit')
+    const configSnapshotId = this.currentConfigSnapshotId()
     try {
       const record = buildAuditRecord({
         auditId,
@@ -227,7 +230,7 @@ export class ToolService {
         at: input.at,
         traceId: input.traceId,
         requestId: input.requestId,
-        configSnapshotId: null,
+        configSnapshotId,
       })
       await this.deps.audit.write(record)
     } catch (error) {
@@ -250,6 +253,7 @@ export class ToolService {
     field: string | null
     details: Record<string, unknown> | null
   }): ToolEnvelope {
+    const configSnapshotId = this.currentConfigSnapshotId()
     return toolEnvelopeSchema.parse({
       ok: false,
       data: null,
@@ -267,10 +271,14 @@ export class ToolService {
         auditRef: input.auditId,
         idempotencyKeyHash: null,
         reused: false,
-        configSnapshotId: null,
+        configSnapshotId,
         warnings: [],
       },
     })
+  }
+
+  private currentConfigSnapshotId(): string | null {
+    return this.deps.configSnapshotIdProvider?.() ?? null
   }
 }
 

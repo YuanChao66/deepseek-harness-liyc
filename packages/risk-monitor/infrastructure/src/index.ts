@@ -1,5 +1,6 @@
 export * from './runtime-config.ts'
 export * from './business-config.ts'
+export * from './config-snapshot-content.ts'
 export * from './directory-lock.ts'
 export * from './persistence.ts'
 export * from './export.ts'
