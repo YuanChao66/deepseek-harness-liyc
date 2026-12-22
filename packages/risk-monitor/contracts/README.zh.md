@@ -44,7 +44,7 @@ kind: "package-reference"
 
 ### 配置
 
-`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。
+`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。可选的 `lateData` 策略设置迟到 `threshold` 与 `recalcVersionRetention` 数量（默认 2）。
 
 ### 持久化
 

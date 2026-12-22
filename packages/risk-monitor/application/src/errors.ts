@@ -105,3 +105,28 @@ export class RiskMonitorLifecycleError extends HarnessError {
     this.failures = failures
   }
 }
+
+/** Structured failure code for event standardization, lifecycle, and storage. */
+export type RiskMonitorEventErrorCode =
+  | 'RISK_MONITOR_EVENT_INVALID'
+  | 'RISK_MONITOR_EVENT_IMMUTABLE'
+  | 'RISK_MONITOR_EVENT_TRANSITION'
+  | 'RISK_MONITOR_EVENT_NOT_FOUND'
+  | 'RISK_MONITOR_IDEMPOTENCY_CONFLICT'
+
+/** An event failed validation, an illegal transition, immutability, or idempotency checks. */
+export class RiskMonitorEventError extends HarnessError {
+  /** Structured event failure code. */
+  readonly eventCode: RiskMonitorEventErrorCode
+
+  /**
+   * Create an event error.
+   * @param message - human-readable message.
+   * @param eventCode - structured failure code.
+   * @param options - optional error options.
+   */
+  constructor(message: string, eventCode: RiskMonitorEventErrorCode, options?: ErrorOptions) {
+    super(message, eventCode, options)
+    this.eventCode = eventCode
+  }
+}

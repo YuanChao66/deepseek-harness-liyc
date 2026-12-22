@@ -283,6 +283,27 @@ describe('business config', () => {
     expect(businessConfigSchema.safeParse({ ...businessConfig, admin: {} }).success).toBe(false)
   })
 
+  it('accepts an optional late-data policy and defaults version retention to two', () => {
+    const withoutLateData = businessConfigSchema.parse(businessConfig)
+    expect(withoutLateData.lateData).toBeUndefined()
+    const withThreshold = businessConfigSchema.parse({
+      ...businessConfig,
+      lateData: { threshold: '1h' },
+    })
+    expect(withThreshold.lateData).toEqual({ threshold: '1h', recalcVersionRetention: 2 })
+    const explicit = businessConfigSchema.parse({
+      ...businessConfig,
+      lateData: { threshold: '30m', recalcVersionRetention: 3 },
+    })
+    expect(explicit.lateData).toEqual({ threshold: '30m', recalcVersionRetention: 3 })
+  })
+
+  it('rejects an invalid late-data threshold or retention limit', () => {
+    expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '0m' } }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', recalcVersionRetention: 0 } }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', extra: true } }).success).toBe(false)
+  })
+
   it('rejects invalid scoring bands and proposal catalogs', () => {
     expect(
       validateScoringConfig({

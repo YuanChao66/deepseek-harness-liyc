@@ -9,8 +9,8 @@
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: 0c6c7a1866148e6b
-  zh: 01d311d492503b95
+  en: 0de6c858534dfd84
+  zh: 500af63fa00c86cf
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -27,11 +27,14 @@
   en: 2c1ce82c2576e604
   zh: 911130295d271d1d
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/tool-service:
-  en: 19ea94c7c0fcfe15
-  zh: 350c28bbba1f814d
+  en: ca7199c0347f366f
+  zh: eae01537ab12cd20
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/event-standardization-and-lifecycle:
+  en: 4c1091299e5a4058
+  zh: 3362b0dae204511b
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 5bb5d427dff3134a
-  zh: 960f39139473f4f7
+  en: 2cac710254bd77fb
+  zh: cfb3c0cfe0a5b7ec
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
@@ -39,5 +42,5 @@
   en: 88527ee8ef03bb43
   zh: 0bc1c2f772c2d500
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: 207122f6a8e096fc
-  zh: 342bdf938091a0b9
+  en: 4dd2579f8cc9c44c
+  zh: 3f2c2c8fef555c04

@@ -32,17 +32,24 @@ import {
 } from '@deepseek-ai/dsh-risk-monitor-application'
 import {
   CONTRACT_SCHEMA_VERSION,
+  EVENT_TRANSITIONS,
   MIGRATIONS,
   SCHEMA_V1_TABLES,
+  applyTransition,
+  canonicalizeJson,
+  eventLifecycleSchema,
+  eventSchema,
   type AttackEvent,
   type AttackEventLink,
   type AuditRecord,
   type Evidence,
+  type EventLifecycle,
   type Inbox,
   type InspectionCycle,
   type Outbox,
   type RiskCycle,
   type RiskEvent,
+  type RiskMonitorEvent,
   type SchemaMigration,
   type Task,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
@@ -382,6 +389,99 @@ function mapJournalRow(row: Row): RiskAggregateJournalRecord {
   return after.journal
 }
 
+/** Map an event row to the contract Event record; derived common fields follow the frozen schema v1 projection. */
+function mapEvent(row: Row): RiskMonitorEvent {
+  const base: Record<string, unknown> = {
+    schemaVersion: text(row, 'schema_version'),
+    createdAt: text(row, 'ingested_at'),
+    updatedAt: text(row, 'ingested_at'),
+    piiLevel: 'NONE',
+    auditRef: text(row, 'lifecycle_ref'),
+    eventId: text(row, 'event_id'),
+    sourceId: text(row, 'source_id'),
+    sourceType: text(row, 'source_type'),
+    eventType: text(row, 'event_type'),
+    subjectType: text(row, 'subject_type'),
+    subjectId: text(row, 'subject_id'),
+    eventTime: text(row, 'event_time'),
+    collectedAt: text(row, 'collected_at'),
+    ingestedAt: text(row, 'ingested_at'),
+    traceId: textOrNull(row, 'trace_id'),
+    correlationId: textOrNull(row, 'correlation_id'),
+    payloadHash: text(row, 'payload_hash'),
+    sourceReference: parseJson<unknown>(row.source_reference_json),
+    sourceVersion: textOrNull(row, 'source_version'),
+    idempotencyKey: text(row, 'idempotency_key'),
+    idempotencyKeyHash: text(row, 'idempotency_key_hash'),
+    quality: parseJson<unknown>(row.quality_json),
+    status: text(row, 'status'),
+    statusReason: textOrNull(row, 'status_reason'),
+    lifecycleRef: text(row, 'lifecycle_ref'),
+    supersedesEventId: textOrNull(row, 'supersedes_event_id'),
+    supersededByEventId: textOrNull(row, 'superseded_by_event_id'),
+    payload: parseJson<unknown>(row.payload_json),
+  }
+  const producer = textOrNull(row, 'producer')
+  if (producer !== null) base.producer = producer
+  const tags = parseOptionalJson<unknown>(row.tags_json)
+  if (tags !== null) base.tags = tags
+  const parsed = eventSchema.safeParse(base)
+  if (!parsed.success) {
+    throw new HarnessError(
+      `Invalid event row ${text(row, 'event_id')}: ${parsed.error.issues.map(issue => `${issue.path.join('.') || '$'}: ${issue.message}`).join('; ')}`,
+      'RISK_MONITOR_STORAGE_ERROR',
+    )
+  }
+  return parsed.data
+}
+
+/** Map an event_lifecycle row to the contract lifecycle record. */
+function mapEventLifecycle(row: Row): EventLifecycle {
+  const startedAt = textOrNull(row, 'started_at')
+  const finishedAt = textOrNull(row, 'finished_at')
+  const base: Record<string, unknown> = {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: startedAt ?? finishedAt ?? '',
+    updatedAt: finishedAt ?? startedAt ?? '',
+    piiLevel: 'NONE',
+    auditRef: text(row, 'lifecycle_id'),
+    eventId: text(row, 'event_id'),
+    status: text(row, 'status'),
+    reason: textOrNull(row, 'reason'),
+    attempt: num(row, 'attempt'),
+    startedAt,
+    finishedAt,
+    nextRetryAt: textOrNull(row, 'next_retry_at'),
+    lastError: parseOptionalJson<unknown>(row.last_error_json),
+  }
+  const parsed = eventLifecycleSchema.safeParse(base)
+  if (!parsed.success) {
+    throw new HarnessError(
+      `Invalid event lifecycle row ${text(row, 'lifecycle_id')}: ${parsed.error.issues.map(issue => `${issue.path.join('.') || '$'}: ${issue.message}`).join('; ')}`,
+      'RISK_MONITOR_STORAGE_ERROR',
+    )
+  }
+  return parsed.data
+}
+
+/** Immutable event fields used for in-place mutation detection. */
+function immutableEventFields(event: RiskMonitorEvent): Record<string, unknown> {
+  const record: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(event)) {
+    if (key === 'status' || key === 'statusReason' || key === 'supersededByEventId') continue
+    if (value !== undefined) record[key] = value
+  }
+  return record
+}
+
+/** Map a target Event status pair to the transition event that permits it. */
+function eventTransitionForStatus(from: RiskMonitorEvent['status'], to: RiskMonitorEvent['status']): 'ACCEPT' | 'REJECT' | 'SUPERSEDE' | null {
+  if (from === 'ACCEPTED' && to === 'SUPERSEDED') return 'SUPERSEDE'
+  if (from === 'QUARANTINED' && to === 'ACCEPTED') return 'ACCEPT'
+  if (from === 'QUARANTINED' && to === 'REJECTED') return 'REJECT'
+  return null
+}
+
 /** Compute a lowercase SHA-256 hex digest. */
 function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex')
@@ -560,6 +660,105 @@ function insertAuditRow(db: DatabaseSync, record: AuditRecord): void {
   )
 }
 
+/** Insert an event row, or apply a legal status transition to an existing immutable event. */
+function upsertEventRow(db: DatabaseSync, event: RiskMonitorEvent): void {
+  const existingRow = db.prepare('SELECT * FROM event WHERE event_id = ?').get(event.eventId)
+  if (existingRow !== undefined) {
+    const existing = mapEvent(toRow(existingRow))
+    if (canonicalizeJson(immutableEventFields(existing)) !== canonicalizeJson(immutableEventFields(event))) {
+      throw new HarnessError(
+        `Event ${event.eventId} is immutable; only status transitions and supersede links may change`,
+        'RISK_MONITOR_EVENT_IMMUTABLE',
+      )
+    }
+    if (existing.status === event.status) {
+      if (existing.statusReason !== event.statusReason || existing.supersededByEventId !== event.supersededByEventId) {
+        throw new HarnessError(
+          `Event ${event.eventId} is immutable; status reason and supersede link require a status transition`,
+          'RISK_MONITOR_EVENT_IMMUTABLE',
+        )
+      }
+      return
+    }
+    const transitionEvent = eventTransitionForStatus(existing.status, event.status)
+    if (transitionEvent === null) {
+      throw new HarnessError(
+        `Event ${event.eventId} cannot transition from ${existing.status} to ${event.status}`,
+        'RISK_MONITOR_EVENT_TRANSITION',
+      )
+    }
+    const transition = applyTransition(EVENT_TRANSITIONS, existing.status, transitionEvent)
+    if (!transition.ok) {
+      throw new HarnessError(`Event ${event.eventId}: ${transition.message}`, 'RISK_MONITOR_EVENT_TRANSITION')
+    }
+    if (event.status === 'SUPERSEDED' && (event.supersededByEventId === null || event.supersededByEventId === undefined)) {
+      throw new HarnessError(`Event ${event.eventId} requires supersededByEventId when superseded`, 'RISK_MONITOR_EVENT_IMMUTABLE')
+    }
+    db.prepare('UPDATE event SET status = ?, status_reason = ?, superseded_by_event_id = ? WHERE event_id = ?').run(
+      event.status,
+      nullable(event.statusReason),
+      nullable(event.supersededByEventId),
+      event.eventId,
+    )
+    return
+  }
+  const hashConflict = db.prepare('SELECT event_id FROM event WHERE idempotency_key_hash = ?').get(event.idempotencyKeyHash)
+  if (hashConflict !== undefined) {
+    throw new HarnessError(
+      `Idempotency key hash ${event.idempotencyKeyHash} is already bound to event ${text(toRow(hashConflict), 'event_id')}`,
+      'RISK_MONITOR_IDEMPOTENCY_CONFLICT',
+    )
+  }
+  db.prepare(
+    'INSERT INTO event (event_id, schema_version, source_id, source_type, event_type, subject_type, subject_id, event_time, collected_at, ingested_at, producer, trace_id, correlation_id, tags_json, payload_json, payload_hash, source_reference_json, source_version, idempotency_key, idempotency_key_hash, quality_json, status, status_reason, lifecycle_ref, supersedes_event_id, superseded_by_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    event.eventId,
+    event.schemaVersion,
+    event.sourceId,
+    event.sourceType,
+    event.eventType,
+    event.subjectType,
+    event.subjectId,
+    event.eventTime,
+    event.collectedAt,
+    event.ingestedAt,
+    nullable(event.producer),
+    nullable(event.traceId),
+    nullable(event.correlationId),
+    event.tags === undefined ? null : JSON.stringify(event.tags),
+    JSON.stringify(event.payload),
+    event.payloadHash,
+    JSON.stringify(event.sourceReference),
+    nullable(event.sourceVersion),
+    event.idempotencyKey,
+    event.idempotencyKeyHash,
+    JSON.stringify(event.quality),
+    event.status,
+    nullable(event.statusReason),
+    event.lifecycleRef,
+    nullable(event.supersedesEventId),
+    nullable(event.supersededByEventId),
+  )
+}
+
+/** Insert or update an event_lifecycle row keyed by its auditRef. */
+function upsertEventLifecycleRow(db: DatabaseSync, lifecycle: EventLifecycle): void {
+  db.prepare(
+    'INSERT INTO event_lifecycle (lifecycle_id, event_id, status, reason, attempt, started_at, finished_at, next_retry_at, last_error_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(lifecycle_id) DO UPDATE SET event_id = excluded.event_id, status = excluded.status, reason = excluded.reason, attempt = excluded.attempt, started_at = excluded.started_at, finished_at = excluded.finished_at, next_retry_at = excluded.next_retry_at, last_error_json = excluded.last_error_json',
+  ).run(
+    lifecycle.auditRef,
+    lifecycle.eventId,
+    lifecycle.status,
+    nullable(lifecycle.reason),
+    lifecycle.attempt,
+    nullable(lifecycle.startedAt),
+    nullable(lifecycle.finishedAt),
+    nullable(lifecycle.nextRetryAt),
+    lifecycle.lastError === undefined || lifecycle.lastError === null ? null : JSON.stringify(lifecycle.lastError),
+  )
+}
+
 /** Insert or update a task row. */
 function upsertTaskRow(db: DatabaseSync, task: Task): void {
   db.prepare(
@@ -683,6 +882,36 @@ function readAuditRecords(db: DatabaseSync, action?: string): AuditRecord[] {
   return rows.map(row => mapAuditRecord(toRow(row)))
 }
 
+/** Read an event from a database handle. */
+function readEvent(db: DatabaseSync, eventId: string): RiskMonitorEvent | null {
+  const row = db.prepare('SELECT * FROM event WHERE event_id = ?').get(eventId)
+  return row === undefined ? null : mapEvent(toRow(row))
+}
+
+/** Read an event by canonical idempotency key hash. */
+function readEventByIdempotencyKeyHash(db: DatabaseSync, idempotencyKeyHash: string): RiskMonitorEvent | null {
+  const row = db.prepare('SELECT * FROM event WHERE idempotency_key_hash = ?').get(idempotencyKeyHash)
+  return row === undefined ? null : mapEvent(toRow(row))
+}
+
+/** List events for one source in event-time order. */
+function listEventsBySource(db: DatabaseSync, sourceId: string): RiskMonitorEvent[] {
+  const rows = db.prepare('SELECT * FROM event WHERE source_id = ? ORDER BY event_time, event_id').all(sourceId)
+  return rows.map(row => mapEvent(toRow(row)))
+}
+
+/** Read an event lifecycle record by lifecycle id. */
+function readEventLifecycle(db: DatabaseSync, lifecycleId: string): EventLifecycle | null {
+  const row = db.prepare('SELECT * FROM event_lifecycle WHERE lifecycle_id = ?').get(lifecycleId)
+  return row === undefined ? null : mapEventLifecycle(toRow(row))
+}
+
+/** List lifecycle records for an event in start order. */
+function readEventLifecycles(db: DatabaseSync, eventId: string): EventLifecycle[] {
+  const rows = db.prepare('SELECT * FROM event_lifecycle WHERE event_id = ? ORDER BY started_at, lifecycle_id').all(eventId)
+  return rows.map(row => mapEventLifecycle(toRow(row)))
+}
+
 /** Build a recovery or lease audit record. */
 function makeSystemAudit(
   action: string,
@@ -788,6 +1017,38 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
   putInspectionCycle(cycle: InspectionCycle): void {
     upsertInspectionCycleRow(this.db, cycle)
   }
+
+  getEvent(eventId: string): RiskMonitorEvent | null {
+    return readEvent(this.db, eventId)
+  }
+
+  getEventByIdempotencyKeyHash(idempotencyKeyHash: string): RiskMonitorEvent | null {
+    return readEventByIdempotencyKeyHash(this.db, idempotencyKeyHash)
+  }
+
+  listEventsBySource(sourceId: string): RiskMonitorEvent[] {
+    return listEventsBySource(this.db, sourceId)
+  }
+
+  putEvent(event: RiskMonitorEvent): void {
+    upsertEventRow(this.db, event)
+  }
+
+  getEventLifecycle(lifecycleId: string): EventLifecycle | null {
+    return readEventLifecycle(this.db, lifecycleId)
+  }
+
+  listEventLifecycles(eventId: string): EventLifecycle[] {
+    return readEventLifecycles(this.db, eventId)
+  }
+
+  putEventLifecycle(lifecycle: EventLifecycle): void {
+    upsertEventLifecycleRow(this.db, lifecycle)
+  }
+
+  listAuditRecords(action?: string): AuditRecord[] {
+    return readAuditRecords(this.db, action)
+  }
 }
 
 /** Snapshot reader implementation over a read-only SQLite connection. */
@@ -832,6 +1093,22 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   listAuditRecords(action?: string): AuditRecord[] {
     return readAuditRecords(this.db, action)
+  }
+
+  getEvent(eventId: string): RiskMonitorEvent | null {
+    return readEvent(this.db, eventId)
+  }
+
+  getEventByIdempotencyKeyHash(idempotencyKeyHash: string): RiskMonitorEvent | null {
+    return readEventByIdempotencyKeyHash(this.db, idempotencyKeyHash)
+  }
+
+  listEventsBySource(sourceId: string): RiskMonitorEvent[] {
+    return listEventsBySource(this.db, sourceId)
+  }
+
+  listEventLifecycles(eventId: string): EventLifecycle[] {
+    return readEventLifecycles(this.db, eventId)
   }
 }
 
@@ -1072,6 +1349,29 @@ export class SqlitePersistenceAdapter implements PersistencePort {
   async listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]> {
     const rows = this.requireReader().prepare('SELECT * FROM risk_cycle_transition WHERE risk_cycle_id = ? ORDER BY occurred_at, transition_id').all(riskCycleId)
     return rows.map(row => mapTransition(toRow(row)))
+  }
+
+  async getEvent(eventId: string): Promise<RiskMonitorEvent | null> {
+    return readEvent(this.requireReader(), eventId)
+  }
+
+  async getEventByIdempotencyKeyHash(idempotencyKeyHash: string): Promise<RiskMonitorEvent | null> {
+    return readEventByIdempotencyKeyHash(this.requireReader(), idempotencyKeyHash)
+  }
+
+  async listEventsBySource(sourceId: string): Promise<RiskMonitorEvent[]> {
+    return listEventsBySource(this.requireReader(), sourceId)
+  }
+
+  async putEvent(event: RiskMonitorEvent): Promise<void> {
+    await this.enqueueWrite(() => {
+      const db = this.requireDb()
+      this.withSyncTransaction(db, () => upsertEventRow(db, event))
+    })
+  }
+
+  async listEventLifecycles(eventId: string): Promise<EventLifecycle[]> {
+    return readEventLifecycles(this.requireReader(), eventId)
   }
 
   async getTask(taskId: string): Promise<Task | null> {

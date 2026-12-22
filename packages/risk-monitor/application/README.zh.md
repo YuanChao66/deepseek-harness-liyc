@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把采集事件标准化并持久化、版本化与处置的事件标准化辅助函数与事件生命周期服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -40,6 +40,10 @@ kind: "package-reference"
 
 `ToolService.invoke` 返回统一工具信封。运行时未就绪时返回 `PLUGIN_NOT_READY` 错误信封并写入 `REJECTED` 审计记录；就绪后通过 contracts 包校验输入与输出，并把单个用例委托给 `ToolUseCasePort`。`buildAuditRecord` 填充冻结的 `AuditRecord` 字段，`RiskMonitorConfigError`、`RiskMonitorBusinessConfigError`、`RiskMonitorLockConflictError` 与 `RiskMonitorLifecycleError` 均继承 `HarnessError`。
 
+### 事件标准化与生命周期
+
+`events.ts` 把墙钟与带偏移时间戳规范化为 UTC，按半开窗口计算业务时段，构造五类事件 DTO 载荷，在不改写原始时间戳的前提下标记时间顺序偏差，按数据源、表、主键与源版本生成幂等键，并把映射后的源数据行与系统指标样本标准化为 `Event` 记录，其 `DataQuality` 独立于采集状态与事件状态。`EventLifecycleService` 在单个持久化事务内接收 Event：拒绝原地修改，把完全相同的重放作为 `DUPLICATE` 返回且不新增行，在源版本变化时创建新 Event 版本并把此前已接受的版本标记为 `SUPERSEDED`，保留 `QUARANTINED` 事件等待 `ACCEPT` 或 `REJECT` 处置，并执行迟到数据策略：阈值内记录递增的重算版本并保留配置的历史数量，超过阈值则丢弃事件、写审计记录并调用告警接收器。`PersistencePort`、`PersistenceWriteTransaction` 与 `PersistenceSnapshotReader` 提供 Event、EventLifecycle 与审计记录的读写；`RiskMonitorEventError` 携带事件错误码。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -56,6 +60,8 @@ kind: "package-reference"
 | `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、审计与用例委托 |
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类与锁持有者元数据 |
+| `src/events.ts` | 时间戳规范化、事件 DTO 构造、映射行与指标标准化、幂等、状态与生命周期转换、迟到数据判定 |
+| `src/event-lifecycle.ts` | `EventLifecycleService` 接收、版本化、替代、隔离处置、迟到重算与丢弃告警以及审计记录 |
 | `src/index.ts` | 公共再导出 |
 
 编排器只认识端口，从不导入基础设施代码。协调器负责原子的风险聚合写入与 Journal 记录，但把 SQLite 细节留给持久化端口。工具处理只做参数校验、就绪判断、幂等哈希记录、审计与单个用例调用；业务规则留在领域层。
@@ -91,3 +97,4 @@ kind: "package-reference"
 
 - 工具服务仍把业务用例委托给 `ToolUseCasePort`，在业务工作流票实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
 - 权威持久化由基础设施包实现；配置快照与热更新、凭证解析、审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
+- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。迟到重算记录为带版本的审计请求；实际指标重算版本属于 R1。

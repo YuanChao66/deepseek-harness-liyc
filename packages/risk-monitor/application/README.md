@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the persistence transaction coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the persistence transaction coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, the event standardization helpers and event lifecycle service that persist, version, and resolve collected events, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -40,6 +40,10 @@ English | [中文](README.zh.md)
 
 `ToolService.invoke` returns the unified tool envelope. Before the runtime is ready it returns a `PLUGIN_NOT_READY` error envelope and writes a `REJECTED` audit record; after readiness it validates input and output through the contracts package and delegates the single use case to `ToolUseCasePort`. `buildAuditRecord` fills the frozen `AuditRecord` fields, and `RiskMonitorConfigError`, `RiskMonitorBusinessConfigError`, `RiskMonitorLockConflictError`, and `RiskMonitorLifecycleError` extend `HarnessError`.
 
+### Event standardization and lifecycle
+
+`events.ts` normalizes wall-clock and offset timestamps to UTC, evaluates half-open business windows, builds the five event DTO payloads, marks timestamp ordering deviations without rewriting original timestamps, derives idempotency keys over source, table, primary key, and source version, and standardizes mapped source rows and system metric samples into `Event` records whose `DataQuality` is independent of collection and event status. `EventLifecycleService` ingests an Event inside one persistence transaction: it rejects in-place mutation, returns identical replays as `DUPLICATE` without a new row, creates a new Event version and marks the previous accepted version `SUPERSEDED` when the source version changes, keeps `QUARANTINED` events for `ACCEPT` or `REJECT` resolution, and applies the late-data policy: within the threshold it records a sequential recalculation version and retains the configured history, and beyond the threshold it drops the event, writes an audit record, and calls the alert sink. `PersistencePort`, `PersistenceWriteTransaction`, and `PersistenceSnapshotReader` expose Event, EventLifecycle, and audit reads and writes; `RiskMonitorEventError` carries the event error codes.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -56,6 +60,8 @@ English | [中文](README.zh.md)
 | `src/tool-service.ts` | Tool envelope construction, readiness gate, input/output validation, audit and use-case delegation |
 | `src/audit.ts` | `AuditRecord` construction for tool and lifecycle events |
 | `src/errors.ts` | Structured `HarnessError` subclasses and lock-owner metadata |
+| `src/events.ts` | Timestamp normalization, event DTO construction, mapped-row and metric standardization, idempotency, status and lifecycle transitions, late-data assessment |
+| `src/event-lifecycle.ts` | `EventLifecycleService` ingestion, versioning, supersession, quarantine resolution, late-data recalculation and drop alerts, and audit records |
 | `src/index.ts` | Public re-exports |
 
 The orchestrator knows only the ports; it never imports infrastructure code. The coordinator owns the atomic risk-aggregate write and Journal record but leaves SQLite details to the persistence port. Tool handlers do argument validation, readiness, idempotency-hash recording, audit, and a single use-case call; business rules stay in the domain layer.
@@ -91,3 +97,4 @@ The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 0
 
 - The tool service still delegates business use cases to `ToolUseCasePort`, and the default adapter returns a structured `INTERNAL_ERROR` until the business workflow tickets implement them.
 - Authoritative persistence is implemented by the infrastructure package; configuration snapshots and hot reload, credential resolution, audit and PII handling, retention jobs, and the administrator command channel belong to later tickets and are injected through the ports.
+- The frozen schema v1 `event` and `event_lifecycle` tables do not store `piiLevel`, `auditRef`, `configSnapshotId`, or `sourceVersions`; read-back derives `piiLevel` as `NONE`, `auditRef` from the lifecycle reference, and `createdAt`/`updatedAt` from `ingestedAt`. Tokenized payload values and their `TOKENIZED` classification exist only in memory. Late-data recalculation is recorded as versioned audit requests; actual metric recalculation versions belong to R1.

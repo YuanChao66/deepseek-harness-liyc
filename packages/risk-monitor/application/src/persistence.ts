@@ -11,11 +11,13 @@ import {
   type AttackEventLink,
   type AuditRecord,
   type Evidence,
+  type EventLifecycle,
   type Inbox,
   type InspectionCycle,
   type Outbox,
   type RiskCycle,
   type RiskEvent,
+  type RiskMonitorEvent,
   type Task,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import type { StoragePort } from './ports.ts'
@@ -151,6 +153,22 @@ export interface PersistenceWriteTransaction {
   getInspectionCycle(cycleId: string): InspectionCycle | null
   /** Insert or update an inspection cycle. */
   putInspectionCycle(cycle: InspectionCycle): void
+  /** Read an event inside the transaction. */
+  getEvent(eventId: string): RiskMonitorEvent | null
+  /** Read an event by its canonical idempotency key hash. */
+  getEventByIdempotencyKeyHash(idempotencyKeyHash: string): RiskMonitorEvent | null
+  /** List events for one source in event-time order. */
+  listEventsBySource(sourceId: string): RiskMonitorEvent[]
+  /** Insert an event, or apply a legal status transition to an existing event; any other change throws. */
+  putEvent(event: RiskMonitorEvent): void
+  /** Read an event lifecycle record by its lifecycle id. */
+  getEventLifecycle(lifecycleId: string): EventLifecycle | null
+  /** List lifecycle records for an event. */
+  listEventLifecycles(eventId: string): EventLifecycle[]
+  /** Insert or update an event lifecycle record. */
+  putEventLifecycle(lifecycle: EventLifecycle): void
+  /** Read audit records in insertion order, optionally filtered by action. */
+  listAuditRecords(action?: string): AuditRecord[]
 }
 
 /** Read-only snapshot view pinned to a consistent SQLite read transaction. */
@@ -173,6 +191,14 @@ export interface PersistenceSnapshotReader {
   listJournalRecords(aggregateId?: string): RiskAggregateJournalRecord[]
   /** Read audit records, optionally filtered by action. */
   listAuditRecords(action?: string): AuditRecord[]
+  /** Read an event from the snapshot. */
+  getEvent(eventId: string): RiskMonitorEvent | null
+  /** Read an event by its canonical idempotency key hash from the snapshot. */
+  getEventByIdempotencyKeyHash(idempotencyKeyHash: string): RiskMonitorEvent | null
+  /** List events for one source from the snapshot. */
+  listEventsBySource(sourceId: string): RiskMonitorEvent[]
+  /** List lifecycle records for an event from the snapshot. */
+  listEventLifecycles(eventId: string): EventLifecycle[]
 }
 
 /** Lease claim request for one queued task. */
@@ -332,6 +358,16 @@ export interface PersistencePort extends StoragePort {
   markInboxFailed(inboxId: string, processedAt?: string): Promise<Inbox>
   /** Read audit records in insertion order, optionally filtered by action. */
   listAuditRecords(action?: string): Promise<AuditRecord[]>
+  /** Read an event. */
+  getEvent(eventId: string): Promise<RiskMonitorEvent | null>
+  /** Read an event by its canonical idempotency key hash. */
+  getEventByIdempotencyKeyHash(idempotencyKeyHash: string): Promise<RiskMonitorEvent | null>
+  /** List events for one source in event-time order. */
+  listEventsBySource(sourceId: string): Promise<RiskMonitorEvent[]>
+  /** Insert an event, or apply a legal status transition; any other change is rejected. */
+  putEvent(event: RiskMonitorEvent): Promise<void>
+  /** List lifecycle records for an event in start order. */
+  listEventLifecycles(eventId: string): Promise<EventLifecycle[]>
   /** Replay logical Journal records in commit order. */
   replayJournal(): Promise<RiskAggregateJournalRecord[]>
   /** Claim a queued task with a lease. */
