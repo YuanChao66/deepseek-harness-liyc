@@ -1,0 +1,35 @@
+# Sample DSH runtime configuration for the risk-monitor Host plugin.
+# Every value is a test sample; production deployment values remain TBD.
+# Business rules, thresholds, metric formulas, source SQL, and schedule windows
+# belong in the business YAML referenced by businessConfigPath, never here.
+- insert:
+    - id: risk-monitor
+      name: '@deepseek-ai/dsh-risk-monitor-plugin'
+      config:
+        enabled: true
+        dataDir: ./data/risk-monitor
+        sqlitePath: ./data/risk-monitor/risk-monitor.sqlite
+        businessConfigPath: ./packages/risk-monitor/contracts/config/samples/business-config.yaml
+        scheduler:
+          enabled: true
+        admin:
+          authMode: SIGNATURE
+          commandDir: ./data/risk-monitor/admin/commands
+          acl: risk-monitor-admins
+          allowedCommands:
+            - PROPOSAL_REVIEW_RECORD
+            - RISK_CYCLE_CLOSE
+            - RISK_CYCLE_REOPEN
+            - RISK_CYCLE_OBSERVE_START
+            - UNKNOWN_RESOLVE
+            - CYCLE_CATCHUP
+            - TASK_CANCEL
+            - CONFIG_RELOAD
+            - CONFIG_ROLLBACK
+          signingKeyRef: credential-ref/admin-signing-key
+          clockSkewSeconds: 300
+          nonceTtlSeconds: 600
+        notification:
+          agentTarget:
+            sessionId: session-risk-monitor-notify
+        logLevel: INFO

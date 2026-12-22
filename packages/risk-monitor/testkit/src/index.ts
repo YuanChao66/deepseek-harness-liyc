@@ -1,0 +1,348 @@
+import { RiskMonitorLockConflictError } from '@deepseek-ai/dsh-risk-monitor-application'
+import type {
+  AdminWatcherPort,
+  AuditPort,
+  BusinessConfigPort,
+  ClockPort,
+  DirectoryLockPort,
+  IdGeneratorPort,
+  LifecyclePorts,
+  LoggerPort,
+  ReadinessPort,
+  RecoverySummary,
+  RuntimeConfigPort,
+  SchedulerPort,
+  StoragePort,
+  ToolRegistrarPort,
+  ToolUseCaseContext,
+  ToolUseCasePort,
+  ToolUseCaseResult,
+} from '@deepseek-ai/dsh-risk-monitor-application'
+import type { AuditRecord, BusinessConfig, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { dshRuntimeConfigSchema } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { LockOwnerInfo } from '@deepseek-ai/dsh-risk-monitor-application'
+
+/** Empty recovery summary. */
+export const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
+  pendingTaskIds: [],
+  pendingOutboxIds: [],
+  pendingInboxIds: [],
+  pendingCycleIds: [],
+  expiredLeaseTaskIds: [],
+}
+
+/**
+ * Valid default DSH runtime configuration for lifecycle tests.
+ * @param overrides - fields to replace in the default configuration.
+ * @returns a complete runtime configuration with the overrides applied.
+ */
+export function makeTestRuntimeConfig(overrides: Partial<DshRuntimeConfig> = {}): DshRuntimeConfig {
+  const base: DshRuntimeConfig = {
+    enabled: true,
+    dataDir: '/tmp/risk-monitor-test/data',
+    sqlitePath: '/tmp/risk-monitor-test/data/risk-monitor.sqlite',
+    businessConfigPath: '/tmp/risk-monitor-test/business-config.yaml',
+    scheduler: { enabled: true },
+    admin: {
+      authMode: 'OS_ACL',
+      commandDir: '/tmp/risk-monitor-test/admin',
+      acl: '/tmp/risk-monitor-test/admin-acl',
+      allowedCommands: ['CONFIG_RELOAD'],
+      signingKeyRef: null,
+      clockSkewSeconds: 300,
+      nonceTtlSeconds: 600,
+    },
+    notification: { agentTarget: { sessionId: 'session-1' } },
+    logLevel: 'INFO',
+  }
+  return dshRuntimeConfigSchema.parse({ ...base, ...overrides })
+}
+
+/** Readiness test double. */
+export class TestReadiness implements ReadinessPort {
+  private ready = false
+
+  /** Whether ready has been marked. */
+  isReady(): boolean {
+    return this.ready
+  }
+
+  /** Mark ready. */
+  markReady(): void {
+    this.ready = true
+  }
+
+  /** Mark not ready. */
+  markNotReady(): void {
+    this.ready = false
+  }
+}
+
+/** Audit test double that records every written record. */
+export class RecordingAuditPort implements AuditPort {
+  /** Records written in call order. */
+  readonly records: AuditRecord[] = []
+
+  /**
+   * Record an audit write.
+   * @param record - audit record.
+   * @returns completion.
+   */
+  write(record: AuditRecord): Promise<void> {
+    this.records.push(record)
+    return Promise.resolve()
+  }
+}
+
+/** Logger test double that records structured messages. */
+export class RecordingLogger implements LoggerPort {
+  /** Messages in call order. */
+  readonly entries: { level: string; message: string; meta?: Readonly<Record<string, unknown>> }[] = []
+
+  /**
+   * Record a debug message.
+   * @param message - message text.
+   * @param meta - optional structured metadata.
+   */
+  debug(message: string, meta?: Readonly<Record<string, unknown>>): void {
+    this.push('debug', message, meta)
+  }
+
+  /**
+   * Record an informational message.
+   * @param message - message text.
+   * @param meta - optional structured metadata.
+   */
+  info(message: string, meta?: Readonly<Record<string, unknown>>): void {
+    this.push('info', message, meta)
+  }
+
+  /**
+   * Record a warning message.
+   * @param message - message text.
+   * @param meta - optional structured metadata.
+   */
+  warn(message: string, meta?: Readonly<Record<string, unknown>>): void {
+    this.push('warn', message, meta)
+  }
+
+  /**
+   * Record an error message.
+   * @param message - message text.
+   * @param meta - optional structured metadata.
+   */
+  error(message: string, meta?: Readonly<Record<string, unknown>>): void {
+    this.push('error', message, meta)
+  }
+
+  private push(level: string, message: string, meta?: Readonly<Record<string, unknown>>): void {
+    if (meta === undefined) this.entries.push({ level, message })
+    else this.entries.push({ level, message, meta })
+  }
+}
+
+/** Deterministic clock test double. */
+export class FixedClock implements ClockPort {
+  private readonly value: string
+
+  /**
+   * Create a fixed clock.
+   * @param value - ISO timestamp returned by now.
+   */
+  constructor(value = '2026-01-01T00:00:00.000Z') {
+    this.value = value
+  }
+
+  /** Return the fixed timestamp. */
+  now(): string {
+    return this.value
+  }
+}
+
+/** Sequential identifier generator test double. */
+export class SequentialIdGenerator implements IdGeneratorPort {
+  private counter = 0
+
+  /**
+   * Generate the next prefixed identifier.
+   * @param prefix - short identifier prefix.
+   * @returns a new identifier.
+   */
+  nextId(prefix: string): string {
+    this.counter += 1
+    return `${prefix}_${this.counter}`
+  }
+}
+
+/** Tool use case test double. */
+export class RecordingToolUseCases implements ToolUseCasePort {
+  /** Invocations in call order. */
+  readonly contexts: ToolUseCaseContext[] = []
+  /** Optional error to throw instead of returning. */
+  error: Error | null = null
+  /** Optional result to return. */
+  result: ToolUseCaseResult = { output: {}, warnings: [], objectRefs: [] }
+
+  /**
+   * Record an invocation and return or throw the configured outcome.
+   * @param context - invocation context.
+   * @returns configured result.
+   */
+  execute(context: ToolUseCaseContext): Promise<ToolUseCaseResult> {
+    this.contexts.push(context)
+    if (this.error !== null) return Promise.reject(this.error)
+    return Promise.resolve(this.result)
+  }
+}
+
+/** Options for recording lifecycle ports. */
+export interface RecordingLifecycleOptions {
+  /** Runtime configuration returned by the config port. */
+  runtimeConfig?: DshRuntimeConfig
+  /** Recovery summary returned by storage restore. */
+  recovery?: RecoverySummary
+  /** When set, lock acquisition throws a lock conflict with this owner. */
+  lockConflictOwner?: LockOwnerInfo | null
+  /** Whether a lock conflict is configured. */
+  lockConflict?: boolean
+}
+
+/**
+ * Lifecycle port test double that records every port method in call order.
+ */
+export class RecordingLifecyclePorts implements LifecyclePorts {
+  /** Port method calls in call order. */
+  readonly calls: string[] = []
+  /** Audit sink. */
+  readonly audit = new RecordingAuditPort()
+  /** Logger. */
+  readonly logger = new RecordingLogger()
+  /** Readiness gate. */
+  readonly readiness = new TestReadiness()
+  /** Fixed clock. */
+  readonly clock = new FixedClock()
+  /** Sequential identifiers. */
+  readonly idGenerator = new SequentialIdGenerator()
+  /** Recovery summary returned by restore. */
+  recovery: RecoverySummary
+  /** Whether lock acquire should conflict. */
+  lockConflict: boolean
+  /** Owner metadata used for a configured lock conflict. */
+  lockConflictOwner: LockOwnerInfo | null
+  private readonly runtimeConfig: DshRuntimeConfig
+  private lockAcquired = false
+
+  /**
+   * Create recording lifecycle ports.
+   * @param options - optional config, recovery, and conflict settings.
+   */
+  constructor(options: RecordingLifecycleOptions = {}) {
+    this.runtimeConfig = options.runtimeConfig ?? makeTestRuntimeConfig()
+    this.recovery = options.recovery ?? EMPTY_RECOVERY_SUMMARY
+    this.lockConflict = options.lockConflict ?? false
+    this.lockConflictOwner = options.lockConflictOwner ?? null
+  }
+
+  /** Runtime configuration port. */
+  readonly config: RuntimeConfigPort = {
+    resolve: (raw: unknown): Promise<DshRuntimeConfig> => {
+      this.calls.push('config.resolve')
+      if (raw === undefined || raw === null) return Promise.resolve(this.runtimeConfig)
+      return Promise.resolve().then(() => dshRuntimeConfigSchema.parse(raw))
+    },
+  }
+
+  /** Business configuration port. */
+  readonly businessConfig: BusinessConfigPort = {
+    loadAndValidate: (): Promise<BusinessConfig> => {
+      this.calls.push('businessConfig.loadAndValidate')
+      return Promise.resolve({ schemaVersion: '1.0' } as BusinessConfig)
+    },
+  }
+
+  /** Directory lock port. */
+  readonly lock: DirectoryLockPort = {
+    acquire: (): Promise<void> => {
+      this.calls.push('lock.acquire')
+      if (this.lockConflict) {
+        return Promise.reject(new RiskMonitorLockConflictError('/tmp/risk-monitor-test/data/.risk-monitor.lock', this.lockConflictOwner))
+      }
+      this.lockAcquired = true
+      return Promise.resolve()
+    },
+    release: (): Promise<void> => {
+      this.calls.push('lock.release')
+      this.lockAcquired = false
+      return Promise.resolve()
+    },
+  }
+
+  /** Storage port. */
+  readonly storage: StoragePort = {
+    openAndMigrate: (): Promise<void> => {
+      this.calls.push('storage.openAndMigrate')
+      return Promise.resolve()
+    },
+    restore: (): Promise<RecoverySummary> => {
+      this.calls.push('storage.restore')
+      return Promise.resolve(this.recovery)
+    },
+    flushOutbox: (): Promise<void> => {
+      this.calls.push('storage.flushOutbox')
+      return Promise.resolve()
+    },
+    close: (): Promise<void> => {
+      this.calls.push('storage.close')
+      return Promise.resolve()
+    },
+  }
+
+  /** Scheduler port. */
+  readonly scheduler: SchedulerPort = {
+    start: (): Promise<void> => {
+      this.calls.push('scheduler.start')
+      return Promise.resolve()
+    },
+    stopAcceptingSchedules: (): Promise<void> => {
+      this.calls.push('scheduler.stopAcceptingSchedules')
+      return Promise.resolve()
+    },
+    stopClaimingTasks: (): Promise<void> => {
+      this.calls.push('scheduler.stopClaimingTasks')
+      return Promise.resolve()
+    },
+    drainInFlightOrReleaseLeases: (): Promise<void> => {
+      this.calls.push('scheduler.drainInFlightOrReleaseLeases')
+      return Promise.resolve()
+    },
+  }
+
+  /** Tool registrar port. */
+  readonly tools: ToolRegistrarPort = {
+    registerAll: (): Promise<void> => {
+      this.calls.push('tools.registerAll')
+      return Promise.resolve()
+    },
+    unregisterAll: (): Promise<void> => {
+      this.calls.push('tools.unregisterAll')
+      return Promise.resolve()
+    },
+  }
+
+  /** Administrator watcher port. */
+  readonly admin: AdminWatcherPort = {
+    start: (): Promise<void> => {
+      this.calls.push('admin.start')
+      return Promise.resolve()
+    },
+    stop: (): Promise<void> => {
+      this.calls.push('admin.stop')
+      return Promise.resolve()
+    },
+  }
+
+  /** Whether the lock is currently held by this double. */
+  get isLockHeld(): boolean {
+    return this.lockAcquired
+  }
+}

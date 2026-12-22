@@ -4172,6 +4172,76 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-risk-monitor-agent-profile -->
+<a id="deepseek-aidsh-risk-monitor-agent-profile"></a>
+
+## `@deepseek-ai/dsh-risk-monitor-agent-profile`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/risk-monitor/agent-profile/src/index.ts`](../packages/risk-monitor/agent-profile/src/index.ts)
+
+```ts config-catalog
+/** The session policy takes no configuration. */
+export type Config = Record<never, never>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-risk-monitor-agent-profile -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-risk-monitor-plugin -->
+<a id="deepseek-aidsh-risk-monitor-plugin"></a>
+
+## `@deepseek-ai/dsh-risk-monitor-plugin`
+
+- `inject`: `tools`
+- `refs`: [`DshAdminConfig`](../packages/risk-monitor/contracts/src/index.ts) · [`DshRuntimeConfig`](../packages/risk-monitor/contracts/src/index.ts)
+- `source`: [`packages/risk-monitor/plugin/src/config.ts`](../packages/risk-monitor/plugin/src/config.ts)
+
+```ts config-catalog
+/** Host plugin configuration; business rules and thresholds are rejected. */
+export interface Config {
+  /** Whether the Host plugin starts its runtime lifecycle. */
+  enabled: boolean
+  /** Data directory guarded by the single-instance lock. */
+  dataDir: string
+  /** SQLite database path owned by the Host plugin. */
+  sqlitePath: string
+  /** Business YAML configuration path validated during startup. */
+  businessConfigPath: string
+  /** Scheduler lifecycle switch. */
+  scheduler: {
+    /** Whether the deterministic scheduler starts after recovery. */
+    enabled: boolean
+  }
+  /** Administrator channel settings; never registered as Agent tools. */
+  admin: {
+    /** Authentication mode for administrator commands. */
+    authMode: DshAdminConfig['authMode']
+    /** Directory watched for administrator commands. */
+    commandDir: string
+    /** Operating-system ACL or signature identity scope. */
+    acl: string
+    /** Administrator operations accepted by the channel. */
+    allowedCommands: DshAdminConfig['allowedCommands']
+    /** Credential reference for signature verification, or null for OS ACL mode. */
+    signingKeyRef: string | null
+    /** Maximum accepted signing clock skew in seconds. */
+    clockSkewSeconds: number
+    /** Nonce retention duration in seconds. */
+    nonceTtlSeconds: number
+  }
+  /** Notification target settings. */
+  notification: {
+    /** Agent session that receives risk-monitor notifications. */
+    agentTarget: {
+      /** Target session identifier. */
+      sessionId: string
+    }
+  }
+  /** Host log level. */
+  logLevel: DshRuntimeConfig['logLevel']
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-risk-monitor-plugin -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-sandbox-local -->
 <a id="deepseek-aidsh-sandbox-local"></a>
 
@@ -6872,8 +6942,11 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-plugin-market-index` | — | [`packages/util/plugin-market-index/src/index.ts`](../packages/util/plugin-market-index/src/index.ts) |
 | `@deepseek-ai/dsh-read-aloud-bundle` | — | [`packages/experimental/read-aloud-bundle/src/index.ts`](../packages/experimental/read-aloud-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-remote-mock` | — | [`packages/test-support/remote-mock/src/index.ts`](../packages/test-support/remote-mock/src/index.ts) |
+| `@deepseek-ai/dsh-risk-monitor-application` | — | [`packages/risk-monitor/application/src/index.ts`](../packages/risk-monitor/application/src/index.ts) |
 | `@deepseek-ai/dsh-risk-monitor-contracts` | — | [`packages/risk-monitor/contracts/src/index.ts`](../packages/risk-monitor/contracts/src/index.ts) |
 | `@deepseek-ai/dsh-risk-monitor-domain` | — | [`packages/risk-monitor/domain/src/index.ts`](../packages/risk-monitor/domain/src/index.ts) |
+| `@deepseek-ai/dsh-risk-monitor-infrastructure` | — | [`packages/risk-monitor/infrastructure/src/index.ts`](../packages/risk-monitor/infrastructure/src/index.ts) |
+| `@deepseek-ai/dsh-risk-monitor-testkit` | — | [`packages/risk-monitor/testkit/src/index.ts`](../packages/risk-monitor/testkit/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-windows-acl` | — | [`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts) |
 | `@deepseek-ai/dsh-scope` | — | [`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts) |
 | `@deepseek-ai/dsh-sdk-client` | — | [`packages/sdk/client/src/index.ts`](../packages/sdk/client/src/index.ts) |

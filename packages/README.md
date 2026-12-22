@@ -83,7 +83,7 @@ Every package lives in exactly one group; new packages join existing groups, and
 | [`host/`](host/README.md) | Web GUI host services, directory picking, application launch, plugin inventory, and product telemetry |
 | [`client/`](client/README.md) | Web-GUI browser half: shell, wire, object services, slots, `ui-*` plugins |
 | [`test-support/`](test-support/README.md) | Test infrastructure (testkits, replay, Loader smokes) |
-| [`risk-monitor/`](risk-monitor/README.md) | Risk-monitor contract schemas and deterministic domain logic |
+| [`risk-monitor/`](risk-monitor/README.md) | Risk-monitor contracts, deterministic domain logic, Host plugin lifecycle, infrastructure adapters, session policy, and test support |
 | [`util/`](util/README.md) | Low-level utilities and data-only package lists shared across groups (`Branded<B>`, home/path helpers, timeout, retention, official bundle lists) |
 
 -----

@@ -429,6 +429,13 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 |---|---|---|
 | `@deepseek-ai/dsh-ptc-runtime-node` | yes | Node PTC execution with async function, REPL, scoped REPL and VM Script evaluators and optional retained state |
 
+## risk-monitor
+
+| Package | Config | Description |
+|---|---|---|
+| `@deepseek-ai/dsh-risk-monitor-agent-profile` | yes | Stateless risk-monitor Agent session policy |
+| `@deepseek-ai/dsh-risk-monitor-plugin` | yes | Risk-monitor Host plugin assembly and lifecycle |
+
 ## sandbox
 
 | Package | Config | Description |

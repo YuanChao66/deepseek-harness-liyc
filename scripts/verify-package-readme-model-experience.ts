@@ -37,6 +37,9 @@ const NO_MODEL_EXPERIENCE_SECTION: Readonly<Record<string, string>> = {
   'packages/experimental/liveshare-protocol': 'The package only defines wire frames and identity values that its consumers exchange; it registers nothing model-facing.',
   'packages/risk-monitor/contracts': 'The package only defines schemas, constants, and validators; the Host plugin that registers the eleven tools owns all model-facing input and results.',
   'packages/risk-monitor/domain': 'The package only evaluates domain transitions, rules, and scores; the Host plugin owns tool registration and model-facing output.',
+  'packages/risk-monitor/application': 'The package defines lifecycle orchestration, ports, and the tool service; the Host plugin and contracts own every model-facing tool schema and result.',
+  'packages/risk-monitor/infrastructure': 'The package only adapts filesystem, YAML, SQLite, scheduler, audit, and clock resources; the Host plugin owns model-facing tool behavior.',
+  'packages/risk-monitor/testkit': 'The package only supplies test doubles for lifecycle ports and tool use cases; it registers nothing and is never loaded by the Host plugin.',
   'packages/util/brand': 'The package only constructs plain string values and registers nothing model-facing.',
   'packages/util/error': 'The package only defines the HarnessError base class; packages that throw it own any model-facing text.',
   'packages/util/home-paths': 'The package only resolves harness-owned host paths; model-facing consumers own any rendered use.',
@@ -53,6 +56,8 @@ const NO_MODEL_EXPERIENCE_SECTION: Readonly<Record<string, string>> = {
  * blocks. A package moves on or off this list with its context behavior.
  */
 const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
+  'packages/risk-monitor/plugin': { kind: 'indirect', reason: 'Registers the eleven risk-monitor business tools; the tool definitions and contracts own every model-visible schema and result.' },
+  'packages/risk-monitor/agent-profile': { kind: 'indirect', reason: 'Restricts inherited tool visibility per agent through ctx.tools.restrict and adds no tool, prompt, or Session event.' },
   'packages/boot/remote-config': { kind: 'none', reason: 'Configuration retrieval contributes no model context or tools.' },
   'packages/experimental/im-bundle': { kind: 'indirect', reason: 'The application bundle delegates message context and tools to the IM packages.' },
   'packages/experimental/llm-mock': { kind: 'none', reason: 'The mock route answers every call with fixed text and sends no model request.' },

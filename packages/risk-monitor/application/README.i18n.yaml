@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/risk-monitor/application/README.md
+/:
+  en: 39a93d328a7f7ebe
+  zh: 2db5a61caffdfeac
+/deepseek-ai-dsh-risk-monitor-application:
+  en: 64db92cd726de53e
+  zh: 36bdc798261dca38
+/deepseek-ai-dsh-risk-monitor-application/summary:
+  en: 590fe3698d2c2da1
+  zh: c989b31f58b622a4
+/deepseek-ai-dsh-risk-monitor-application/table-of-contents:
+  en: b04936ef3db07bfb
+  zh: 1df90e1f0f378878
+/deepseek-ai-dsh-risk-monitor-application/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/lifecycle-orchestration:
+  en: ca820ace0106a747
+  zh: 073369a5b0a5f14e
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/ports:
+  en: e37b561a994db9ba
+  zh: 767ec6dfe19ab965
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/tool-service:
+  en: 19ea94c7c0fcfe15
+  zh: 350c28bbba1f814d
+/deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
+  en: 928e5573592c8b64
+  zh: 8652b38144035791
+/deepseek-ai-dsh-risk-monitor-application/further-exploration:
+  en: 3b36feaa114f423d
+  zh: ee2384d26a1c150f
+/deepseek-ai-dsh-risk-monitor-application/dev-note:
+  en: 6b760c2ff2e54655
+  zh: 24571cdcfbd7952c
+/deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
+  en: f58656239b9bde2f
+  zh: f9a30c9c35858b73

@@ -2,12 +2,12 @@
 # Every value is a test sample; production deployment values remain TBD.
 - insert:
     - id: risk-monitor
-      name: '@deepseek-ai/dsh-risk-monitor'
+      name: '@deepseek-ai/dsh-risk-monitor-plugin'
       config:
         enabled: true
         dataDir: ./data/risk-monitor
         sqlitePath: ./data/risk-monitor/risk-monitor.sqlite
-        businessConfigPath: ./config/business-config.yaml
+        businessConfigPath: ./packages/risk-monitor/contracts/config/samples/business-config.yaml
         scheduler:
           enabled: true
         admin:

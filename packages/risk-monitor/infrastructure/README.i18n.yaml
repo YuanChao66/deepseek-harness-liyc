@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/risk-monitor/infrastructure/README.md
+/:
+  en: 0f59334a7048e9b1
+  zh: 1161c13e18bc8b35
+/deepseek-ai-dsh-risk-monitor-infrastructure:
+  en: bd69f920ea3c637f
+  zh: 7d07bd18083c9ab0
+/deepseek-ai-dsh-risk-monitor-infrastructure/summary:
+  en: 6fac5c12a64dad1c
+  zh: 2dfb4ebbc8ae9eaf
+/deepseek-ai-dsh-risk-monitor-infrastructure/table-of-contents:
+  en: b04936ef3db07bfb
+  zh: 1df90e1f0f378878
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/directory-lock:
+  en: 99620af88950fa11
+  zh: 3f21e90a3a31f6dc
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/configuration:
+  en: f760a9b0b24b0ab0
+  zh: e72d1bd496c7cf51
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/bootstrap-storage:
+  en: f9776676b3b23d70
+  zh: 1417ed243aad6d1f
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/scheduler-administrator-and-system-adapters:
+  en: 58b4ac2bd46c9d08
+  zh: 2e8bad4d656ef07e
+/deepseek-ai-dsh-risk-monitor-infrastructure/understand-the-implementation:
+  en: e47d156a5ac1f42e
+  zh: e6501cf82a99db5f
+/deepseek-ai-dsh-risk-monitor-infrastructure/further-exploration:
+  en: b9d1f7890a05a6b5
+  zh: 886b73d363ec6e4d
+/deepseek-ai-dsh-risk-monitor-infrastructure/dev-note:
+  en: 622f345764834039
+  zh: 44e26c8627b8b6ce
+/deepseek-ai-dsh-risk-monitor-infrastructure/known-limitations-and-deferred-work:
+  en: 541e5a690f41a19e
+  zh: 1887748db33ee9bf
