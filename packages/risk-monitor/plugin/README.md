@@ -37,6 +37,8 @@ The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`,
 
 `ToolRegistrar` calls `ctx.tools.register` for each of the eleven `TOOL_NAMES`, stores each disposer, and releases all of them in `unregisterAll`. Tool handlers validate input through the frozen tool input schemas, return the unified envelope, and record an audit entry for every call; before readiness the tool service returns `PLUGIN_NOT_READY` with a `REJECTED` audit record. The administrator channel is not registered as an Agent tool.
 
+The default tool use-case adapter answers `query_task_status` through the side-effect-free `QueryTaskStatusService` over the live persistence handle; the other ten tools return `INTERNAL_ERROR` until their business workflow tickets replace that adapter.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -96,6 +98,6 @@ None; this package neither assembles nor sends model requests.
 
 ## Known Limitations and Deferred Work
 
-- The plugin ships the lifecycle and P2 authoritative persistence; business use cases for the eleven tools are not implemented, and tool calls return a structured `INTERNAL_ERROR` until the business workflow tickets replace the default use-case adapter.
+- The plugin ships the lifecycle, P2 authoritative persistence, and the C1 task manager and status query; the other ten business tools return a structured `INTERNAL_ERROR` until their business workflow tickets replace the default use-case adapter.
 - Configuration snapshots and hot reload (P3), credential resolution (P4), audit and PII handling (P5), and the administrator command watcher (P6) are injected through the application ports in later tickets. V1 persistence provides pre-migration backups and a recovery drill, not full backup, high availability, or point-in-time recovery.
 - The sample `config/samples/cordis.patch.yml` uses test-only paths and is not production configuration; real business configuration is validated from `businessConfigPath` at startup.

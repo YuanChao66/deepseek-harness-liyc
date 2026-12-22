@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the persistence transaction coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the persistence transaction coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, the task manager that persists asynchronous tasks with idempotency, leases, cancellation, deadlines, and concurrency budgets, the side-effect-free task status query service, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -40,6 +40,10 @@ English | [中文](README.zh.md)
 
 `ToolService.invoke` returns the unified tool envelope. Before the runtime is ready it returns a `PLUGIN_NOT_READY` error envelope and writes a `REJECTED` audit record; after readiness it validates input and output through the contracts package and delegates the single use case to `ToolUseCasePort`. `buildAuditRecord` fills the frozen `AuditRecord` fields, and `RiskMonitorConfigError`, `RiskMonitorBusinessConfigError`, `RiskMonitorLockConflictError`, and `RiskMonitorLifecycleError` extend `HarnessError`.
 
+### Task management and status queries
+
+`TaskManager` persists each task as `QUEUED` inside the write transaction, derives the periodic and non-periodic idempotency keys, and returns the existing task for a repeated key with the same input hash; a repeated periodic key with a different input hash raises `IDEMPOTENCY_CONFLICT`. `claimTask` admits a task only within the business configuration's global and per-type concurrency budgets, expires overdue leases to `UNKNOWN`, and records the lease, attempt, and audit entry; `heartbeatTask`, `updateProgress`, `completeTask`, and `releaseTask` require the current lease owner. `requestCancel` records cooperative cancellation, `checkpointCancellation` finalizes a cancelled task, and completion past `deadlineAt` yields `TIMED_OUT`. `QueryTaskStatusService` reads a task or inspection cycle without side effects and returns the separated `taskStatus` and `collectionStatus`, including `PARTIAL` coverage reasons; `QueryTaskStatusUseCase` routes `query_task_status` and delegates other tool names.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -54,6 +58,8 @@ English | [中文](README.zh.md)
 | `src/persistence.ts` | `PersistencePort`, Journal and lease types, and `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` startup, shutdown, rollback, and state machine |
 | `src/tool-service.ts` | Tool envelope construction, readiness gate, input/output validation, audit and use-case delegation |
+| `src/task-manager.ts` | `TaskManager`: async enqueue, idempotency, leases, budgets, progress, deadline, and cancellation |
+| `src/query-task-status.ts` | `QueryTaskStatusService` and `QueryTaskStatusUseCase` for side-effect-free status queries |
 | `src/audit.ts` | `AuditRecord` construction for tool and lifecycle events |
 | `src/errors.ts` | Structured `HarnessError` subclasses and lock-owner metadata |
 | `src/index.ts` | Public re-exports |
@@ -82,6 +88,8 @@ The orchestrator knows only the ports; it never imports infrastructure code. The
 
 The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together. P2 adds the persistence port and coordinator without changing the lifecycle order; the infrastructure package supplies the SQLite implementation.
 
+C1 adds `TaskManager` and the task status query over the existing persistence transaction surface; concurrency budgets come from the business configuration and are re-read on each claim.
+
 </details>
 
 -----
@@ -89,5 +97,5 @@ The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 0
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- The tool service still delegates business use cases to `ToolUseCasePort`, and the default adapter returns a structured `INTERNAL_ERROR` until the business workflow tickets implement them.
+- The default use-case adapter routes `query_task_status` to `QueryTaskStatusService`; the remaining ten business tools still return a structured `INTERNAL_ERROR` until their business workflow tickets implement them.
 - Authoritative persistence is implemented by the infrastructure package; configuration snapshots and hot reload, credential resolution, audit and PII handling, retention jobs, and the administrator command channel belong to later tickets and are injected through the ports.

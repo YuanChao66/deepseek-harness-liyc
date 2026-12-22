@@ -25,6 +25,7 @@ import {
   type RiskCycleTransitionRecord,
   type TaskCancelRequest,
   type TaskCancellationCheckpoint,
+  type TaskLease,
   type TaskLeaseClaimRequest,
   type TaskLeaseClaimResult,
   type TaskLeaseHeartbeatRequest,
@@ -45,6 +46,7 @@ import {
   type RiskEvent,
   type SchemaMigration,
   type Task,
+  type TaskStatus,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { exportRiskMonitorDatabase } from './export.ts'
 
@@ -779,6 +781,43 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
 
   putTask(task: Task): void {
     upsertTaskRow(this.db, task)
+  }
+
+  getTaskByIdempotencyKeyHash(idempotencyKeyHash: string): Task | null {
+    const row = this.db.prepare('SELECT * FROM task WHERE idempotency_key_hash = ? ORDER BY created_at ASC, task_id ASC LIMIT 1').get(idempotencyKeyHash)
+    return row === undefined ? null : mapTask(toRow(row))
+  }
+
+  listTasksByStatus(status: TaskStatus): Task[] {
+    const rows = this.db.prepare('SELECT * FROM task WHERE status = ? ORDER BY created_at ASC, task_id ASC').all(status)
+    return rows.map(row => mapTask(toRow(row)))
+  }
+
+  getTaskLease(taskId: string): TaskLease | null {
+    const row = this.db.prepare('SELECT * FROM task_lease WHERE task_id = ?').get(taskId)
+    if (row === undefined) return null
+    const record = toRow(row)
+    return {
+      taskId: text(record, 'task_id'),
+      leaseOwner: text(record, 'lease_owner'),
+      acquiredAt: text(record, 'acquired_at'),
+      expiresAt: text(record, 'expires_at'),
+      heartbeatAt: text(record, 'heartbeat_at'),
+    }
+  }
+
+  putTaskLease(lease: TaskLease): void {
+    this.db.prepare('INSERT INTO task_lease (task_id, lease_owner, acquired_at, expires_at, heartbeat_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(task_id) DO UPDATE SET lease_owner = excluded.lease_owner, acquired_at = excluded.acquired_at, expires_at = excluded.expires_at, heartbeat_at = excluded.heartbeat_at').run(
+      lease.taskId,
+      lease.leaseOwner,
+      lease.acquiredAt,
+      lease.expiresAt,
+      lease.heartbeatAt,
+    )
+  }
+
+  deleteTaskLease(taskId: string): void {
+    this.db.prepare('DELETE FROM task_lease WHERE task_id = ?').run(taskId)
   }
 
   getInspectionCycle(cycleId: string): InspectionCycle | null {

@@ -46,6 +46,8 @@ kind: "package-reference"
 
 `config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。
 
+`businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。
+
 ### 持久化
 
 `sqlite.ts` 导出 `SQLITE_SCHEMA_VERSION`、`SCHEMA_V1_TABLES`、`SCHEMA_V1_DDL`、`MIGRATIONS`、`getPendingMigrations` 与 `findMissingSchemaV1Tables`。`schema/v1.sql` 是同一份 DDL 的独立文件。

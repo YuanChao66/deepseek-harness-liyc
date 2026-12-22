@@ -37,6 +37,8 @@ kind: "package-reference"
 
 `ToolRegistrar` 对十一个 `TOOL_NAMES` 逐个调用 `ctx.tools.register`，保存每个注销函数，并在 `unregisterAll` 中全部释放。工具处理通过冻结的工具输入模式校验参数，返回统一信封，并为每次调用记录审计；就绪前工具服务返回 `PLUGIN_NOT_READY` 并写入 `REJECTED` 审计记录。管理员通道不注册为 Agent 工具。
 
+默认工具用例适配器通过无副作用的 `QueryTaskStatusService` 读取实时持久化句柄来回答 `query_task_status`；其余十个工具在业务工作流票替换该适配器之前返回 `INTERNAL_ERROR`。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -97,6 +99,6 @@ None; this package neither assembles nor sends model requests.
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 插件交付生命周期与 P2 权威持久化；十一个工具的业务用例尚未实现，在业务工作流票替换默认用例适配器之前，工具调用返回结构化 `INTERNAL_ERROR`。
+- 插件交付生命周期、P2 权威持久化以及 C1 任务管理器与状态查询；其余十个业务工具在业务工作流票替换默认用例适配器之前返回结构化 `INTERNAL_ERROR`。
 - 配置快照与热更新（P3）、凭证解析（P4）、审计与 PII 处理（P5）以及管理员命令 watcher（P6）会在后续票中通过应用端口注入。V1 持久化提供迁移前备份与恢复演练，不提供全量备份、高可用或时间点恢复。
 - 样例 `config/samples/cordis.patch.yml` 使用仅测试用路径，不是生产配置；真实业务配置在启动时从 `businessConfigPath` 校验。

@@ -274,6 +274,20 @@ export const queriesConfigSchema = z.strictObject({
 export type QueriesConfig = z.infer<typeof queriesConfigSchema>
 
 /**
+ * Five task concurrency budgets (§8.5): global and one budget per task type.
+ * Values are positive integers and are read by TaskManager on every claim.
+ */
+export const concurrencyConfigSchema = z.strictObject({
+  global: z.number().int().positive(),
+  collection: z.number().int().positive(),
+  evaluation: z.number().int().positive(),
+  notification: z.number().int().positive(),
+  report: z.number().int().positive(),
+})
+/** Concurrency budgets config. */
+export type ConcurrencyConfig = z.infer<typeof concurrencyConfigSchema>
+
+/**
  * Business risk config YAML (§7.2). `admin` is intentionally absent: admin
  * channel auth, ACL, allowed commands, and signing keys live only in DSH
  * runtime config.
@@ -281,6 +295,7 @@ export type QueriesConfig = z.infer<typeof queriesConfigSchema>
 export const businessConfigSchema = z.strictObject({
   schemaVersion: schemaVersionSchema,
   schedule: scheduleConfigSchema,
+  concurrency: concurrencyConfigSchema,
   sources: z.array(sourceConfigSchema).min(1),
   targets: z.array(targetConfigSchema).min(1),
   metricProfiles: z.array(metricProfileConfigSchema).min(1),

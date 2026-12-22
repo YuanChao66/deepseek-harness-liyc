@@ -83,6 +83,13 @@ const businessConfig: BusinessConfig = {
     catchUpPolicy: 'LATEST_ONLY',
     enabled: true,
   },
+  concurrency: {
+    global: 8,
+    collection: 3,
+    evaluation: 2,
+    notification: 1,
+    report: 1,
+  },
   sources: [
     {
       sourceId: 'biz-mysql',
@@ -281,6 +288,22 @@ describe('business config', () => {
     const parsed = businessConfigSchema.parse(businessConfig)
     expect(validateBusinessConfig(parsed)).toEqual([])
     expect(businessConfigSchema.safeParse({ ...businessConfig, admin: {} }).success).toBe(false)
+  })
+
+  it('requires five positive integer concurrency budgets and rejects unknown keys', () => {
+    const { concurrency: _concurrency, ...withoutConcurrency } = businessConfig
+    expect(businessConfigSchema.safeParse(withoutConcurrency).success).toBe(false)
+    for (const bad of [
+      { ...businessConfig.concurrency, global: 0 },
+      { ...businessConfig.concurrency, collection: -1 },
+      { ...businessConfig.concurrency, evaluation: 1.5 },
+      { global: 8, collection: 3, evaluation: 2, notification: 1 },
+      { ...businessConfig.concurrency, extra: 1 },
+    ]) {
+      expect(businessConfigSchema.safeParse({ ...businessConfig, concurrency: bad }).success).toBe(false)
+    }
+    const parsed = businessConfigSchema.parse(businessConfig)
+    expect(parsed.concurrency).toEqual({ global: 8, collection: 3, evaluation: 2, notification: 1, report: 1 })
   })
 
   it('rejects invalid scoring bands and proposal catalogs', () => {

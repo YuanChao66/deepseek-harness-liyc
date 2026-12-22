@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把任务持久化为异步任务并处理幂等、租约、取消、截止时间与并发预算的任务管理器、无副作用的查询任务状态服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -40,6 +40,10 @@ kind: "package-reference"
 
 `ToolService.invoke` 返回统一工具信封。运行时未就绪时返回 `PLUGIN_NOT_READY` 错误信封并写入 `REJECTED` 审计记录；就绪后通过 contracts 包校验输入与输出，并把单个用例委托给 `ToolUseCasePort`。`buildAuditRecord` 填充冻结的 `AuditRecord` 字段，`RiskMonitorConfigError`、`RiskMonitorBusinessConfigError`、`RiskMonitorLockConflictError` 与 `RiskMonitorLifecycleError` 均继承 `HarnessError`。
 
+### 任务管理与状态查询
+
+`TaskManager` 在写事务中把每个任务持久化为 `QUEUED`，推导周期与非周期任务的幂等键，并对键相同且输入哈希相同的请求返回已有任务；周期任务键相同但输入哈希不同时抛出 `IDEMPOTENCY_CONFLICT`。`claimTask` 只在业务配置的全局与分类型并发预算内接纳任务，把过期租约标记为 `UNKNOWN`，并记录租约、尝试次数与审计；`heartbeatTask`、`updateProgress`、`completeTask` 与 `releaseTask` 要求当前租约持有者。`requestCancel` 记录协作取消，`checkpointCancellation` 完成取消任务，超过 `deadlineAt` 的完成请求得到 `TIMED_OUT`。`QueryTaskStatusService` 无副作用地读取任务或巡检周期，返回分离的 `taskStatus` 与 `collectionStatus`（含 `PARTIAL` 覆盖原因）；`QueryTaskStatusUseCase` 路由 `query_task_status` 并委托其他工具名。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -54,6 +58,8 @@ kind: "package-reference"
 | `src/persistence.ts` | `PersistencePort`、Journal 与租约类型，以及 `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` 启动、关闭、回滚与状态机 |
 | `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、审计与用例委托 |
+| `src/task-manager.ts` | `TaskManager`：异步入队、幂等、租约、预算、进度、截止时间与取消 |
+| `src/query-task-status.ts` | 无副作用状态查询的 `QueryTaskStatusService` 与 `QueryTaskStatusUseCase` |
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类与锁持有者元数据 |
 | `src/index.ts` | 公共再导出 |
@@ -82,6 +88,8 @@ kind: "package-reference"
 
 启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。
 
+C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；并发预算来自业务配置，并在每次领取时重新读取。
+
 </details>
 
 -----
@@ -89,5 +97,5 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 工具服务仍把业务用例委托给 `ToolUseCasePort`，在业务工作流票实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
+- 默认用例适配器把 `query_task_status` 路由到 `QueryTaskStatusService`；其余十个业务工具在业务工作流票实现之前仍返回结构化 `INTERNAL_ERROR`。
 - 权威持久化由基础设施包实现；配置快照与热更新、凭证解析、审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。

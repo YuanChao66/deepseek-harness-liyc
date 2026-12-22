@@ -40,6 +40,7 @@
       "catchUpPolicy": "LATEST_ONLY",
       "enabled": true
     },
+    "concurrency": { "global": 8, "collection": 3, "evaluation": 2, "notification": 1, "report": 1 },
     "sources": [
       {
         "sourceId": "src-mysql-tx",

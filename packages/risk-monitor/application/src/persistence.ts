@@ -17,6 +17,7 @@ import {
   type RiskCycle,
   type RiskEvent,
   type Task,
+  type TaskStatus,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import type { StoragePort } from './ports.ts'
 
@@ -147,6 +148,16 @@ export interface PersistenceWriteTransaction {
   getTask(taskId: string): Task | null
   /** Insert or update a task. */
   putTask(task: Task): void
+  /** Read the earliest task recorded for an idempotency-key hash. */
+  getTaskByIdempotencyKeyHash(idempotencyKeyHash: string): Task | null
+  /** List tasks currently in the given status in creation order. */
+  listTasksByStatus(status: TaskStatus): Task[]
+  /** Read the active lease row for a task. */
+  getTaskLease(taskId: string): TaskLease | null
+  /** Insert or update the active lease row for a task. */
+  putTaskLease(lease: TaskLease): void
+  /** Delete the active lease row for a task. */
+  deleteTaskLease(taskId: string): void
   /** Read an inspection cycle inside the transaction. */
   getInspectionCycle(cycleId: string): InspectionCycle | null
   /** Insert or update an inspection cycle. */
@@ -173,6 +184,20 @@ export interface PersistenceSnapshotReader {
   listJournalRecords(aggregateId?: string): RiskAggregateJournalRecord[]
   /** Read audit records, optionally filtered by action. */
   listAuditRecords(action?: string): AuditRecord[]
+}
+
+/** Durable lease row held by the worker that currently owns a task. */
+export interface TaskLease {
+  /** Task owning the lease. */
+  readonly taskId: string
+  /** Worker identity holding the lease. */
+  readonly leaseOwner: string
+  /** UTC ISO timestamp when the lease was acquired. */
+  readonly acquiredAt: string
+  /** UTC ISO timestamp when the lease expires. */
+  readonly expiresAt: string
+  /** UTC ISO timestamp of the last heartbeat. */
+  readonly heartbeatAt: string
 }
 
 /** Lease claim request for one queued task. */

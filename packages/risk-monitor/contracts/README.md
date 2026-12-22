@@ -46,6 +46,8 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 `config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`).
 
+`businessConfigSchema` requires a `concurrency` block with positive integer `global`, `collection`, `evaluation`, `notification`, and `report` budgets; the sample YAML and configuration fixture use 8/3/2/1/1.
+
 ### Persistence
 
 `sqlite.ts` exposes `SQLITE_SCHEMA_VERSION`, `SCHEMA_V1_TABLES`, `SCHEMA_V1_DDL`, `MIGRATIONS`, `getPendingMigrations`, and `findMissingSchemaV1Tables`. `schema/v1.sql` is the same DDL as a standalone file.

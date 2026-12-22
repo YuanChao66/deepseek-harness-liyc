@@ -5,6 +5,8 @@ import type { DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
+  QueryTaskStatusService,
+  QueryTaskStatusUseCase,
   RiskMonitorConfigError,
   ToolService,
   type AdminWatcherPort,
@@ -173,7 +175,13 @@ export function createRiskMonitorRuntime(
     ?? new CordisLoggerAdapter(ctx, () => resolvedConfig?.logLevel ?? 'INFO')
   const readiness: ReadinessPort = overrides.readiness ?? new ReadinessGate()
   const audit: AuditPort = overrides.audit ?? new LoggingAuditAdapter(logger)
-  const useCases: ToolUseCasePort = overrides.toolUseCases ?? new UnavailableToolUseCaseAdapter()
+  let storageAdapter: StoragePort | null = overrides.storage ?? overrides.persistence ?? null
+  const persistenceHandle: { current: PersistencePort | null } = {
+    current: overrides.persistence ?? (storageAdapter instanceof SqlitePersistenceAdapter ? storageAdapter : null),
+  }
+  const queryTaskStatus = new QueryTaskStatusService({ getStore: () => persistenceHandle.current })
+  const useCases: ToolUseCasePort = overrides.toolUseCases
+    ?? new QueryTaskStatusUseCase(queryTaskStatus, new UnavailableToolUseCaseAdapter())
   const toolService = new ToolService({ readiness, useCases, audit, clock, idGenerator, logger })
 
   const configPort: RuntimeConfigPort = {
@@ -210,10 +218,6 @@ export function createRiskMonitorRuntime(
     },
   }
 
-  let storageAdapter: StoragePort | null = overrides.storage ?? overrides.persistence ?? null
-  const persistenceHandle: { current: PersistencePort | null } = {
-    current: overrides.persistence ?? (storageAdapter instanceof SqlitePersistenceAdapter ? storageAdapter : null),
-  }
   const storagePort: StoragePort = {
     async openAndMigrate() {
       if (storageAdapter === null) {
