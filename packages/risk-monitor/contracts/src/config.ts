@@ -140,6 +140,26 @@ export const sourceSchemaSchema = z.strictObject({
 /** Source schema snapshot. */
 export type SourceSchema = z.infer<typeof sourceSchemaSchema>
 
+/** Last committed incremental collection watermark for a source (§6.2). */
+export const sourceCheckpointSchema = z.strictObject({
+  watermarkValue: z.union([z.string(), z.number(), z.null()]),
+  primaryKeyValue: z.array(z.union([z.string(), z.number()])).nullable().optional(),
+  updatedAt: isoDateTimeSchema.nullable(),
+  lastRunId: idSchema.nullable().optional(),
+})
+/** Source collection checkpoint. */
+export type SourceCheckpoint = z.infer<typeof sourceCheckpointSchema>
+
+/** Latest collection health observation for a source (§6.2). */
+export const sourceHealthSchema = z.strictObject({
+  status: z.enum(['UNKNOWN', 'HEALTHY', 'DEGRADED', 'UNHEALTHY']),
+  lastCheckedAt: isoDateTimeSchema.nullable(),
+  lastErrorCode: z.string().min(1).optional(),
+  message: z.string().min(1).optional(),
+})
+/** Source collection health. */
+export type SourceHealth = z.infer<typeof sourceHealthSchema>
+
 /** Business data-source entry (§7.2, §6.1). Credentials are references only. */
 export const sourceConfigSchema = z.strictObject({
   sourceId: idSchema,
@@ -156,6 +176,8 @@ export const sourceConfigSchema = z.strictObject({
   maxBytes: z.number().int().positive(),
   readOnly: z.literal(true),
   fieldWhitelist: stringListSchema,
+  checkpoint: sourceCheckpointSchema.nullable().optional(),
+  health: sourceHealthSchema.optional(),
   configSnapshotId: idSchema.nullable().optional(),
 })
 /** Business data-source entry. */

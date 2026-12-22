@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供基础设施适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照内容存储、带事务迁移、迁移前备份、回滚、单写者串行化、快照读、风险聚合 Journal 记录、任务租约、协作取消、Outbox/Inbox 幂等、启动恢复协调、导出与恢复演练的权威 SQLite 持久化适配器、确定性调度器外壳、空操作管理员 watcher、日志审计输出、系统时钟与标识符生成器，以及未实现用例适配器。
+`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供基础设施适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照内容存储、带事务迁移、迁移前备份、回滚、单写者串行化、快照读、风险聚合 Journal 记录、任务租约、协作取消、Outbox/Inbox 幂等、启动恢复协调、导出与恢复演练的权威 SQLite 持久化适配器、只读 MySQL 数据源适配器、确定性调度器外壳、空操作管理员 watcher、日志审计输出、系统时钟与标识符生成器，以及未实现用例适配器。
 
 ## 目录
 
@@ -37,6 +37,10 @@ kind: "package-reference"
 `SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。它通过 `putEvent` 与 `putEventLifecycle` 保存 `Event` 与 `EventLifecycle` 行：事件写入拒绝原地修改不可变字段，只允许合法状态转换，检测幂等键冲突，并在读回冻结的 schema v1 行时推导 `piiLevel` 与 `auditRef` 等仅契约字段。作为 `ConfigStorePort`，它持久化不可变配置快照，在同一事务中执行带审计记录的比较并交换激活与回滚状态转换，拒绝 `previousActiveStatus` 与观察到的活动快照不一致或版本已存在的提交，存储带幂等与重放检查的管理员命令与 nonce，并按幂等键查询或插入巡检周期。
 
 任务写事务为应用层任务管理器提供按幂等键查找任务、按状态列出任务，以及租约行的读取、写入与删除。
+
+### MySQL 数据源采集
+
+`MySql2SourceClientFactory` 用 `mysql2/promise` 实现应用层 `MySqlSourceClientFactory` 端口。它把配置的端点引用解析为主机、端口、数据库与可选 TLS，在连接时把凭证值解析为 `user:password` 或 JSON 对象，且不把凭证写入错误、日志或持久化状态。连接固定使用 `multipleStatements: false`、`dateStrings: true` 与以源超时作为连接超时；连接后执行 `SET SESSION TRANSACTION READ ONLY`，会话无法设为只读时以 `READ_ONLY_REQUIRED` 拒绝并关闭连接。每次查询在执行前以 `QUERY_REJECTED` 拒绝多语句、注释、字面量与非 `SELECT` 文本，在 `START TRANSACTION READ ONLY` 中用绑定位置参数执行，超时也会回滚，并按请求的行数与字节上限截断结果并标记 `ROW_LIMIT` 或 `BYTE_LIMIT`。驱动失败映射为带固定脱敏消息的 `QUERY_TIMEOUT`、`AUTHENTICATION_FAILED`、`QUERY_REJECTED` 或 `DATA_SOURCE_UNAVAILABLE`。
 
 ### 导出与恢复演练
 
@@ -66,6 +70,7 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 | `src/business-config.ts` | 加载并校验业务 YAML 的 `YamlBusinessConfigAdapter` |
 | `src/config-snapshot-content.ts` | 保存不可变配置快照旁路文件的 `FileConfigSnapshotContentAdapter` |
 | `src/persistence.ts` | `SqlitePersistenceAdapter`：迁移、备份与回滚、事务、租约、Outbox/Inbox、恢复协调、导出、配置快照与管理员命令 |
+| `src/mysql-source.ts` | `MySql2SourceClientFactory`：只读 MySQL 连接、参数化单语句查询、截断与脱敏错误映射 |
 | `src/storage.ts` | 以 `SqliteBootstrapStorageAdapter` 兼容再导出持久化适配器 |
 | `src/export.ts` | 带确定性哈希的 JSON/JSONL 导出与 `VACUUM INTO` 备份 |
 | `src/recovery-drill.ts` | 备份恢复与迁移后完整性演练 |
@@ -111,3 +116,4 @@ P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StorageP
 - 凭证解析已在应用包中实现；PII 感知的审计与日志属于 P5；管理员命令 watcher 传输属于 P6。配置快照持久化与配置存储在此实现；配置服务与回滚策略位于应用包。
 - 归档或删除到期记录的保留任务暂缓；保留周期由业务 YAML 承载，Host 配置不引入额外阈值。
 - `DeterministicSchedulerAdapter` 不执行定时采集，`UnavailableToolUseCaseAdapter` 在业务用例实现前对每个业务工具返回结构化 `INTERNAL_ERROR`。
+- `tests/mysql-source.integration.spec.ts` 中的真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未设置变量时跳过；其余单元与集成测试使用注入的假源客户端。生产表与列映射依赖 TBD-001 与 G1，仓库只附带 `TEST_FIXTURE` 样例。

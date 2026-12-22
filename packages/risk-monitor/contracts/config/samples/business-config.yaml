@@ -148,6 +148,10 @@ sources:
       - type
       - created_at
       - updated_at
+    checkpoint: null
+    health:
+      status: UNKNOWN
+      lastCheckedAt: null
     configSnapshotId: null
 targets:
   - targetId: target-app-1
