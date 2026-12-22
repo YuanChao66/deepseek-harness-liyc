@@ -8,7 +8,7 @@ import {
   AdminCommandService,
   ConfigService,
 } from '@deepseek-ai/dsh-risk-monitor-application'
-import { canonicalizeJson, type BusinessConfig, type DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { bindConfigSnapshotId, canonicalizeJson, type BusinessConfig, type DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   FileConfigSnapshotContentAdapter,
   SqlitePersistenceAdapter,
@@ -134,7 +134,7 @@ describe('risk-monitor P3 config persistence integration', () => {
     expect((await second.configService.getActiveSnapshot())?.configSnapshotId).toBe(active?.configSnapshotId)
     const binding = await second.configService.resolveBinding(active!.configSnapshotId)
     expect(binding.snapshot.version).toBe(1)
-    expect(binding.config).toEqual(makeTestBusinessConfig())
+    expect(binding.config).toEqual(bindConfigSnapshotId(makeTestBusinessConfig(), active!.configSnapshotId))
     expect(await second.configService.listSnapshots()).toHaveLength(1)
   })
 

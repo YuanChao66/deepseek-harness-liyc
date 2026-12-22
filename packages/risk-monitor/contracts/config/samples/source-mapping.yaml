@@ -7,6 +7,7 @@ table: transactions
 primaryKey:
   - transaction_id
 eventTimeColumn: created_at
+eventTimeFormat: UTC timestamp
 sourceVersionColumn: updated_at
 watermark:
   type: TIMESTAMP
@@ -44,6 +45,8 @@ fieldMappings:
     transform: toDecimalString
     required: true
     piiClass: NONE
+    precision: 18
+    scale: 2
   - sourceColumn: currency
     targetField: currency
     type: string

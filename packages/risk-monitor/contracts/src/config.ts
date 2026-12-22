@@ -120,6 +120,26 @@ export const scheduleConfigSchema = z.strictObject({
 /** Business schedule entry. */
 export type ScheduleConfig = z.infer<typeof scheduleConfigSchema>
 
+/** Source schema column used for startup mapping validation (§6.2.1). */
+export const sourceColumnSchema = z.strictObject({
+  name: z.string().min(1),
+  type: z.string().min(1),
+  nullable: z.boolean().optional(),
+  precision: z.number().int().nonnegative().optional(),
+  scale: z.number().int().nonnegative().optional(),
+})
+/** Source schema column. */
+export type SourceColumn = z.infer<typeof sourceColumnSchema>
+
+/** Source schema snapshot declared in business config for startup mapping validation (§6.2.1). */
+export const sourceSchemaSchema = z.strictObject({
+  table: z.string().min(1),
+  columns: z.array(sourceColumnSchema).min(1),
+  statusValues: z.array(z.string().min(1)).optional(),
+})
+/** Source schema snapshot. */
+export type SourceSchema = z.infer<typeof sourceSchemaSchema>
+
 /** Business data-source entry (§7.2, §6.1). Credentials are references only. */
 export const sourceConfigSchema = z.strictObject({
   sourceId: idSchema,
@@ -128,6 +148,9 @@ export const sourceConfigSchema = z.strictObject({
   credentialRef: credentialRefSchema,
   queryTemplateId: idSchema.nullable().optional(),
   mappingId: idSchema.nullable().optional(),
+  enabled: z.boolean().default(true),
+  mapping: z.lazy(() => sourceMappingManifestSchema).nullable().optional(),
+  sourceSchema: sourceSchemaSchema.nullable().optional(),
   timeoutMs: z.number().int().positive(),
   maxRows: z.number().int().positive(),
   maxBytes: z.number().int().positive(),
@@ -143,6 +166,7 @@ export const targetConfigSchema = z.strictObject({
   targetId: idSchema,
   hostRef: z.string().min(1),
   components: z.array(z.enum(COMPONENTS)).min(1),
+  mapping: z.lazy(() => z.array(componentMappingManifestSchema)).nullable().optional(),
   credentialRef: credentialRefSchema.nullable().optional(),
   enabled: z.boolean().default(true),
 })
@@ -322,6 +346,7 @@ export type ConcurrencyConfig = z.infer<typeof concurrencyConfigSchema>
  */
 export const businessConfigSchema = z.strictObject({
   schemaVersion: schemaVersionSchema,
+  provenance: z.enum(['PRODUCTION', 'TEST_FIXTURE']).default('PRODUCTION'),
   schedule: scheduleConfigSchema,
   concurrency: concurrencyConfigSchema,
   sources: z.array(sourceConfigSchema).min(1),
@@ -441,6 +466,87 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
       issues.push({ code: 'UNKNOWN_QUERY_TEMPLATE', path: `sources.${source.sourceId}.queryTemplateId`, message: `Source references unknown query template ${source.queryTemplateId}` })
     }
   }
+  const mappingIds = new Set<string>()
+  const registerMappingId = (mappingId: string, path: string): void => {
+    if (mappingIds.has(mappingId)) {
+      issues.push({ code: 'DUPLICATE_MAPPING_ID', path, message: `Duplicate mapping ID ${mappingId}` })
+    }
+    mappingIds.add(mappingId)
+  }
+  for (const source of config.sources) {
+    const basePath = `sources.${source.sourceId}`
+    const mapping = source.mapping ?? null
+    if (mapping !== null) {
+      registerMappingId(mapping.mappingId, `${basePath}.mapping.mappingId`)
+      if (mapping.sourceId !== source.sourceId) {
+        issues.push({ code: 'MAPPING_SOURCE_MISMATCH', path: `${basePath}.mapping.sourceId`, message: `Mapping ${mapping.mappingId} targets source ${mapping.sourceId}, not ${source.sourceId}` })
+      }
+      if (source.mappingId && source.mappingId !== mapping.mappingId) {
+        issues.push({ code: 'MAPPING_ID_MISMATCH', path: `${basePath}.mappingId`, message: `Source mappingId ${source.mappingId} does not match mapping ${mapping.mappingId}` })
+      }
+      const mappingIssues = source.sourceSchema
+        ? validateSourceMappingAgainstSchema(mapping, source.sourceSchema).issues
+        : validateSourceMappingManifest(mapping)
+      for (const issue of mappingIssues) {
+        issues.push({ ...issue, path: `${basePath}.mapping.${issue.path}` })
+      }
+      const whitelist = new Set(source.fieldWhitelist)
+      for (const ref of referencedSourceColumns(mapping)) {
+        if (!whitelist.has(ref.column)) {
+          issues.push({ code: 'SOURCE_COLUMN_NOT_WHITELISTED', path: `${basePath}.fieldWhitelist`, message: `Mapped source column ${ref.column} is not in fieldWhitelist` })
+        }
+      }
+    }
+    if (source.enabled) {
+      if (mapping === null) {
+        issues.push({ code: 'MISSING_SOURCE_MAPPING', path: `${basePath}.mapping`, message: `Enabled source ${source.sourceId} requires a mapping manifest` })
+      }
+      if (!source.sourceSchema) {
+        issues.push({ code: 'SOURCE_SCHEMA_MISSING', path: `${basePath}.sourceSchema`, message: `Enabled source ${source.sourceId} requires a source schema for startup validation` })
+      }
+    }
+  }
+  const enabledComponentMappings = new Set<Component>()
+  const missingComponentReported = new Set<Component>()
+  for (const target of config.targets) {
+    const basePath = `targets.${target.targetId}`
+    const manifests = target.mapping ?? []
+    const seenComponents = new Set<Component>()
+    for (let index = 0; index < manifests.length; index += 1) {
+      const manifest = manifests[index]
+      if (manifest === undefined) continue
+      registerMappingId(manifest.mappingId, `${basePath}.mapping[${index}].mappingId`)
+      for (const issue of validateComponentMappingManifest(manifest)) {
+        issues.push({ ...issue, path: `${basePath}.mapping[${index}].${issue.path}` })
+      }
+      if (manifest.targetId !== target.targetId) {
+        issues.push({ code: 'MAPPING_TARGET_MISMATCH', path: `${basePath}.mapping[${index}].targetId`, message: `Mapping ${manifest.mappingId} targets ${manifest.targetId}, not ${target.targetId}` })
+      }
+      if (!target.components.includes(manifest.component)) {
+        issues.push({ code: 'UNKNOWN_TARGET_COMPONENT', path: `${basePath}.mapping[${index}].component`, message: `Target ${target.targetId} does not declare component ${manifest.component}` })
+      }
+      if (seenComponents.has(manifest.component)) {
+        issues.push({ code: 'DUPLICATE_COMPONENT_MAPPING', path: `${basePath}.mapping[${index}].component`, message: `Duplicate mapping for component ${manifest.component}` })
+      }
+      seenComponents.add(manifest.component)
+      if (target.enabled) enabledComponentMappings.add(manifest.component)
+    }
+    if (target.enabled) {
+      for (const component of target.components) {
+        if (!seenComponents.has(component)) {
+          missingComponentReported.add(component)
+          issues.push({ code: 'MISSING_COMPONENT_MAPPING', path: `${basePath}.mapping.${component}`, message: `Enabled target ${target.targetId} requires a mapping for component ${component}` })
+        }
+      }
+    }
+  }
+  if (config.provenance === 'PRODUCTION') {
+    for (const component of COMPONENTS) {
+      if (!enabledComponentMappings.has(component) && !missingComponentReported.has(component)) {
+        issues.push({ code: 'MISSING_COMPONENT_MAPPING', path: `targets.componentMappings.${component}`, message: `Production configuration requires a mapping for component ${component}` })
+      }
+    }
+  }
   const metricDefinitions: RuleMetricDefinitionView[] = []
   const metricProfileIds = new Set<string>()
   for (const profile of config.metricProfiles) {
@@ -491,9 +597,17 @@ export const sourceFieldMappingSchema = z.strictObject({
   transform: z.string().min(1),
   required: z.boolean(),
   piiClass: z.string().min(1),
+  precision: z.number().int().nonnegative().optional(),
+  scale: z.number().int().nonnegative().optional(),
 })
 /** Field mapping entry of a source mapping manifest. */
 export type SourceFieldMapping = z.infer<typeof sourceFieldMappingSchema>
+
+/** Field mapping coercion types supported by event standardization (§6.2.1). */
+export const SOURCE_FIELD_MAPPING_TYPES = ['string', 'enum', 'int', 'decimal', 'datetime', 'boolean'] as const
+
+/** Controlled field transforms supported by event standardization; SQL, expressions, and scripts are rejected (§6.2.1). */
+export const SOURCE_FIELD_MAPPING_TRANSFORMS = ['none', 'trim', 'tokenize', 'statusMapping', 'toDecimalString', 'toUtcIso'] as const
 
 /** Source mapping manifest (§6.2.1): table, columns, watermark, status, PII. */
 export const sourceMappingManifestSchema = z.strictObject({
@@ -504,11 +618,12 @@ export const sourceMappingManifestSchema = z.strictObject({
   table: z.string().min(1),
   primaryKey: z.array(z.string().min(1)).min(1),
   eventTimeColumn: z.string().min(1),
+  eventTimeFormat: z.string().min(1),
   sourceVersionColumn: z.string().min(1).nullable().optional(),
   watermark: z.strictObject({
     type: z.enum(['TIMESTAMP', 'AUTO_INCREMENT', 'VERSION']),
     column: z.string().min(1),
-    initialValue: z.string().min(1),
+    initialValue: z.union([z.string().min(1), z.number(), z.null()]),
     overlapMs: z.number().int().nonnegative(),
   }),
   deleteSemantics: z.enum(['NONE', 'TOMBSTONE', 'SOFT_DELETE']),
@@ -557,10 +672,44 @@ export const SOURCE_MAPPING_REQUIRED_TARGET_FIELDS: Readonly<Record<SourceMappin
   ],
 }
 
+const SOURCE_MAPPING_TYPE_SET: ReadonlySet<string> = new Set(SOURCE_FIELD_MAPPING_TYPES)
+const SOURCE_MAPPING_TRANSFORM_SET: ReadonlySet<string> = new Set(SOURCE_FIELD_MAPPING_TRANSFORMS)
+
+function isValidTimezone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone })
+    return true
+  } catch (error) {
+    if (error instanceof RangeError) return false
+    throw error
+  }
+}
+
 /**
- * Validate a source mapping manifest: table/columns/time/primary key/status
- * mapping, DTO required-field coverage, uncovered status enum values,
- * unclassified PII, and delete semantics (§6.2.1).
+ * List every source column referenced by a mapping manifest: primary key,
+ * event time, watermark, source version, delete marker, and mapped columns.
+ * @param manifest - source mapping manifest.
+ * @returns referenced columns with their manifest paths.
+ */
+export function referencedSourceColumns(manifest: SourceMappingManifest): { column: string; path: string }[] {
+  const refs: { column: string; path: string }[] = []
+  manifest.primaryKey.forEach((column, index) => {
+    refs.push({ column, path: `primaryKey[${index}]` })
+  })
+  refs.push({ column: manifest.eventTimeColumn, path: 'eventTimeColumn' })
+  refs.push({ column: manifest.watermark.column, path: 'watermark.column' })
+  if (manifest.sourceVersionColumn) refs.push({ column: manifest.sourceVersionColumn, path: 'sourceVersionColumn' })
+  if (manifest.deleteColumn) refs.push({ column: manifest.deleteColumn, path: 'deleteColumn' })
+  for (const mapping of manifest.fieldMappings) {
+    refs.push({ column: mapping.sourceColumn, path: `fieldMappings.${mapping.targetField}.sourceColumn` })
+  }
+  return refs
+}
+
+/**
+ * Validate a source mapping manifest: DTO required-field coverage, status
+ * mapping coverage, delete semantics, PII classification, controlled
+ * transforms, field types, and timezone (§6.2.1).
  * @param manifest - source mapping manifest.
  * @param sourceStatusValues - status values expected from the configured source (optional).
  * @returns validation issues; empty when valid.
@@ -587,15 +736,25 @@ export function validateSourceMappingManifest(
   } else if (manifest.statusMapping.length === 0) {
     issues.push({ code: 'MISSING_STATUS_MAPPING', path: 'statusMapping', message: `Event type ${manifest.eventType} requires statusMapping` })
   }
+  const statusValues = new Set<string>()
+  for (const entry of manifest.statusMapping) {
+    if (statusValues.has(entry.sourceValue)) {
+      issues.push({ code: 'DUPLICATE_STATUS_MAPPING', path: 'statusMapping', message: `Duplicate statusMapping source value ${entry.sourceValue}` })
+    }
+    statusValues.add(entry.sourceValue)
+  }
   for (const sourceValue of sourceStatusValues) {
-    if (!manifest.statusMapping.some(mapping => mapping.sourceValue === sourceValue)) {
+    if (!statusValues.has(sourceValue)) {
       issues.push({ code: 'UNCOVERED_STATUS_VALUE', path: 'statusMapping', message: `Source status value ${sourceValue} is not covered by statusMapping` })
     }
   }
   if (manifest.deleteSemantics === 'SOFT_DELETE' && (!manifest.deleteColumn || manifest.deleteValue === undefined || manifest.deleteValue === null)) {
     issues.push({ code: 'SOFT_DELETE_MISSING_COLUMNS', path: 'deleteSemantics', message: 'SOFT_DELETE requires deleteColumn and deleteValue' })
   }
-  const piiFields = new Set(manifest.piiFields.map(field => field.field))
+  if (manifest.deleteSemantics === 'TOMBSTONE' && (!manifest.deleteColumn || manifest.deleteValue === undefined || manifest.deleteValue === null)) {
+    issues.push({ code: 'TOMBSTONE_MISSING_COLUMNS', path: 'deleteSemantics', message: 'TOMBSTONE requires deleteColumn and deleteValue' })
+  }
+  const piiFields = new Map(manifest.piiFields.map(field => [field.field, field]))
   for (const mapping of manifest.fieldMappings) {
     if (mapping.piiClass !== 'NONE' && !piiFields.has(mapping.targetField)) {
       issues.push({
@@ -604,13 +763,109 @@ export function validateSourceMappingManifest(
         message: `PII field ${mapping.targetField} must be declared in piiFields`,
       })
     }
-  }
-  for (const mapping of manifest.fieldMappings) {
-    if (mapping.type.trim().length === 0) {
-      issues.push({ code: 'INVALID_FIELD_TYPE', path: `fieldMappings.${mapping.targetField}`, message: 'Field mapping type is required' })
+    const declared = piiFields.get(mapping.targetField)
+    if (declared !== undefined && declared.class !== mapping.piiClass) {
+      issues.push({
+        code: 'PII_CLASS_MISMATCH',
+        path: `piiFields.${declared.field}`,
+        message: `PII field ${declared.field} class ${declared.class} does not match mapping piiClass ${mapping.piiClass}`,
+      })
     }
   }
+  const piiFieldNames = new Set<string>()
+  for (const field of manifest.piiFields) {
+    if (piiFieldNames.has(field.field)) {
+      issues.push({ code: 'DUPLICATE_PII_FIELD', path: `piiFields.${field.field}`, message: `Duplicate piiFields entry ${field.field}` })
+    }
+    piiFieldNames.add(field.field)
+    if (!targetFields.has(field.field)) {
+      issues.push({ code: 'UNKNOWN_PII_FIELD', path: `piiFields.${field.field}`, message: `PII field ${field.field} is not mapped by any fieldMapping` })
+    }
+  }
+  const sourceColumns = new Set<string>()
+  const mappedTargetFields = new Set<string>()
+  for (const mapping of manifest.fieldMappings) {
+    if (sourceColumns.has(mapping.sourceColumn)) {
+      issues.push({ code: 'DUPLICATE_SOURCE_COLUMN', path: `fieldMappings.${mapping.targetField}.sourceColumn`, message: `Duplicate field mapping for source column ${mapping.sourceColumn}` })
+    }
+    sourceColumns.add(mapping.sourceColumn)
+    if (mappedTargetFields.has(mapping.targetField)) {
+      issues.push({ code: 'DUPLICATE_TARGET_FIELD', path: `fieldMappings.${mapping.targetField}`, message: `Duplicate field mapping for target field ${mapping.targetField}` })
+    }
+    mappedTargetFields.add(mapping.targetField)
+    if (mapping.type.trim().length === 0) {
+      issues.push({ code: 'INVALID_FIELD_TYPE', path: `fieldMappings.${mapping.targetField}`, message: 'Field mapping type is required' })
+    } else if (!SOURCE_MAPPING_TYPE_SET.has(mapping.type)) {
+      issues.push({ code: 'INVALID_FIELD_TYPE', path: `fieldMappings.${mapping.targetField}.type`, message: `Field mapping type ${mapping.type} is not a supported coercion type` })
+    }
+    if (!SOURCE_MAPPING_TRANSFORM_SET.has(mapping.transform)) {
+      issues.push({ code: 'UNSUPPORTED_TRANSFORM', path: `fieldMappings.${mapping.targetField}.transform`, message: `Transform ${mapping.transform} is not an allowed controlled transform` })
+    }
+  }
+  if (!isValidTimezone(manifest.timezone)) {
+    issues.push({ code: 'INVALID_TIMEZONE', path: 'timezone', message: `Timezone ${manifest.timezone} is not a valid IANA timezone` })
+  }
   return issues
+}
+
+/**
+ * Validate a source mapping manifest against a declared source schema:
+ * table, columns, event time, primary key, status enum values, field type and
+ * precision, and schema drift handling. Unknown source columns are returned in
+ * both drift modes so they are never silently dropped; FAIL rejects each one and
+ * QUARANTINE rejects only when the count exceeds maxUnknownColumns (§6.2.1).
+ * @param manifest - source mapping manifest.
+ * @param schema - declared source schema.
+ * @returns validation issues and the unknown source column names.
+ */
+export function validateSourceMappingAgainstSchema(
+  manifest: SourceMappingManifest,
+  schema: SourceSchema,
+): { issues: ConfigValidationIssue[]; unknownColumns: string[] } {
+  const issues: ConfigValidationIssue[] = [...validateSourceMappingManifest(manifest, schema.statusValues ?? [])]
+  if (manifest.table !== schema.table) {
+    issues.push({ code: 'SOURCE_TABLE_MISMATCH', path: 'table', message: `Mapping table ${manifest.table} does not match source schema table ${schema.table}` })
+  }
+  const columns = new Map<string, SourceColumn>()
+  for (const column of schema.columns) columns.set(column.name, column)
+  const referenced = new Set<string>()
+  for (const ref of referencedSourceColumns(manifest)) {
+    referenced.add(ref.column)
+    if (!columns.has(ref.column)) {
+      issues.push({ code: 'SOURCE_COLUMN_MISSING', path: ref.path, message: `Source schema ${schema.table} has no column ${ref.column}` })
+    }
+  }
+  for (const mapping of manifest.fieldMappings) {
+    const column = columns.get(mapping.sourceColumn)
+    if (column === undefined) continue
+    if (column.type.trim().toLowerCase() !== mapping.type.trim().toLowerCase()) {
+      issues.push({
+        code: 'FIELD_TYPE_MISMATCH',
+        path: `fieldMappings.${mapping.targetField}.type`,
+        message: `Mapping type ${mapping.type} does not match source column ${mapping.sourceColumn} type ${column.type}`,
+      })
+    }
+    if ((column.precision ?? null) !== (mapping.precision ?? null) || (column.scale ?? null) !== (mapping.scale ?? null)) {
+      issues.push({
+        code: 'FIELD_PRECISION_MISMATCH',
+        path: `fieldMappings.${mapping.targetField}.precision`,
+        message: `Mapping precision/scale does not match source column ${mapping.sourceColumn}`,
+      })
+    }
+  }
+  const unknownColumns = schema.columns.filter(column => !referenced.has(column.name)).map(column => column.name)
+  if (manifest.schemaDrift.mode === 'FAIL') {
+    for (const column of unknownColumns) {
+      issues.push({ code: 'UNKNOWN_SOURCE_COLUMN', path: `sourceSchema.columns.${column}`, message: `Source column ${column} is not mapped; schema drift mode FAIL rejects unknown columns` })
+    }
+  } else if (unknownColumns.length > manifest.schemaDrift.maxUnknownColumns) {
+    issues.push({
+      code: 'UNKNOWN_SOURCE_COLUMNS_EXCEED_LIMIT',
+      path: 'schemaDrift.maxUnknownColumns',
+      message: `Source schema has ${unknownColumns.length} unknown columns, exceeding QUARANTINE limit ${manifest.schemaDrift.maxUnknownColumns}`,
+    })
+  }
+  return { issues, unknownColumns }
 }
 
 /** Required metrics per component (§6.5), frozen for the eight V1 components. */
@@ -636,6 +891,20 @@ export const componentRequiredMetricSchema = z.strictObject({
 /** Required metric entry of a component mapping manifest. */
 export type ComponentRequiredMetric = z.infer<typeof componentRequiredMetricSchema>
 
+/** Failure classes a component mapping must route to a task error or data quality outcome (§6.5.1). */
+export const COMPONENT_FAILURE_MAPPING_KEYS = ['connectFailed', 'timeout', 'outputLimit', 'parseFailed'] as const
+
+/** Allowed outcomes for component failureMapping entries. */
+export const COMPONENT_FAILURE_OUTCOMES = ['TASK_ERROR', 'DATA_QUALITY'] as const
+
+/** Source reference object for a component mapping manifest (§6.5.1). */
+export const componentSourceReferenceObjectSchema = z.strictObject({
+  type: z.enum(['SSH_TEMPLATE', 'HTTP_TEMPLATE']),
+  id: z.string().min(1),
+})
+/** Component mapping source reference: logical reference string or versioned template object. */
+export const componentSourceReferenceSchema = z.union([z.string().min(1), componentSourceReferenceObjectSchema])
+
 /** Component mapping manifest (§6.5.1). */
 export const componentMappingManifestSchema = z.strictObject({
   mappingId: idSchema,
@@ -651,18 +920,51 @@ export const componentMappingManifestSchema = z.strictObject({
   parserVersion: schemaVersionSchema,
   requiredMetrics: z.array(componentRequiredMetricSchema).min(1),
   failureMapping: z.record(z.string(), z.string()),
-  sampleInterval: durationSchema,
+  sampleInterval: z.union([durationSchema, z.number().int().positive()]),
   timeoutMs: z.number().int().positive(),
   maxBytes: z.number().int().positive(),
-  sourceReference: z.string().min(1),
+  sourceReference: componentSourceReferenceSchema,
   configSnapshotId: idSchema.nullable().optional(),
 })
 /** Component mapping manifest. */
 export type ComponentMappingManifest = z.infer<typeof componentMappingManifestSchema>
 
 /**
- * Validate a component mapping manifest: mode/template consistency and full
- * coverage of the component's required metrics (§6.5.1).
+ * Normalize a component metric key for coverage comparison: case, spaces,
+ * underscores, and hyphens are ignored (§6.5.1).
+ * @param metricKey - metric key from a manifest or the frozen component table.
+ * @returns normalized comparison key.
+ */
+export function normalizeComponentMetricKey(metricKey: string): string {
+  return metricKey.toLowerCase().replace(/[\s_-]+/gu, '')
+}
+
+function validateHttpEndpointRef(endpointRef: string): ConfigValidationIssue[] {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//iu.test(endpointRef)) return []
+  let parsed: URL
+  try {
+    parsed = new URL(endpointRef)
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return [{ code: 'INVALID_HTTP_ENDPOINT', path: 'endpointRef', message: `HTTP endpoint ${endpointRef} is not a valid URL` }]
+    }
+    throw error
+  }
+  const issues: ConfigValidationIssue[] = []
+  if (parsed.protocol !== 'https:') {
+    issues.push({ code: 'HTTP_ENDPOINT_REQUIRES_TLS', path: 'endpointRef', message: 'HTTP collection endpoint must use HTTPS' })
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    issues.push({ code: 'HTTP_ENDPOINT_EMBEDDED_CREDENTIALS', path: 'endpointRef', message: 'HTTP endpoint must not embed credentials; use credentialRef' })
+  }
+  return issues
+}
+
+/**
+ * Validate a component mapping manifest: mode/template consistency, required
+ * failure routing, full coverage of the component's required metrics with
+ * normalized metric keys, source reference consistency, and HTTPS endpoints
+ * (§6.5.1).
  * @param manifest - component mapping manifest.
  * @returns validation issues; empty when valid.
  */
@@ -677,16 +979,64 @@ export function validateComponentMappingManifest(manifest: ComponentMappingManif
   if (!manifest.commandTemplateId && !manifest.httpTemplateId) {
     issues.push({ code: 'MISSING_COLLECTION_TEMPLATE', path: 'commandTemplateId', message: 'At least one collection template is required' })
   }
-  const metrics = new Set(manifest.requiredMetrics.map(metric => metric.metricKey))
+  const failureKeys = new Set(Object.keys(manifest.failureMapping))
+  for (const key of COMPONENT_FAILURE_MAPPING_KEYS) {
+    const outcome = manifest.failureMapping[key]
+    if (outcome === undefined) {
+      issues.push({ code: 'MISSING_FAILURE_MAPPING', path: `failureMapping.${key}`, message: `failureMapping requires an entry for ${key}` })
+    } else if (!(COMPONENT_FAILURE_OUTCOMES as readonly string[]).includes(outcome)) {
+      issues.push({ code: 'INVALID_FAILURE_MAPPING', path: `failureMapping.${key}`, message: `failureMapping.${key} must be TASK_ERROR or DATA_QUALITY` })
+    }
+  }
+  for (const key of failureKeys) {
+    if (!(COMPONENT_FAILURE_MAPPING_KEYS as readonly string[]).includes(key)) {
+      issues.push({ code: 'UNKNOWN_FAILURE_MAPPING_KEY', path: `failureMapping.${key}`, message: `Unknown failureMapping key ${key}` })
+    }
+  }
+  const metrics = new Map<string, ComponentRequiredMetric>()
+  for (const metric of manifest.requiredMetrics) {
+    const key = normalizeComponentMetricKey(metric.metricKey)
+    if (metrics.has(key)) {
+      issues.push({ code: 'DUPLICATE_COMPONENT_METRIC', path: `requiredMetrics.${metric.metricKey}`, message: `Duplicate metric ${metric.metricKey}` })
+      continue
+    }
+    metrics.set(key, metric)
+  }
   for (const required of COMPONENT_REQUIRED_METRICS[manifest.component]) {
-    if (!metrics.has(required)) {
+    const entry = metrics.get(normalizeComponentMetricKey(required))
+    if (entry === undefined) {
       issues.push({
         code: 'MISSING_COMPONENT_METRIC',
         path: `requiredMetrics.${required}`,
         message: `Component ${manifest.component} requires metric ${required}`,
       })
+    } else if (!entry.required) {
+      issues.push({
+        code: 'COMPONENT_METRIC_NOT_REQUIRED',
+        path: `requiredMetrics.${required}.required`,
+        message: `Component ${manifest.component} requires metric ${required} to be marked required`,
+      })
     }
   }
+  if (typeof manifest.sourceReference !== 'string') {
+    const expectedType = manifest.collectionMode === 'SSH' ? 'SSH_TEMPLATE' : 'HTTP_TEMPLATE'
+    if (manifest.sourceReference.type !== expectedType) {
+      issues.push({
+        code: 'SOURCE_REFERENCE_MODE_MISMATCH',
+        path: 'sourceReference.type',
+        message: `sourceReference.type must be ${expectedType} for ${manifest.collectionMode} collection`,
+      })
+    }
+    const expectedId = manifest.collectionMode === 'SSH' ? manifest.commandTemplateId : manifest.httpTemplateId
+    if (expectedId && manifest.sourceReference.id !== expectedId) {
+      issues.push({
+        code: 'SOURCE_REFERENCE_TEMPLATE_MISMATCH',
+        path: 'sourceReference.id',
+        message: `sourceReference.id must match the active collection template ${expectedId}`,
+      })
+    }
+  }
+  if (manifest.collectionMode === 'HTTP') issues.push(...validateHttpEndpointRef(manifest.endpointRef))
   return issues
 }
 
@@ -700,6 +1050,9 @@ export function validateComponentMappingSet(manifests: readonly ComponentMapping
   const issues: ConfigValidationIssue[] = []
   const seen = new Set<Component>()
   for (const manifest of manifests) {
+    if (seen.has(manifest.component)) {
+      issues.push({ code: 'DUPLICATE_COMPONENT_MAPPING', path: `componentMappings.${manifest.component}`, message: `Duplicate mapping for component ${manifest.component}` })
+    }
     seen.add(manifest.component)
     issues.push(...validateComponentMappingManifest(manifest))
   }
@@ -707,6 +1060,81 @@ export function validateComponentMappingSet(manifests: readonly ComponentMapping
     if (!seen.has(component)) {
       issues.push({ code: 'MISSING_COMPONENT_MAPPING', path: `componentMappings.${component}`, message: `Missing mapping for component ${component}` })
     }
+  }
+  return issues
+}
+
+function setConfigSnapshotBinding(config: BusinessConfig, configSnapshotId: string | null): BusinessConfig {
+  return {
+    ...config,
+    sources: config.sources.map((source) => {
+      const { mapping, ...rest } = source
+      const nextSource: SourceConfig = { ...rest, configSnapshotId }
+      if (mapping !== undefined && mapping !== null) nextSource.mapping = { ...mapping, configSnapshotId }
+      else if (mapping === null) nextSource.mapping = null
+      return nextSource
+    }),
+    targets: config.targets.map((target) => {
+      const { mapping, ...rest } = target
+      const nextTarget: TargetConfig = { ...rest }
+      if (mapping !== undefined && mapping !== null) nextTarget.mapping = mapping.map(entry => ({ ...entry, configSnapshotId }))
+      else if (mapping === null) nextTarget.mapping = null
+      return nextTarget
+    }),
+  }
+}
+
+/**
+ * Fix every source, source mapping, and component mapping manifest in the
+ * business configuration to one snapshot identifier (§6.2.1, §6.5.1).
+ * @param config - parsed business configuration.
+ * @param configSnapshotId - snapshot identifier to bind.
+ * @returns a copy of the configuration with snapshot identifiers stamped.
+ */
+export function bindConfigSnapshotId(config: BusinessConfig, configSnapshotId: string): BusinessConfig {
+  return setConfigSnapshotBinding(config, configSnapshotId)
+}
+
+/**
+ * Clear snapshot identifiers from a business configuration before hashing or
+ * comparing snapshot content; the hash covers manifest versions but not the
+ * snapshot identifier stamped at activation.
+ * @param config - parsed business configuration.
+ * @returns a copy of the configuration with every snapshot identifier set to null.
+ */
+export function normalizeConfigSnapshotIds(config: BusinessConfig): BusinessConfig {
+  return setConfigSnapshotBinding(config, null)
+}
+
+/**
+ * Verify that every source, source mapping, and component mapping manifest in a
+ * stored snapshot carries the snapshot's identifier.
+ * @param config - parsed business configuration read from a snapshot.
+ * @param configSnapshotId - snapshot identifier expected on every manifest.
+ * @returns validation issues; empty when all bindings match.
+ */
+export function validateConfigSnapshotBinding(config: BusinessConfig, configSnapshotId: string): ConfigValidationIssue[] {
+  const issues: ConfigValidationIssue[] = []
+  const check = (bound: string | null | undefined, path: string): void => {
+    if (bound !== configSnapshotId) {
+      issues.push({
+        code: 'CONFIG_SNAPSHOT_BINDING_MISMATCH',
+        path,
+        message: `Manifest snapshot binding ${bound ?? 'null'} does not match snapshot ${configSnapshotId}`,
+      })
+    }
+  }
+  for (const source of config.sources) {
+    check(source.configSnapshotId, `sources.${source.sourceId}.configSnapshotId`)
+    if (source.mapping !== undefined && source.mapping !== null) {
+      check(source.mapping.configSnapshotId, `sources.${source.sourceId}.mapping.configSnapshotId`)
+    }
+  }
+  for (const target of config.targets) {
+    const manifests = target.mapping ?? []
+    manifests.forEach((manifest, index) => {
+      check(manifest.configSnapshotId, `targets.${target.targetId}.mapping[${index}].configSnapshotId`)
+    })
   }
   return issues
 }

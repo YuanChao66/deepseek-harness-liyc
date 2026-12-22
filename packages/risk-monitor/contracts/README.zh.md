@@ -44,7 +44,7 @@ kind: "package-reference"
 
 ### 配置
 
-`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。可选的 `lateData` 策略设置迟到 `threshold` 与 `recalcVersionRetention` 数量（默认 2）。
+`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateSourceMappingAgainstSchema`、`validateComponentMappingManifest`、`validateComponentMappingSet`、`validateConfigSnapshotBinding`）。业务 YAML 内嵌 `sources[].mapping` 与 `sources[].sourceSchema`，用于启动时校验表、列、事件时间、主键、状态枚举、DTO 字段、PII 分类与 schema drift；内嵌 `targets[].mapping`，校验八类组件的必需指标与失败路由；并以 `provenance` 标记 `PRODUCTION` 或 `TEST_FIXTURE`；`bindConfigSnapshotId` 与 `normalizeConfigSnapshotIds` 把清单版本固定到活动快照。可选的 `lateData` 策略设置迟到 `threshold` 与 `recalcVersionRetention` 数量（默认 2）。
 
 `businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。
 
@@ -54,7 +54,7 @@ kind: "package-reference"
 
 ### Fixtures 与样例
 
-`fixtures/` 保存最小契约 fixture 集合；`config/samples/` 保存模式合法的样例文件。两者都只是测试数据，不是生产配置。
+`fixtures/` 保存最小契约 fixture 集合；`config/samples/` 保存模式合法的样例文件。两者都只是测试数据，涉及业务来源标记时均为 `TEST_FIXTURE`，不是生产配置。
 
 -----
 

@@ -3,9 +3,12 @@ import { createHash } from 'node:crypto'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import {
   CONTRACT_SCHEMA_VERSION,
+  bindConfigSnapshotId,
   businessConfigSchema,
   canonicalizeJson,
+  normalizeConfigSnapshotIds,
   validateBusinessConfig,
+  validateConfigSnapshotBinding,
   type AuditRecord,
   type BusinessConfig,
   type ConfigSnapshot,
@@ -246,13 +249,15 @@ export class ConfigService {
    */
   async loadAndValidate(): Promise<BusinessConfig> {
     const config = await this.loader.loadAndValidate()
+    const configIssues = validateBusinessConfig(config)
+    if (configIssues.length > 0) throw new RiskMonitorBusinessConfigError(configIssues)
     const issues = await this.validateCredentialReferences(config)
     if (issues.length > 0) throw new RiskMonitorBusinessConfigError(issues)
     const credentialRefs = collectCredentialRefs(config, this.runtimeConfig())
     this.pending = {
       config,
       credentialRefs,
-      businessConfigHash: sha256Json(config),
+      businessConfigHash: sha256Json(normalizeConfigSnapshotIds(config)),
       scheduleSnapshotHash: sha256Json(config.schedule ?? null),
     }
     return config
@@ -309,7 +314,7 @@ export class ConfigService {
         scheduleSnapshotHash: loaded.scheduleSnapshotHash,
       }),
     })
-    await this.content.write(snapshotId, loaded.config)
+    await this.content.write(snapshotId, bindConfigSnapshotId(loaded.config, snapshotId))
     await this.store.commitConfigSnapshot({
       next: snapshot,
       expectedActiveVersion: active?.version ?? null,
@@ -408,7 +413,7 @@ export class ConfigService {
       }),
     })
     try {
-      await this.content.write(snapshotId, loaded.config)
+      await this.content.write(snapshotId, bindConfigSnapshotId(loaded.config, snapshotId))
       await this.store.commitConfigSnapshot({
         next: snapshot,
         expectedActiveVersion: active?.version ?? null,
@@ -539,7 +544,7 @@ export class ConfigService {
       targetVersion: target.version,
     })
     try {
-      await this.content.write(snapshotId, targetConfig)
+      await this.content.write(snapshotId, bindConfigSnapshotId(targetConfig, snapshotId))
       await this.store.commitConfigSnapshot({
         next: snapshot,
         expectedActiveVersion: active?.version ?? null,
@@ -823,7 +828,9 @@ export class ConfigService {
     if (!parsed.success) throw new RiskMonitorBusinessConfigError(schemaIssues(parsed.error))
     const issues = validateBusinessConfig(parsed.data)
     if (issues.length > 0) throw new RiskMonitorBusinessConfigError(issues)
-    if (sha256Json(parsed.data) !== snapshot.businessConfigHash) {
+    const bindingIssues = validateConfigSnapshotBinding(parsed.data, configSnapshotId)
+    if (bindingIssues.length > 0) throw new RiskMonitorBusinessConfigError(bindingIssues)
+    if (sha256Json(normalizeConfigSnapshotIds(parsed.data)) !== snapshot.businessConfigHash) {
       throw new HarnessError(
         `Configuration snapshot content hash does not match snapshot ${configSnapshotId}`,
         'CONFIG_SNAPSHOT_CONTENT_INVALID',

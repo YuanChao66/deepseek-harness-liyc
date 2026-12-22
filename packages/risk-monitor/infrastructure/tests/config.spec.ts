@@ -144,7 +144,7 @@ describe('YamlBusinessConfigAdapter', () => {
 
   it('reports broken references during semantic validation', async () => {
     const sample = await readFile(samplePath, 'utf8')
-    const path = await tempBusinessConfig(sample.replace('      sourceId: src-mysql-tx\n', '      sourceId: src-missing\n'))
+    const path = await tempBusinessConfig(sample.replace('      sourceId: src-mysql-tx\n      template:', '      sourceId: src-missing\n      template:'))
     const adapter = new YamlBusinessConfigAdapter(path)
     await expect(adapter.loadAndValidate()).rejects.toMatchObject({
       code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
@@ -170,5 +170,70 @@ describe('YamlBusinessConfigAdapter', () => {
       code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
       issues: [{ code: 'UNKNOWN_METRIC_REF' }],
     })
+  })
+
+  it('rejects a source mapping that references a column missing from the declared source schema', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(sample.replace('eventTimeColumn: created_at', 'eventTimeColumn: missing_col'))
+    const adapter = new YamlBusinessConfigAdapter(path)
+    await expect(adapter.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: expect.arrayContaining([
+        expect.objectContaining({ code: 'SOURCE_COLUMN_MISSING', path: 'sources.src-mysql-tx.mapping.eventTimeColumn' }),
+      ]),
+    })
+  })
+
+  it('rejects a component mapping that omits a required metric', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(
+      sample.replace(
+        '- { metricKey: QPS, unit: count/s, aggregation: AVG, window: 1m, required: true }',
+        '- { metricKey: Other, unit: count/s, aggregation: AVG, window: 1m, required: true }',
+      ),
+    )
+    const adapter = new YamlBusinessConfigAdapter(path)
+    await expect(adapter.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: expect.arrayContaining([
+        expect.objectContaining({ code: 'MISSING_COMPONENT_METRIC', path: 'targets.target-app-1.mapping[0].requiredMetrics.QPS' }),
+      ]),
+    })
+  })
+
+  it('rejects unknown source columns under FAIL drift mode', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(
+      sample.replace(
+        '- { name: created_at, type: datetime, nullable: false }',
+        '- { name: created_at, type: datetime, nullable: false }\n        - { name: extra_col, type: string, nullable: true }',
+      ),
+    )
+    const adapter = new YamlBusinessConfigAdapter(path)
+    await expect(adapter.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          code: 'UNKNOWN_SOURCE_COLUMN',
+          path: 'sources.src-mysql-tx.mapping.sourceSchema.columns.extra_col',
+        }),
+      ]),
+    })
+  })
+
+  it('accepts unknown source columns within the QUARANTINE limit and keeps them visible', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(
+      sample
+        .replace('        mode: FAIL\n        maxUnknownColumns: 0', '        mode: QUARANTINE\n        maxUnknownColumns: 1')
+        .replace(
+          '- { name: created_at, type: datetime, nullable: false }',
+          '- { name: created_at, type: datetime, nullable: false }\n        - { name: extra_col, type: string, nullable: true }',
+        ),
+    )
+    const adapter = new YamlBusinessConfigAdapter(path)
+    const config = await adapter.loadAndValidate()
+    expect(config.sources[0]?.mapping?.schemaDrift).toEqual({ mode: 'QUARANTINE', maxUnknownColumns: 1 })
+    expect(config.sources[0]?.sourceSchema?.columns.map(column => column.name)).toContain('extra_col')
   })
 })

@@ -44,7 +44,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 ### Configuration
 
-`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`). The optional `lateData` policy sets the lateness `threshold` and the `recalcVersionRetention` count (default 2).
+`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateSourceMappingAgainstSchema`, `validateComponentMappingManifest`, `validateComponentMappingSet`, `validateConfigSnapshotBinding`). Business YAML embeds `sources[].mapping` and `sources[].sourceSchema` for startup table, column, event-time, primary-key, status-enum, DTO-field, PII-class, and drift validation, embeds `targets[].mapping` for the eight-component metric and failure-routing checks, and marks `provenance` as `PRODUCTION` or `TEST_FIXTURE`; `bindConfigSnapshotId` and `normalizeConfigSnapshotIds` pin manifest versions to the active snapshot. The optional `lateData` policy sets the lateness `threshold` and the `recalcVersionRetention` count (default 2).
 
 `businessConfigSchema` requires a `concurrency` block with positive integer `global`, `collection`, `evaluation`, `notification`, and `report` budgets; the sample YAML and configuration fixture use 8/3/2/1/1.
 
@@ -54,7 +54,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 ### Fixtures and samples
 
-`fixtures/` holds the minimal contract fixture set; `config/samples/` holds schema-valid sample files. Both are test data only, not production configuration.
+`fixtures/` holds the minimal contract fixture set; `config/samples/` holds schema-valid sample files. Both are test data only, marked `TEST_FIXTURE` where business provenance applies, and not production configuration.
 
 -----
 

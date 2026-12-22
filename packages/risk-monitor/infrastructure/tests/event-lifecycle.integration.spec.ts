@@ -180,6 +180,7 @@ describe('C3 event standardization and lifecycle integration', () => {
       table: 'application_logs',
       primaryKey: ['log_id'],
       eventTimeColumn: 'log_time',
+      eventTimeFormat: 'UTC timestamp',
       sourceVersionColumn: null,
       watermark: { type: 'TIMESTAMP', column: 'log_time', initialValue: TX_TIME, overlapMs: 0 },
       deleteSemantics: 'NONE',

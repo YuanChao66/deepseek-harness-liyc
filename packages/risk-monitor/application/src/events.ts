@@ -1007,8 +1007,11 @@ export function standardizeSystemMetrics(input: SystemMetricStandardizationInput
     })
     const unit = sample?.unit ?? metric.unit
     const primaryKey = [mapping.targetId, metric.metricKey, window.start, window.end]
+    const sourceReferenceId = typeof mapping.sourceReference === 'string'
+      ? mapping.sourceReference
+      : `${mapping.sourceReference.type}:${mapping.sourceReference.id}`
     const sourceReference: SourceReference = {
-      logSourceId: mapping.sourceReference,
+      logSourceId: sourceReferenceId,
       primaryKey,
       sourceVersion: mapping.version,
     }

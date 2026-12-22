@@ -65,6 +65,7 @@ export function makeTestRuntimeConfig(overrides: Partial<DshRuntimeConfig> = {})
 export function makeTestBusinessConfig(): BusinessConfig {
   return businessConfigSchema.parse({
     schemaVersion: '1.0',
+    provenance: 'TEST_FIXTURE',
     schedule: {
       scheduleId: 'sched-5m',
       timezone: 'Asia/Shanghai',
@@ -85,10 +86,96 @@ export function makeTestBusinessConfig(): BusinessConfig {
       maxRows: 1000,
       maxBytes: 1048576,
       readOnly: true,
-      fieldWhitelist: ['transaction_id'],
+      fieldWhitelist: [
+        'transaction_id', 'customer_id', 'account_id', 'amount', 'currency', 'scale', 'status', 'type', 'created_at', 'updated_at',
+      ],
+      enabled: true,
+      mapping: {
+        mappingId: 'map-tx',
+        version: '1',
+        sourceId: 'src-mysql',
+        eventType: 'TRANSACTION',
+        table: 'transactions',
+        primaryKey: ['transaction_id'],
+        eventTimeColumn: 'created_at',
+        eventTimeFormat: 'UTC timestamp',
+        sourceVersionColumn: 'updated_at',
+        watermark: { type: 'TIMESTAMP', column: 'updated_at', initialValue: '2026-01-01T00:00:00Z', overlapMs: 60000 },
+        deleteSemantics: 'NONE',
+        statusMapping: [
+          { sourceValue: 'SUCCESS', normalizedValue: 'SUCCESS' },
+          { sourceValue: 'FAILED', normalizedValue: 'FAILED' },
+        ],
+        fieldMappings: [
+          { sourceColumn: 'transaction_id', targetField: 'transactionId', type: 'string', transform: 'none', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'customer_id', targetField: 'customerId', type: 'string', transform: 'tokenize', required: true, piiClass: 'CUSTOMER_ID' },
+          { sourceColumn: 'account_id', targetField: 'accountId', type: 'string', transform: 'tokenize', required: true, piiClass: 'CUSTOMER_ID' },
+          { sourceColumn: 'amount', targetField: 'amount', type: 'decimal', transform: 'toDecimalString', required: true, piiClass: 'NONE', precision: 18, scale: 2 },
+          { sourceColumn: 'currency', targetField: 'currency', type: 'string', transform: 'none', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'scale', targetField: 'scale', type: 'int', transform: 'none', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'status', targetField: 'transactionStatus', type: 'string', transform: 'statusMapping', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'type', targetField: 'transactionType', type: 'string', transform: 'none', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'created_at', targetField: 'transactionTime', type: 'datetime', transform: 'toUtcIso', required: true, piiClass: 'NONE' },
+        ],
+        piiFields: [
+          { field: 'customerId', class: 'CUSTOMER_ID', tokenize: true, retention: '180d' },
+          { field: 'accountId', class: 'CUSTOMER_ID', tokenize: true, retention: '180d' },
+        ],
+        schemaDrift: { mode: 'FAIL', maxUnknownColumns: 0 },
+        timezone: 'UTC',
+        configSnapshotId: null,
+      },
+      sourceSchema: {
+        table: 'transactions',
+        statusValues: ['SUCCESS', 'FAILED'],
+        columns: [
+          { name: 'transaction_id', type: 'string', nullable: false },
+          { name: 'customer_id', type: 'string', nullable: false },
+          { name: 'account_id', type: 'string', nullable: false },
+          { name: 'amount', type: 'decimal', nullable: false, precision: 18, scale: 2 },
+          { name: 'currency', type: 'string', nullable: false },
+          { name: 'scale', type: 'int', nullable: false },
+          { name: 'status', type: 'string', nullable: false },
+          { name: 'type', type: 'string', nullable: false },
+          { name: 'created_at', type: 'datetime', nullable: false },
+          { name: 'updated_at', type: 'datetime', nullable: false },
+        ],
+      },
       configSnapshotId: null,
     }],
-    targets: [{ targetId: 'target-app', hostRef: 'host-ref/app', components: ['JAVA'], enabled: true }],
+    targets: [{
+      targetId: 'target-app',
+      hostRef: 'host-ref/app',
+      components: ['JAVA'],
+      enabled: true,
+      mapping: [{
+        mappingId: 'map-java',
+        version: '1',
+        component: 'JAVA',
+        targetId: 'target-app',
+        collectionMode: 'SSH',
+        endpointRef: 'endpoint-ref/ssh',
+        credentialRef: 'RISK_MONITOR_SSH_RO',
+        commandTemplateId: 'cmd-java',
+        parserId: 'parser-java',
+        parserVersion: '1',
+        requiredMetrics: [
+          { metricKey: 'CPU', unit: 'percent', aggregation: 'AVG', window: '1m', required: true },
+          { metricKey: 'Heap', unit: 'bytes', aggregation: 'AVG', window: '1m', required: true },
+          { metricKey: 'OldGen', unit: 'bytes', aggregation: 'AVG', window: '1m', required: true },
+          { metricKey: 'GC', unit: 'count', aggregation: 'SUM', window: '1m', required: true },
+          { metricKey: 'Thread', unit: 'count', aggregation: 'AVG', window: '1m', required: true },
+          { metricKey: 'QPS', unit: 'count/s', aggregation: 'AVG', window: '1m', required: true },
+          { metricKey: 'Error', unit: 'count', aggregation: 'SUM', window: '1m', required: true },
+        ],
+        failureMapping: { connectFailed: 'TASK_ERROR', timeout: 'TASK_ERROR', outputLimit: 'DATA_QUALITY', parseFailed: 'DATA_QUALITY' },
+        sampleInterval: '60s',
+        timeoutMs: 5000,
+        maxBytes: 65536,
+        sourceReference: 'cmd-java',
+        configSnapshotId: null,
+      }],
+    }],
     metricProfiles: [{
       metricProfileId: 'mp-default',
       metrics: [{
@@ -372,7 +459,7 @@ export class RecordingLifecyclePorts implements LifecyclePorts {
   readonly businessConfig: BusinessConfigPort = {
     loadAndValidate: (): Promise<BusinessConfig> => {
       this.calls.push('businessConfig.loadAndValidate')
-      return Promise.resolve({ schemaVersion: '1.0' } as BusinessConfig)
+      return Promise.resolve(makeTestBusinessConfig())
     },
   }
 

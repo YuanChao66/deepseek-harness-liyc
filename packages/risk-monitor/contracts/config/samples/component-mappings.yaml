@@ -19,7 +19,10 @@
     - { metricKey: QPS, unit: count/s, aggregation: AVG, window: 1m, required: true }
     - { metricKey: Error, unit: count, aggregation: SUM, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -43,7 +46,10 @@
     - { metricKey: ResponseTime, unit: ms, aggregation: AVG, window: 1m, required: true }
     - { metricKey: 5xx, unit: count, aggregation: SUM, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -67,7 +73,10 @@
     - { metricKey: Connections, unit: count, aggregation: AVG, window: 1m, required: true }
     - { metricKey: SlowLog, unit: count, aggregation: SUM, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -92,7 +101,10 @@
     - { metricKey: QPS, unit: count/s, aggregation: AVG, window: 1m, required: true }
     - { metricKey: Replication, unit: seconds, aggregation: MAX, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -116,7 +128,10 @@
     - { metricKey: ResponseTime, unit: ms, aggregation: AVG, window: 1m, required: true }
     - { metricKey: Connections, unit: count, aggregation: AVG, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -139,7 +154,10 @@
     - { metricKey: Memory, unit: bytes, aggregation: AVG, window: 1m, required: true }
     - { metricKey: Restart, unit: count, aggregation: SUM, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -162,7 +180,10 @@
     - { metricKey: Latency, unit: ms, aggregation: AVG, window: 1m, required: true }
     - { metricKey: Znode, unit: count, aggregation: AVG, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
@@ -185,7 +206,10 @@
     - { metricKey: ResponseTime, unit: ms, aggregation: AVG, window: 1m, required: true }
     - { metricKey: 5xx, unit: count, aggregation: SUM, window: 1m, required: true }
   failureMapping:
-    TIMEOUT: QUERY_TIMEOUT
+    connectFailed: TASK_ERROR
+    timeout: TASK_ERROR
+    outputLimit: DATA_QUALITY
+    parseFailed: DATA_QUALITY
   sampleInterval: 60s
   timeoutMs: 5000
   maxBytes: 65536
