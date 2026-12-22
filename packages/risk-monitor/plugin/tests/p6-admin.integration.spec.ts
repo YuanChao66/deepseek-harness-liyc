@@ -80,7 +80,10 @@ function sha256Json(value: unknown): string {
 }
 
 const permitAcl: AdminAclPort = { check: async () => ({ ok: true }) }
-const identityOf = (operator: string): AdminIdentityPort => ({ currentOperator: () => operator })
+const identityOf = (fileOwner: string, currentOperator = 'risk-monitor-host'): AdminIdentityPort => ({
+  currentOperator: () => currentOperator,
+  commandFileOwner: async () => fileOwner,
+})
 
 function recordingRegistrar(calls: string[]): ToolRegistrarPort {
   return {

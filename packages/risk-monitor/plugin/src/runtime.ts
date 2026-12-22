@@ -326,6 +326,7 @@ export function createRiskMonitorRuntime(
     commitConfigSnapshot: commit => resolveStore().commitConfigSnapshot(commit),
     recordConfigAudit: record => resolveStore().recordConfigAudit(record),
     findAuditRefByRequestId: requestId => resolveStore().findAuditRefByRequestId(requestId),
+    findAuditRefByRequestIdPrefix: async prefix => (await resolveStore().findAuditRefByRequestIdPrefix?.(prefix)) ?? null,
     getAdminCommand: commandId => resolveStore().getAdminCommand(commandId),
     getAdminNonce: (operator, nonce) => resolveStore().getAdminNonce(operator, nonce),
     saveAdminCommand: command => resolveStore().saveAdminCommand(command),

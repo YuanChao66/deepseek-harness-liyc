@@ -2016,6 +2016,13 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     return row === undefined ? null : text(toRow(row), 'audit_id')
   }
 
+  async findAuditRefByRequestIdPrefix(requestIdPrefix: string): Promise<string | null> {
+    const row = this.requireReader()
+      .prepare('SELECT audit_id FROM audit_log WHERE substr(request_id, 1, length(?)) = ? ORDER BY at ASC, rowid ASC LIMIT 1')
+      .get(requestIdPrefix, requestIdPrefix)
+    return row === undefined ? null : text(toRow(row), 'audit_id')
+  }
+
   async getAdminCommand(commandId: string): Promise<AdminCommand | null> {
     return readAdminCommand(this.requireReader(), commandId)
   }

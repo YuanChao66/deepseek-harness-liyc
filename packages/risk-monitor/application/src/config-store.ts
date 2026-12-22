@@ -97,6 +97,12 @@ export interface ConfigStorePort {
    */
   findAuditRefByRequestId(requestId: string): Promise<string | null>
   /**
+   * Find the earliest audit identifier whose request identifier starts with a prefix.
+   * @param requestIdPrefix - request identifier prefix.
+   * @returns audit identifier or null.
+   */
+  findAuditRefByRequestIdPrefix?(requestIdPrefix: string): Promise<string | null>
+  /**
    * Read an administrator command.
    * @param commandId - command identifier.
    * @returns the command or null.
@@ -163,6 +169,22 @@ export interface ConfigStorePort {
    * @returns stored cycle and whether this call inserted it.
    */
   createInspectionCycleIfAbsent(cycle: InspectionCycle): Promise<InspectionCycleInsertResult>
+}
+
+/**
+ * Resolve the audit identifier recorded for a persisted administrator command.
+ * @param store - configuration store holding audit records.
+ * @param command - persisted administrator command.
+ * @returns audit identifier used in result files.
+ */
+export async function resolveAdminCommandAuditRef(store: ConfigStorePort, command: AdminCommand): Promise<string> {
+  if (command.auditRef !== command.commandId) return command.auditRef
+  if (command.status === 'REJECTED') {
+    const prefix = `${command.commandId}:rejected:`
+    const byPrefix = await store.findAuditRefByRequestIdPrefix?.(prefix)
+    if (byPrefix !== null && byPrefix !== undefined) return byPrefix
+  }
+  return await store.findAuditRefByRequestId(command.commandId) ?? `audit-${command.commandId}`
 }
 
 function clone<T>(value: T): T {
@@ -236,6 +258,14 @@ export class InMemoryConfigStore implements ConfigStorePort {
     for (let index = this.audits.length - 1; index >= 0; index -= 1) {
       const record = this.audits[index]
       if (record !== undefined && record.requestId === requestId) return record.auditId
+    }
+    return null
+  }
+
+  /** @param requestIdPrefix - request identifier prefix. @returns earliest matching audit id or null. */
+  async findAuditRefByRequestIdPrefix(requestIdPrefix: string): Promise<string | null> {
+    for (const record of this.audits) {
+      if (record.requestId.startsWith(requestIdPrefix)) return record.auditId
     }
     return null
   }

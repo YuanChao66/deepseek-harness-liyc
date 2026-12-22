@@ -16,6 +16,7 @@ import {
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   buildAuditRecord,
+  resolveAdminCommandAuditRef,
   type AdminCommandService,
   type AdminWatcherPort,
   type AuditPort,
@@ -71,13 +72,47 @@ export interface AdminIdentityPort {
    * @returns account name of the process owner.
    */
   currentOperator(): string
+  /**
+   * Resolve the operating-system account that owns a command file.
+   * @param filePath - absolute path of the command file.
+   * @returns account name of the file owner, or null when ownership cannot be resolved.
+   */
+  commandFileOwner?(filePath: string): Promise<string | null>
 }
 
-/** Default OS identity adapter backed by the current process account. */
+/** Default OS identity adapter backed by the current process account and filesystem ownership. */
 export class OsUserIdentityAdapter implements AdminIdentityPort {
   /** @returns current OS account name. */
   currentOperator(): string {
     return userInfo().username
+  }
+
+  /**
+   * Resolve the command-file owner from the filesystem.
+   * @param filePath - absolute path of the command file.
+   * @returns owner account name, or null when the owner cannot be resolved.
+   */
+  async commandFileOwner(filePath: string): Promise<string | null> {
+    try {
+      if (process.platform === 'win32') {
+        const escaped = filePath.replace(/'/g, "''")
+        const { stdout } = await execFileAsync('powershell.exe', [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `(Get-Acl -LiteralPath '${escaped}').Owner`,
+        ], { windowsHide: true })
+        const owner = stdout.trim()
+        return owner.length > 0 ? owner : null
+      }
+      const uid = statSync(filePath).uid
+      const { stdout } = await execFileAsync('id', ['-un', String(uid)])
+      const owner = stdout.trim()
+      return owner.length > 0 ? owner : null
+    } catch {
+      // Fail closed: an unreadable owner is treated as an unauthenticated command.
+      return null
+    }
   }
 }
 
@@ -91,35 +126,72 @@ const BROAD_WRITE_PRINCIPALS = [
   /^everyone$/i,
   /^builtin\\users$/i,
   /^users$/i,
+  /^guests$/i,
+  /^builtin\\guests$/i,
   /^nt authority\\authenticated users$/i,
   /^authenticated users$/i,
   /^nt authority\\anonymous logon$/i,
+  /^anonymous logon$/i,
+  /^nt authority\\guest$/i,
+  /^guest$/i,
+  /^\*?s-1-1-0$/i,
+  /^\*?s-1-5-11$/i,
+  /^\*?s-1-5-32-545$/i,
+  /^\*?s-1-5-32-546$/i,
+  /^\*?s-1-5-7$/i,
   /^所有人$/,
   /^经过身份验证的用户$/,
   /^用户$/,
+  /^jeder$/i,
+  /^tout le monde$/i,
+  /^todos$/i,
+  /^ognuno$/i,
+  /^iedereen$/i,
+  /^wszyscy$/i,
+  /^все$/i,
+  /^všichni$/i,
+  /^kaikki$/i,
+  /^alle$/i,
 ]
+
+const WRITE_RIGHTS = new Set(['F', 'M', 'W', 'D', 'DE', 'WD', 'WO', 'GW', 'GA', 'AD', 'WEA', 'DC', 'WA', 'MA'])
+
+function matchesPrincipalSuffix(prefix: string, principal: string): boolean {
+  const normalized = principal.trim()
+  if (normalized.length === 0) return false
+  const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?:^|\\s)${escaped}$`, 'i').test(prefix)
+}
+
+function matchesBroadPrincipal(prefix: string): boolean {
+  return BROAD_WRITE_PRINCIPALS.some((pattern) => {
+    const source = pattern.source.replace(/^\^/, '').replace(/\$$/, '')
+    return new RegExp(`(?:^|\\s)(?:${source})$`, pattern.flags).test(prefix)
+  })
+}
 
 /**
  * Test whether an icacls listing grants write access to a broad Windows principal.
  * @param output - icacls stdout or stderr text.
- * @returns true when a broad principal has write-capable permissions.
+ * @param allowedPrincipals - specific accounts allowed to write, such as the service account, SYSTEM, and Administrators.
+ * @returns true when a broad or unapproved principal has write-capable permissions.
  */
-export function hasBroadWriteGrant(output: string): boolean {
+export function hasBroadWriteGrant(output: string, allowedPrincipals: readonly string[] = []): boolean {
+  const allowed = allowedPrincipals.map(principal => principal.trim()).filter(principal => principal.length > 0)
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (line.length === 0) continue
     const separator = line.lastIndexOf(':(')
     if (separator < 0) continue
-    const principal = line.slice(0, separator).trim()
-    const permissions = line.slice(separator + 2).toUpperCase()
-    const broadPrincipal = BROAD_WRITE_PRINCIPALS.some((pattern) => {
-      const source = pattern.source.replace(/^\^/, '').replace(/\$$/, '')
-      return new RegExp(`(?:^|\\s)(?:${source})$`, pattern.flags).test(principal)
-    })
-    if (!broadPrincipal) continue
-    if (permissions.includes('(F)') || permissions.includes('(M)') || permissions.includes('(W)') || permissions.includes('(D)')) {
-      return true
-    }
+    const prefix = line.slice(0, separator).trim()
+    const permissions = line.slice(separator + 1)
+    const tokens = [...permissions.matchAll(/\(([^)]+)\)/g)].flatMap(match => (match[1] ?? '').split(',').map(token => token.trim().toUpperCase()))
+    if (tokens.includes('DENY')) continue
+    if (!tokens.some(token => WRITE_RIGHTS.has(token))) continue
+    if (matchesBroadPrincipal(prefix)) return true
+    if (allowed.some(principal => matchesPrincipalSuffix(prefix, principal))) continue
+    if (allowed.length > 0) return true
+    if (!/\\/.test(prefix)) return true
   }
   return false
 }
@@ -142,6 +214,14 @@ const SAFE_COMMAND_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
  */
 export function isSafeCommandId(commandId: string): boolean {
   return commandId !== '.' && commandId !== '..' && SAFE_COMMAND_ID.test(commandId)
+}
+
+function samePrincipal(left: string, right: string): boolean {
+  const normalizedLeft = left.trim().toLowerCase()
+  const normalizedRight = right.trim().toLowerCase()
+  if (normalizedLeft.includes('\\') && normalizedRight.includes('\\')) return normalizedLeft === normalizedRight
+  const normalize = (value: string): string => value.replace(/^.*\\/, '')
+  return normalize(normalizedLeft) === normalize(normalizedRight)
 }
 
 /** Default platform ACL adapter: owner-only permissions on POSIX, broad-write rejection on Windows. */
@@ -187,10 +267,16 @@ export class PlatformAdminAclAdapter implements AdminAclPort {
       }
       return { ok: true }
     }
+    const allowed = [
+      userInfo().username,
+      process.env.USERDOMAIN !== undefined && process.env.USERNAME !== undefined ? `${process.env.USERDOMAIN}\\${process.env.USERNAME}` : null,
+      'NT AUTHORITY\\SYSTEM',
+      'BUILTIN\\Administrators',
+    ].filter((principal): principal is string => principal !== null && principal.length > 0)
     try {
       const { stdout, stderr } = await execFileAsync('icacls', [directory], { windowsHide: true })
-      if (hasBroadWriteGrant(stdout) || hasBroadWriteGrant(stderr)) {
-        return { ok: false, reason: `Administrator directory ${directory} grants write access to a broad principal` }
+      if (hasBroadWriteGrant(stdout, allowed) || hasBroadWriteGrant(stderr, allowed)) {
+        return { ok: false, reason: `Administrator directory ${directory} grants write access to a broad principal or an unapproved principal` }
       }
       return { ok: true }
     } catch (error) {
@@ -366,7 +452,7 @@ export class AdminCommandAdapter implements AdminWatcherPort {
         await this.recoverInterrupted(command, commandDir)
         continue
       }
-      const auditRef = await this.deps.store.findAuditRefByRequestId(command.commandId) ?? `audit-${command.commandId}`
+      const auditRef = await resolveAdminCommandAuditRef(this.deps.store, command)
       const result = adminCommandResultSchema.parse({
         commandId: command.commandId,
         status: command.status,
@@ -487,7 +573,7 @@ export class AdminCommandAdapter implements AdminWatcherPort {
       return
     }
     try {
-      const result = await this.authenticateAndHandle(runtime, command)
+      const result = await this.authenticateAndHandle(runtime, command, filePath)
       if (result.status === 'REJECTED' && result.error?.code === 'IDEMPOTENCY_CONFLICT') {
         this.writeConflictResultFile(commandDir, result)
         this.moveFile(commandDir, 'rejected', filePath, name)
@@ -506,7 +592,7 @@ export class AdminCommandAdapter implements AdminWatcherPort {
     }
   }
 
-  private async authenticateAndHandle(runtime: DshRuntimeConfig, command: AdminCommandFile): Promise<AdminCommandResult> {
+  private async authenticateAndHandle(runtime: DshRuntimeConfig, command: AdminCommandFile, filePath: string): Promise<AdminCommandResult> {
     if (command.authMode !== runtime.admin.authMode) {
       return this.deps.adminCommands.handle(command)
     }
@@ -531,8 +617,15 @@ export class AdminCommandAdapter implements AdminWatcherPort {
       return this.deps.adminCommands.handle(command)
     }
     const operator = this.identity.currentOperator()
-    if (command.operator !== operator) {
-      return this.deps.adminCommands.rejectTransport(command, 'AUTHORIZATION_ERROR', 'Administrator command operator does not match the OS account')
+    const owner = await this.identity.commandFileOwner?.(filePath) ?? null
+    if (owner === null || owner.trim().length === 0) {
+      return this.deps.adminCommands.rejectTransport(command, 'AUTHORIZATION_ERROR', 'Administrator command file owner could not be verified')
+    }
+    if (!samePrincipal(command.operator, owner)) {
+      return this.deps.adminCommands.rejectTransport(command, 'AUTHORIZATION_ERROR', 'Administrator command operator does not match the command file owner')
+    }
+    if (samePrincipal(command.operator, operator)) {
+      return this.deps.adminCommands.rejectTransport(command, 'AUTHORIZATION_ERROR', 'Administrator command operator must be an independent OS account')
     }
     return this.deps.adminCommands.handle(command)
   }

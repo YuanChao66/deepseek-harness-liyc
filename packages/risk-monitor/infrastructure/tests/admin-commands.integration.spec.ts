@@ -290,7 +290,10 @@ async function createHarness(options: HarnessOptions = {}) {
 }
 
 const permitAcl: AdminAclPort = { check: async () => ({ ok: true }) }
-const identityOf = (operator: string): AdminIdentityPort => ({ currentOperator: () => operator })
+const identityOf = (fileOwner: string, currentOperator = 'risk-monitor-host'): AdminIdentityPort => ({
+  currentOperator: () => currentOperator,
+  commandFileOwner: async () => fileOwner,
+})
 
 async function waitForFile(path: string, timeoutMs = 5000): Promise<string> {
   const deadline = Date.now() + timeoutMs
@@ -694,7 +697,19 @@ describe('AdminCommandAdapter', () => {
     await h.adapter.stop()
   })
 
-  it('rejects a command whose operator does not match the OS account and audits it', async () => {
+  it('rejects a command whose operator matches the host OS account instead of an independent account', async () => {
+    const h = await createHarness({ acl: permitAcl, identity: identityOf('admin-1', 'admin-1'), pollIntervalMs: 0 })
+    await h.adapter.start()
+    const command = makeCommand('TASK_CANCEL', 'task-1', { reason: 'x', expectedVersion: 0 })
+    await writeFile(join(h.runtimeConfig.admin.commandDir, 'cmd.json'), JSON.stringify(command), 'utf8')
+    await h.adapter.pollOnce()
+    const result = JSON.parse(await waitForFile(join(h.runtimeConfig.admin.commandDir, 'outbox', `${command.commandId}.json`))) as Record<string, unknown>
+    expect(result).toMatchObject({ status: 'REJECTED', error: { code: 'AUTHORIZATION_ERROR' } })
+    expect(h.audit.records.some(record => record.action === 'admin.command.rejected' && record.resultStatus === 'REJECTED')).toBe(true)
+    await h.adapter.stop()
+  })
+
+  it('rejects a command whose operator does not match the command file owner and audits it', async () => {
     const h = await createHarness({ acl: permitAcl, identity: identityOf('other-user'), pollIntervalMs: 0 })
     await h.adapter.start()
     const command = makeCommand('TASK_CANCEL', 'task-1', { reason: 'x', expectedVersion: 0 })
@@ -703,6 +718,17 @@ describe('AdminCommandAdapter', () => {
     const result = JSON.parse(await waitForFile(join(h.runtimeConfig.admin.commandDir, 'outbox', `${command.commandId}.json`))) as Record<string, unknown>
     expect(result).toMatchObject({ status: 'REJECTED', error: { code: 'AUTHORIZATION_ERROR' } })
     expect(h.audit.records.some(record => record.action === 'admin.command.rejected' && record.resultStatus === 'REJECTED')).toBe(true)
+    await h.adapter.stop()
+  })
+
+  it('rejects a command whose qualified operator differs from the qualified file owner', async () => {
+    const h = await createHarness({ acl: permitAcl, identity: identityOf('CORP\\admin', 'risk-monitor-host'), pollIntervalMs: 0 })
+    await h.adapter.start()
+    const command = makeCommand('TASK_CANCEL', 'task-1', { reason: 'x', expectedVersion: 0 }, { operator: 'EVIL\\admin' })
+    await writeFile(join(h.runtimeConfig.admin.commandDir, 'cmd.json'), JSON.stringify(command), 'utf8')
+    await h.adapter.pollOnce()
+    const result = JSON.parse(await waitForFile(join(h.runtimeConfig.admin.commandDir, 'outbox', `${command.commandId}.json`))) as Record<string, unknown>
+    expect(result).toMatchObject({ status: 'REJECTED', error: { code: 'AUTHORIZATION_ERROR' } })
     await h.adapter.stop()
   })
 
@@ -832,6 +858,20 @@ describe('AdminCommandAdapter', () => {
     expect(recoveredAudits).toHaveLength(1)
     expect(recoveredAudits[0]).toMatchObject({ actorType: 'SYSTEM', actorId: 'risk-monitor-admin-watcher', resultStatus: 'UNKNOWN' })
     expect(h.audit.records.some(record => record.action === 'admin.command.recovered' && record.resultStatus === 'UNKNOWN')).toBe(true)
+    await h.adapter.stop()
+  })
+
+  it('restores a rejected command result with its original auditRef after a restart', async () => {
+    const h = await createHarness({ acl: permitAcl, identity: identityOf('admin-1'), pollIntervalMs: 0 })
+    const command = makeCommand('TASK_CANCEL', 'task-1', { reason: 'x', expectedVersion: 0, extra: 1 })
+    const result = await h.admin.handle(command)
+    expect(result).toMatchObject({ commandId: command.commandId, status: 'REJECTED' })
+    expect(await h.persistence.getAdminCommand(command.commandId)).not.toBeNull()
+    await h.adapter.start()
+    const resultText = await waitForFile(join(h.runtimeConfig.admin.commandDir, 'outbox', `${command.commandId}.json`))
+    const restored = JSON.parse(resultText) as Record<string, unknown>
+    expect(restored).toMatchObject({ commandId: command.commandId, status: 'REJECTED', auditRef: result.auditRef })
+    expect(restored.auditRef).not.toBe(`audit-${command.commandId}`)
     await h.adapter.stop()
   })
 
@@ -969,7 +1009,18 @@ describe('AdminCommandAdapter', () => {
     expect(isPosixDirectoryOwnerOnly(0o750)).toBe(false)
     expect(isPosixDirectoryOwnerOnly(0o704)).toBe(false)
     expect(hasBroadWriteGrant('C:\\admin Everyone:(OI)(CI)(W)\r\n BUILTIN\\Administrators:(F)')).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin Everyone:(OI)(CI)(WD)')).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin Everyone:(OI)(CI)(AD)')).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin Everyone:(OI)(CI)(GA)')).toBe(true)
+    expect(hasBroadWriteGrant('*S-1-1-0:(OI)(CI)(F)')).toBe(true)
+    expect(hasBroadWriteGrant('Jeder:(OI)(CI)(F)')).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin Everyone:(OI)(CI)(RX,W)')).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin *S-1-5-11:(OI)(CI)(WD)')).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin Tout le monde:(OI)(CI)(F)')).toBe(true)
+    expect(hasBroadWriteGrant('Everyone:(DENY)(W)')).toBe(false)
     expect(hasBroadWriteGrant('C:\\admin NT AUTHORITY\\SYSTEM:(F)\n LIYC\\user:(F)')).toBe(false)
+    expect(hasBroadWriteGrant('C:\\admin Everyone:(OI)(CI)(W)', ['NT AUTHORITY\\SYSTEM', 'BUILTIN\\Administrators'])).toBe(true)
+    expect(hasBroadWriteGrant('C:\\admin NT AUTHORITY\\SYSTEM:(F)\n LIYC\\user:(F)', ['NT AUTHORITY\\SYSTEM', 'LIYC\\user'])).toBe(false)
     expect(isSafeCommandId('cmd-1')).toBe(true)
     expect(isSafeCommandId('..')).toBe(false)
     expect(isSafeCommandId('../../evil')).toBe(false)

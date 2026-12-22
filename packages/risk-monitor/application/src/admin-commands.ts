@@ -30,7 +30,7 @@ import {
 } from './admin-use-cases.ts'
 import { buildAuditRecord } from './audit.ts'
 import type { ConfigService } from './config-service.ts'
-import type { ConfigStorePort } from './config-store.ts'
+import { resolveAdminCommandAuditRef, type ConfigStorePort } from './config-store.ts'
 import type { PersistencePort } from './persistence.ts'
 import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort } from './ports.ts'
 
@@ -407,9 +407,7 @@ export class AdminCommandService {
   }
 
   private async resultForExisting(command: AdminCommand): Promise<AdminCommandResult> {
-    const auditRef = command.auditRef !== command.commandId
-      ? command.auditRef
-      : await this.store.findAuditRefByRequestId(command.commandId) ?? `audit-${command.commandId}`
+    const auditRef = await resolveAdminCommandAuditRef(this.store, command)
     return adminCommandResultSchema.parse({
       commandId: command.commandId,
       status: command.status,
