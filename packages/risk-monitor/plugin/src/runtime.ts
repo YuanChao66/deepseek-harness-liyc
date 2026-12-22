@@ -8,6 +8,8 @@ import {
   CredentialAdapter,
   InMemoryConfigSnapshotContentPort,
   InMemoryConfigStore,
+  InspectionCycleCatchUpService,
+  InspectionScheduler,
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
   QueryTaskStatusService,
@@ -30,6 +32,7 @@ import {
   type ReadinessPort,
   type RuntimeConfigPort,
   type SchedulerPort,
+  type SchedulerTimers,
   type StoragePort,
   type ToolRegistrarPort,
   type ToolUseCasePort,
@@ -67,6 +70,8 @@ export interface RiskMonitorRuntimeOverrides {
   readonly persistence?: PersistencePort
   /** Deterministic scheduler adapter. */
   readonly scheduler?: SchedulerPort
+  /** Timer implementation injected into the default inspection scheduler. */
+  readonly schedulerTimers?: SchedulerTimers
   /** Administrator watcher adapter. */
   readonly admin?: AdminWatcherPort
   /** Tool registrar; defaults to ctx.tools through ToolRegistrar. */
@@ -103,10 +108,16 @@ export class RiskMonitorRuntime {
   readonly orchestrator: LifecycleOrchestrator
   /** Configuration service owning snapshots, reload, rollback, and work bindings. */
   readonly configService: ConfigService
-  /** Administrator command handler for CONFIG_RELOAD and CONFIG_ROLLBACK. */
+  /** Administrator command handler for CONFIG_RELOAD, CONFIG_ROLLBACK, and CYCLE_CATCHUP. */
   readonly adminCommands: AdminCommandService
   /** Credential adapter used for reference validation, resolution, and rotation audit. */
   readonly credentialAdapter: CredentialAdapter
+  /** Deterministic scheduler driving inspection-cycle creation. */
+  readonly scheduler: SchedulerPort
+  /** Application-layer handler for explicit CYCLE_CATCHUP requests, when wired. */
+  readonly cycleCatchUp: InspectionCycleCatchUpService | null
+  /** Default inspection scheduler when the runtime was not given a scheduler override. */
+  readonly inspectionScheduler: InspectionScheduler | null
   private readonly persistenceHandle: { current: PersistencePort | null }
   private readonly credentialUpdateDisposer: (() => void) | null
   private credentialUpdatesDisposed = false
@@ -121,6 +132,9 @@ export class RiskMonitorRuntime {
    * @param adminCommands - administrator command handler bound to the runtime.
    * @param credentialAdapter - credential adapter bound to the runtime.
    * @param credentialUpdateDisposer - disposer for the reference-updated subscription.
+   * @param scheduler - scheduler port used by the lifecycle orchestrator.
+   * @param cycleCatchUp - catch-up service used by the administrator handler.
+   * @param inspectionScheduler - default scheduler instance, or null when overridden.
    */
   constructor(
     readiness: ReadinessPort,
@@ -131,6 +145,9 @@ export class RiskMonitorRuntime {
     adminCommands: AdminCommandService,
     credentialAdapter: CredentialAdapter,
     credentialUpdateDisposer: (() => void) | null = null,
+    scheduler: SchedulerPort = new DeterministicSchedulerAdapter(),
+    cycleCatchUp: InspectionCycleCatchUpService | null = null,
+    inspectionScheduler: InspectionScheduler | null = null,
   ) {
     this.readiness = readiness
     this.toolService = toolService
@@ -140,6 +157,9 @@ export class RiskMonitorRuntime {
     this.adminCommands = adminCommands
     this.credentialAdapter = credentialAdapter
     this.credentialUpdateDisposer = credentialUpdateDisposer
+    this.scheduler = scheduler
+    this.cycleCatchUp = cycleCatchUp
+    this.inspectionScheduler = inspectionScheduler
   }
 
   /** Current lifecycle state. */
@@ -294,6 +314,9 @@ export function createRiskMonitorRuntime(
     finalizeAdminCommand: update => resolveStore().finalizeAdminCommand(update),
     getInspectionCycleByIdempotencyKey: hash => resolveStore().getInspectionCycleByIdempotencyKey(hash),
     createInspectionCycleIfAbsent: cycle => resolveStore().createInspectionCycleIfAbsent(cycle),
+    getInspectionCycle: cycleId => resolveStore().getInspectionCycle(cycleId),
+    listInspectionCyclesBySchedule: scheduleId => resolveStore().listInspectionCyclesBySchedule(scheduleId),
+    updateInspectionCycle: cycle => resolveStore().updateInspectionCycle(cycle),
   }
   const memoryContent = new InMemoryConfigSnapshotContentPort()
   let fileContent: FileConfigSnapshotContentAdapter | null = null
@@ -336,6 +359,12 @@ export function createRiskMonitorRuntime(
   const businessConfigPort: BusinessConfigPort = {
     loadAndValidate: () => service.loadAndValidate(),
   }
+  const cycleCatchUp = new InspectionCycleCatchUpService({
+    configService: service,
+    store: dynamicStore,
+    clock,
+    idGenerator,
+  })
   const adminCommands = new AdminCommandService({
     configService: service,
     store: dynamicStore,
@@ -344,6 +373,7 @@ export function createRiskMonitorRuntime(
     idGenerator,
     logger,
     runtimeConfig: () => resolvedConfig,
+    cycleCatchUp,
   })
   const storagePort: StoragePort = {
     async openAndMigrate() {
@@ -383,7 +413,19 @@ export function createRiskMonitorRuntime(
     },
   }
 
-  const baseScheduler: SchedulerPort = overrides.scheduler ?? new DeterministicSchedulerAdapter()
+  let defaultScheduler: InspectionScheduler | null = null
+  if (overrides.scheduler === undefined) {
+    const timers = overrides.schedulerTimers
+    defaultScheduler = new InspectionScheduler({
+      configService: service,
+      store: dynamicStore,
+      clock,
+      idGenerator,
+      logger,
+      ...(timers === undefined ? {} : { timers }),
+    })
+  }
+  const baseScheduler: SchedulerPort = overrides.scheduler ?? defaultScheduler ?? new DeterministicSchedulerAdapter()
   const schedulerEnabled = (): boolean => resolvedConfig?.scheduler.enabled !== false
   const scheduler: SchedulerPort = {
     start: () => schedulerEnabled() ? baseScheduler.start() : Promise.resolve(),
@@ -432,6 +474,9 @@ export function createRiskMonitorRuntime(
     adminCommands,
     credentialAdapter,
     disposeCredentialUpdates,
+    scheduler,
+    cycleCatchUp,
+    defaultScheduler,
   )
 }
 

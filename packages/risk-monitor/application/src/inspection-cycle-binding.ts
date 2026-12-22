@@ -1,4 +1,5 @@
 /** Fixed configuration-snapshot binding for scheduled inspection cycles. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import {
   computeIdempotencyKeyHash,
   inspectionCycleSchema,
@@ -34,6 +35,12 @@ export interface InspectionCycleWindowInput {
   readonly createdBy?: InspectionCycle['createdBy']
   /** Whether this cycle catches up a missed window. */
   readonly catchUp?: boolean
+  /** Initial cycle status; defaults to PENDING. */
+  readonly status?: 'PENDING' | 'MISSED'
+  /** Reason recorded when the initial status is MISSED. */
+  readonly missedReason?: string
+  /** Completion timestamp for a terminal initial status; defaults to now. */
+  readonly completedAt?: string
 }
 
 /**
@@ -70,8 +77,17 @@ export class InspectionCycleBindingService {
     })
     const existing = await this.store.getInspectionCycleByIdempotencyKey(idempotencyKeyHash)
     if (existing !== null) return { cycle: existing, created: false }
+    const sameWindow = await this.findSameWindow(input)
+    if (sameWindow !== null) {
+      throw new HarnessError(
+        `Inspection cycle window ${input.windowStart} already exists with a different idempotency key`,
+        'IDEMPOTENCY_CONFLICT',
+      )
+    }
     const binding = await this.configService.bindNewWork()
     const at = this.clock.now()
+    const status = input.status ?? 'PENDING'
+    const completedAt = status === 'MISSED' ? (input.completedAt ?? at) : input.completedAt
     const cycle = inspectionCycleSchema.parse({
       schemaVersion: '1.0',
       createdAt: at,
@@ -83,7 +99,7 @@ export class InspectionCycleBindingService {
       windowStart: input.windowStart,
       windowEnd: input.windowEnd,
       triggerType: input.triggerType ?? 'SCHEDULE',
-      status: 'PENDING',
+      status,
       snapshotId: binding.snapshot.configSnapshotId,
       scheduleSnapshotHash: binding.snapshot.scheduleSnapshotHash,
       expectedComponents: [],
@@ -91,7 +107,17 @@ export class InspectionCycleBindingService {
       createdBy: input.createdBy ?? 'SCHEDULER',
       idempotencyKeyHash,
       catchUp: input.catchUp ?? false,
+      ...(status === 'MISSED' ? { missedReason: input.missedReason ?? 'Inspection window elapsed before the cycle was created' } : {}),
+      ...(completedAt === undefined ? {} : { completedAt }),
     })
     return this.store.createInspectionCycleIfAbsent(cycle)
+  }
+
+  private async findSameWindow(input: InspectionCycleWindowInput): Promise<InspectionCycle | null> {
+    const start = Date.parse(input.windowStart)
+    const end = Date.parse(input.windowEnd)
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null
+    const cycles = await this.store.listInspectionCyclesBySchedule(input.scheduleId)
+    return cycles.find(cycle => Date.parse(cycle.windowStart) === start && Date.parse(cycle.windowEnd) === end) ?? null
   }
 }

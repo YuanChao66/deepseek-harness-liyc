@@ -140,6 +140,24 @@ export interface ConfigStorePort {
    * @returns stored cycle and whether this call inserted it.
    */
   createInspectionCycleIfAbsent(cycle: InspectionCycle): Promise<InspectionCycleInsertResult>
+  /**
+   * Read an inspection cycle by identifier.
+   * @param cycleId - cycle identifier.
+   * @returns the cycle or null.
+   */
+  getInspectionCycle(cycleId: string): Promise<InspectionCycle | null>
+  /**
+   * List inspection cycles for one schedule ordered by window start and cycle id.
+   * @param scheduleId - schedule identifier.
+   * @returns matching cycles.
+   */
+  listInspectionCyclesBySchedule(scheduleId: string): Promise<InspectionCycle[]>
+  /**
+   * Replace an existing inspection cycle.
+   * @param cycle - updated cycle.
+   * @returns stored cycle.
+   */
+  updateInspectionCycle(cycle: InspectionCycle): Promise<InspectionCycle>
 }
 
 function clone<T>(value: T): T {
@@ -280,6 +298,39 @@ export class InMemoryConfigStore implements ConfigStorePort {
     const stored = inspectionCycleSchema.parse(cycle)
     this.cyclesByHash.set(stored.idempotencyKeyHash, clone(stored))
     return { cycle: clone(stored), created: true }
+  }
+
+  /** @param cycleId - cycle identifier. @returns cycle or null. */
+  async getInspectionCycle(cycleId: string): Promise<InspectionCycle | null> {
+    for (const cycle of this.cyclesByHash.values()) {
+      if (cycle.cycleId === cycleId) return clone(cycle)
+    }
+    return null
+  }
+
+  /** @param scheduleId - schedule identifier. @returns matching cycles ordered by window start and cycle id. */
+  async listInspectionCyclesBySchedule(scheduleId: string): Promise<InspectionCycle[]> {
+    return [...this.cyclesByHash.values()]
+      .filter(cycle => cycle.scheduleId === scheduleId)
+      .map(clone)
+      .sort((left, right) => left.windowStart.localeCompare(right.windowStart) || left.cycleId.localeCompare(right.cycleId))
+  }
+
+  /** @param cycle - updated cycle. @returns stored cycle. */
+  async updateInspectionCycle(cycle: InspectionCycle): Promise<InspectionCycle> {
+    const stored = inspectionCycleSchema.parse(cycle)
+    const entry = [...this.cyclesByHash.entries()].find(([, candidate]) => candidate.cycleId === stored.cycleId)
+    if (entry === undefined) throw new HarnessError('Inspection cycle not found', 'NOT_FOUND')
+    const [oldHash] = entry
+    if (oldHash !== stored.idempotencyKeyHash) {
+      const collision = this.cyclesByHash.get(stored.idempotencyKeyHash)
+      if (collision !== undefined && collision.cycleId !== stored.cycleId) {
+        throw new HarnessError('Inspection cycle idempotency key conflict', 'CONFLICT')
+      }
+      this.cyclesByHash.delete(oldHash)
+    }
+    this.cyclesByHash.set(stored.idempotencyKeyHash, clone(stored))
+    return clone(stored)
   }
 }
 

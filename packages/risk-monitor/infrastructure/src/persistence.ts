@@ -2159,6 +2159,25 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
   }
 
 
+  async listInspectionCyclesBySchedule(scheduleId: string): Promise<InspectionCycle[]> {
+    const rows = this.requireReader()
+      .prepare('SELECT * FROM inspection_cycle WHERE schedule_id = ? ORDER BY window_start, cycle_id')
+      .all(scheduleId)
+    return rows.map(row => mapInspectionCycle(toRow(row)))
+  }
+
+  async updateInspectionCycle(cycle: InspectionCycle): Promise<InspectionCycle> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readInspectionCycle(db, cycle.cycleId)
+        if (existing === null) throw new HarnessError('Inspection cycle not found', 'NOT_FOUND')
+        upsertInspectionCycleRow(db, cycle)
+        return cycle
+      })
+    })
+  }
+
   private enqueueWrite<T>(action: () => T | Promise<T>): Promise<T> {
     const run = this.writeQueue.then(action)
     this.writeQueue = run.then(() => undefined, () => undefined)

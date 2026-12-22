@@ -18,6 +18,9 @@
       "path": "../../util/error"
     },
     {
+      "path": "../../util/time"
+    },
+    {
       "path": "../contracts"
     }
   ]

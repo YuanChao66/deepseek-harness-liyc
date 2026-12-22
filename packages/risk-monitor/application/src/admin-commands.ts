@@ -1,4 +1,4 @@
-/** Administrator command handler for CONFIG_RELOAD and CONFIG_ROLLBACK. */
+/** Administrator command handler for CONFIG_RELOAD, CONFIG_ROLLBACK, and CYCLE_CATCHUP. */
 import { createHash } from 'node:crypto'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import {
@@ -10,6 +10,7 @@ import {
   checkAdminReplay,
   configReloadPayloadSchema,
   configRollbackPayloadSchema,
+  cycleCatchupPayloadSchema,
   taskErrorSchema,
   validateAdminCommandPayload,
   type AdminCommand,
@@ -20,7 +21,16 @@ import {
 import { buildAuditRecord } from './audit.ts'
 import type { ConfigChangeResult, ConfigService } from './config-service.ts'
 import type { ConfigStorePort } from './config-store.ts'
+import type {
+  InspectionCycleCatchUpRequest,
+  InspectionCycleCatchUpResult,
+} from './inspection-cycle-catchup.ts'
 import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort } from './ports.ts'
+
+/** Application-layer handler for explicit CYCLE_CATCHUP requests. */
+export interface AdminCycleCatchUpHandler {
+  catchUp(request: InspectionCycleCatchUpRequest): Promise<InspectionCycleCatchUpResult>
+}
 
 /** Dependencies of the administrator command handler. */
 export interface AdminCommandServiceDeps {
@@ -38,6 +48,8 @@ export interface AdminCommandServiceDeps {
   readonly logger: LoggerPort
   /** Current DSH runtime configuration, when resolved. */
   readonly runtimeConfig?: () => DshRuntimeConfig | null
+  /** Optional catch-up handler; CYCLE_CATCHUP is accepted only when configured. */
+  readonly cycleCatchUp?: AdminCycleCatchUpHandler
 }
 
 function sha256Json(value: unknown): string {
@@ -69,6 +81,7 @@ export class AdminCommandService {
   private readonly idGenerator: IdGeneratorPort
   private readonly logger: LoggerPort
   private readonly runtimeConfig: () => DshRuntimeConfig | null
+  private readonly cycleCatchUp: AdminCycleCatchUpHandler | undefined
 
   /**
    * Create an administrator command handler.
@@ -82,6 +95,7 @@ export class AdminCommandService {
     this.idGenerator = deps.idGenerator
     this.logger = deps.logger
     this.runtimeConfig = deps.runtimeConfig ?? (() => null)
+    this.cycleCatchUp = deps.cycleCatchUp
   }
 
   /**
@@ -141,7 +155,10 @@ export class AdminCommandService {
     if (runtime.admin.authMode !== command.authMode) {
       return this.rejectAndPersist(command, 'AUTHORIZATION_ERROR', 'Command authMode does not match the configured administrator authMode')
     }
-    if (command.operationType !== 'CONFIG_RELOAD' && command.operationType !== 'CONFIG_ROLLBACK') {
+    const supportedOperation = command.operationType === 'CONFIG_RELOAD'
+      || command.operationType === 'CONFIG_ROLLBACK'
+      || (command.operationType === 'CYCLE_CATCHUP' && this.cycleCatchUp !== undefined)
+    if (!supportedOperation) {
       return this.rejectAndPersist(command, 'VALIDATION_ERROR', `Unsupported administrator operation: ${command.operationType}`)
     }
     const payloadValidation = validateAdminCommandPayload(command.operationType, command.payload)
@@ -152,7 +169,12 @@ export class AdminCommandService {
         `Invalid administrator command payload: ${payloadValidation.issues.map(issue => `${issue.path}: ${issue.message}`).join('; ')}`,
       )
     }
-    if (command.operationType === 'CONFIG_RELOAD') {
+    if (command.operationType === 'CYCLE_CATCHUP') {
+      const payload = cycleCatchupPayloadSchema.parse(command.payload)
+      if (payload.reason !== command.reason) {
+        return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the CYCLE_CATCHUP payload')
+      }
+    } else if (command.operationType === 'CONFIG_RELOAD') {
       const payload = configReloadPayloadSchema.parse(command.payload)
       if (payload.expectedVersion !== command.expectedVersion || payload.reason !== command.reason) {
         return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the CONFIG_RELOAD payload')
@@ -213,6 +235,9 @@ export class AdminCommandService {
         return this.rejectAndPersist(command, 'REPLAY_DETECTED', 'Administrator command nonce was already used')
       }
       throw error
+    }
+    if (command.operationType === 'CYCLE_CATCHUP') {
+      return this.executeCycleCatchUp(processing)
     }
     let outcome: ConfigChangeResult
     try {
@@ -297,6 +322,163 @@ export class AdminCommandService {
       completedAt,
       auditRef: outcome.auditRef,
     })
+  }
+
+  private async executeCycleCatchUp(command: AdminCommand): Promise<AdminCommandResult> {
+    const handler = this.cycleCatchUp
+    if (handler === undefined) {
+      throw new HarnessError('CYCLE_CATCHUP handler is not configured', 'RISK_MONITOR_ADMIN_COMMAND_INVALID')
+    }
+    const payload = cycleCatchupPayloadSchema.parse(command.payload)
+    try {
+      const outcome = await handler.catchUp({
+        scheduleId: command.targetId,
+        windowStart: payload.windowStart,
+        windowEnd: payload.windowEnd,
+        reason: payload.reason,
+        operator: command.operator,
+        commandId: command.commandId,
+      })
+      const completedAt = this.clock.now()
+      const auditId = this.idGenerator.nextId('audit')
+      const result = {
+        cycleId: outcome.cycle.cycleId,
+        scheduleId: outcome.cycle.scheduleId,
+        windowStart: outcome.cycle.windowStart,
+        windowEnd: outcome.cycle.windowEnd,
+        status: outcome.cycle.status,
+        catchUp: outcome.cycle.catchUp,
+        snapshotId: outcome.cycle.snapshotId,
+        created: outcome.created,
+        reusedMissed: outcome.reusedMissed,
+      }
+      await this.emitAudit(buildAuditRecord({
+        auditId,
+        actorType: 'ADMIN',
+        actorId: command.operator,
+        action: 'admin.command.completed',
+        objectRefs: [
+          { type: 'admin_command', id: command.commandId },
+          { type: 'inspection_cycle', id: outcome.cycle.cycleId },
+        ],
+        paramsHash: command.payloadHash,
+        resultStatus: 'SUCCESS',
+        at: completedAt,
+        traceId: command.commandId,
+        requestId: command.commandId,
+        configSnapshotId: outcome.cycle.snapshotId,
+        afterState: {
+          result: 'COMPLETED',
+          cycleId: outcome.cycle.cycleId,
+          status: outcome.cycle.status,
+          catchUp: outcome.cycle.catchUp,
+          created: outcome.created,
+          reusedMissed: outcome.reusedMissed,
+        },
+      }))
+      await this.store.finalizeAdminCommand({
+        commandId: command.commandId,
+        status: 'COMPLETED',
+        result,
+        error: null,
+        completedAt,
+      })
+      return adminCommandResultSchema.parse({
+        commandId: command.commandId,
+        status: 'COMPLETED',
+        result,
+        error: null,
+        completedAt,
+        auditRef: auditId,
+      })
+    } catch (error) {
+      if (error instanceof HarnessError && (error.code === 'CYCLE_WINDOW_CONFLICT' || error.code === 'CYCLE_WINDOW_INVALID')) {
+        const completedAt = this.clock.now()
+        const auditId = this.idGenerator.nextId('audit')
+        const code = error.code === 'CYCLE_WINDOW_CONFLICT' ? 'CYCLE_WINDOW_CONFLICT' : 'VALIDATION_ERROR'
+        const failure = toolError(code, error.message)
+        const active = await this.store.getActiveConfigSnapshot()
+        await this.emitAudit(buildAuditRecord({
+          auditId,
+          actorType: 'ADMIN',
+          actorId: command.operator,
+          action: 'admin.command.rejected',
+          objectRefs: [{ type: 'admin_command', id: command.commandId }],
+          paramsHash: command.payloadHash,
+          resultStatus: 'REJECTED',
+          at: completedAt,
+          traceId: command.commandId,
+          requestId: command.commandId,
+          configSnapshotId: active?.configSnapshotId ?? null,
+          afterState: { result: 'REJECTED', code },
+        }))
+        await this.store.finalizeAdminCommand({
+          commandId: command.commandId,
+          status: 'REJECTED',
+          result: null,
+          error: failure,
+          completedAt,
+        })
+        return adminCommandResultSchema.parse({
+          commandId: command.commandId,
+          status: 'REJECTED',
+          result: null,
+          error: failure,
+          completedAt,
+          auditRef: auditId,
+        })
+      }
+      this.logger.error('risk-monitor administrator command failed', {
+        commandId: command.commandId,
+        operationType: command.operationType,
+        error: errorMessage(error),
+      })
+      const completedAt = this.clock.now()
+      const auditId = this.idGenerator.nextId('audit')
+      const active = await this.store.getActiveConfigSnapshot()
+      await this.emitAudit(buildAuditRecord({
+        auditId,
+        actorType: 'ADMIN',
+        actorId: command.operator,
+        action: 'admin.command.failed',
+        objectRefs: [{ type: 'admin_command', id: command.commandId }],
+        paramsHash: command.payloadHash,
+        resultStatus: 'FAILED',
+        at: completedAt,
+        traceId: command.commandId,
+        requestId: command.commandId,
+        configSnapshotId: active?.configSnapshotId ?? null,
+        afterState: { result: 'UNKNOWN', message: errorMessage(error) },
+      }))
+      const failure = toolError('INTERNAL_ERROR', errorMessage(error))
+      await this.store.finalizeAdminCommand({
+        commandId: command.commandId,
+        status: 'UNKNOWN',
+        result: null,
+        error: failure,
+        completedAt,
+      })
+      return adminCommandResultSchema.parse({
+        commandId: command.commandId,
+        status: 'UNKNOWN',
+        result: null,
+        error: failure,
+        completedAt,
+        auditRef: auditId,
+      })
+    }
+  }
+
+  private async emitAudit(audit: ReturnType<typeof buildAuditRecord>): Promise<void> {
+    await this.store.recordConfigAudit(audit)
+    try {
+      await this.audit.write(audit)
+    } catch (error) {
+      this.logger.error('Failed to emit risk-monitor administrator audit record', {
+        auditId: audit.auditId,
+        error: errorMessage(error),
+      })
+    }
   }
 
   private async recordInvalidEnvelope(raw: unknown): Promise<void> {

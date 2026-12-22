@@ -328,7 +328,7 @@ describe('risk-monitor configuration runtime integration', () => {
       logger: new RecordingLogger(),
       tools: recordingRegistrar([]),
     })
-    await runtime.start(realConfig(dir, configPath))
+    await runtime.start({ ...realConfig(dir, configPath), scheduler: { enabled: false } })
     const v1 = await runtime.getActiveSnapshot()
     const adapter = runtime.persistence
     expect(adapter).toBeInstanceOf(SqlitePersistenceAdapter)

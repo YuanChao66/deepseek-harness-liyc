@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、校验并快照业务配置且支持切换与回滚的配置服务、处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 的管理员命令服务、巡检周期快照绑定服务、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把任务持久化为异步任务并处理幂等、租约、取消、截止时间与并发预算的任务管理器、无副作用的查询任务状态服务、把采集事件标准化并持久化、版本化与处置的事件标准化辅助函数与事件生命周期服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -42,11 +42,11 @@ kind: "package-reference"
 
 ### 管理员命令
 
-`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，把 `CONFIG_RELOAD` 或 `CONFIG_ROLLBACK` 分派给 `ConfigService`，并最终写入命令状态、结果、错误与审计引用。管理员运行时配置不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。签名校验与 ACL 执行属于 P6 管理员传输层。
+`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，把 `CONFIG_RELOAD` 或 `CONFIG_ROLLBACK` 分派给 `ConfigService`、把 `CYCLE_CATCHUP` 分派给可选补跑处理器，并最终写入命令状态、结果、错误与审计引用。管理员运行时配置不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。未配置补跑处理器时，`CYCLE_CATCHUP` 作为不支持的操作被拒绝。签名校验与 ACL 执行属于 P6 管理员传输层。
 
-### 巡检周期快照绑定
+### 巡检周期与确定性调度
 
-`InspectionCycleBindingService.bindWindow` 用 `scheduleId`、`windowStart` 与 `windowEnd` 计算 `inspection_cycle` 幂等键。该键已有周期时原样返回原周期及原快照；新窗口绑定当前活动快照，并创建带快照 ID 与调度哈希的 `PENDING` 周期。C9 调度器调用本服务；服务本身不启动定时器。
+`InspectionCycleBindingService.bindWindow` 用 `scheduleId`、`windowStart` 与 `windowEnd` 计算 `inspection_cycle` 幂等键。该键已有周期时原样返回原周期及原快照；新窗口绑定当前活动快照，并创建带快照 ID 与调度哈希的 `PENDING` 或 `MISSED` 周期；同一窗口的哈希冲突会抛出 `IDEMPOTENCY_CONFLICT`。`ScheduleWindowCalculator` 按业务时区为 `every`、`daily`、`weekly`、`cron` 与 `rrule` 触发器计算半开 `[start, end)` 窗口，持久化 UTC 时刻，跳过不存在的 DST 本地时间，并对重复本地时间取较早时刻；cron 使用 `@deepseek-ai/dsh-util-time` 的五字段 Vixie 子集，rrule 接受该包的 RFC 5545 子集，缺少 `DTSTART` 时合成业务时区 1970-01-01T00:00。`InspectionScheduler` 实现 `SchedulerPort`：启动时从已持久化周期恢复，首次启用创建当前窗口，当 `missedWindowPolicy` 为 `MARK_MISSED` 时把更早的未处理窗口标记为 `MISSED` 并告警，按 `catchUpPolicy` 只创建最近一个未处理窗口，并在恢复完成后启动一个定时器；它不使用工具、LLM 调用、Agent 会话或 `ctx.schedule` 回调，进程中只允许一个调度器运行。`InspectionCycleStateMachine` 应用冻结的 `INSPECTION_CYCLE_TRANSITIONS` 表，对非法转换以 `ILLEGAL_TRANSITION` 拒绝。`InspectionCycleCatchUpService` 处理显式 `CYCLE_CATCHUP`：按活动调度校验指定窗口，把缺失窗口创建为带 `catchUp`、创建者为 `ADMIN` 的 `BACKFILL` 周期，复用 `MISSED` 周期并以 `catchUp` 转入 `RUNNING`，原样返回已有的 `PENDING` 或 `RUNNING` 周期，对其他终态以 `CYCLE_WINDOW_CONFLICT` 拒绝。
 
 ### 工具服务
 
@@ -73,8 +73,12 @@ kind: "package-reference"
 | `src/ports.ts` | 生命周期步骤常量与全部 Host 端口接口 |
 | `src/config-service.ts` | `ConfigService`：业务配置校验、不可变快照、原子重载、回滚与快照绑定 |
 | `src/config-store.ts` | `ConfigStorePort` 与内存配置、管理员命令及周期存储 |
-| `src/admin-commands.ts` | 处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 的 `AdminCommandService` |
+| `src/admin-commands.ts` | 处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的 `AdminCommandService` |
 | `src/inspection-cycle-binding.ts` | 按周期窗口幂等键固定快照的 `InspectionCycleBindingService` |
+| `src/schedule-window.ts` | 按业务时区计算 every/daily/weekly/cron/rrule 窗口的 `ScheduleWindowCalculator` |
+| `src/inspection-cycle-state-machine.ts` | 应用冻结周期转换表的 `InspectionCycleStateMachine` |
+| `src/inspection-cycle-catchup.ts` | 处理显式管理员补跑的 `InspectionCycleCatchUpService` |
+| `src/inspection-scheduler.ts` | 负责恢复、错过窗口策略与单实例定时器的 `InspectionScheduler` |
 | `src/persistence.ts` | `PersistencePort`、Journal 与租约类型，以及 `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` 启动、关闭、回滚与状态机 |
 | `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、审计与用例委托 |
