@@ -22,7 +22,7 @@
         "CONFIG_RELOAD",
         "CONFIG_ROLLBACK"
       ],
-      "signingKeyRef": "credential-ref/admin-signing-key",
+      "signingKeyRef": "RISK_MONITOR_ADMIN_SIGNING_KEY",
       "clockSkewSeconds": 300,
       "nonceTtlSeconds": 600
     },
@@ -45,7 +45,7 @@
         "sourceId": "src-mysql-tx",
         "sourceType": "MYSQL",
         "endpointRef": "endpoint-ref/mysql-prod",
-        "credentialRef": "credential-ref/mysql-ro",
+        "credentialRef": "RISK_MONITOR_MYSQL_RO",
         "queryTemplateId": "qtpl-tx",
         "mappingId": "map-tx",
         "timeoutMs": 5000,
@@ -124,7 +124,7 @@
       "types": ["CYCLE_COMPLETED", "RISK_ALERT", "COVERAGE_ALERT", "DELIVERY_FAILURE"],
       "webhook": {
         "endpointRef": "endpoint-ref/webhook",
-        "credentialRef": "credential-ref/webhook",
+        "credentialRef": "RISK_MONITOR_WEBHOOK",
         "enabled": true,
         "timeoutMs": 5000
       },

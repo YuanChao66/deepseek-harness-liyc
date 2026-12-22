@@ -45,7 +45,7 @@ describe('FileConfigSnapshotContentAdapter', () => {
     const config = makeTestBusinessConfig()
     await adapter.write('config-1', config)
     const changed = structuredClone(config)
-    changed.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    changed.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     await expect(adapter.write('config-1', changed)).rejects.toMatchObject({
       code: 'RISK_MONITOR_CONFIG_SNAPSHOT_CONFLICT',
     })
@@ -81,7 +81,7 @@ describe('FileConfigSnapshotContentAdapter', () => {
     await adapter.write('config-1', makeTestBusinessConfig())
     const file = join(dataDir, 'config-snapshots', `${createHash('sha256').update('config-1').digest('hex')}.json`)
     const raw = await readFile(file, 'utf8')
-    expect(raw).toContain('credential-ref/mysql-ro')
+    expect(raw).toContain('RISK_MONITOR_MYSQL_RO')
     expect(raw).not.toMatch(/password|passwd|secret|apiKey|privateKey/iu)
   })
 })

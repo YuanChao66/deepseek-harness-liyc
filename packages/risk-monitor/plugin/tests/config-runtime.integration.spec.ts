@@ -21,6 +21,7 @@ import {
   SequentialIdGenerator,
   makeTestRuntimeConfig,
 } from '@deepseek-ai/dsh-risk-monitor-testkit'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { createRiskMonitorRuntime } from '../src/runtime.ts'
 
 const SAMPLE_BUSINESS_CONFIG = fileURLToPath(new URL('../../contracts/config/samples/business-config.yaml', import.meta.url))
@@ -71,13 +72,18 @@ function recordingRegistrar(calls: string[]): ToolRegistrarPort {
   }
 }
 
-function createRuntime(options: {
+async function createRuntime(options: {
   audit: RecordingAuditPort
   logger: RecordingLogger
   tools: ToolRegistrarPort
   toolUseCases?: RecordingToolUseCases
 }) {
-  return createRiskMonitorRuntime(new Context(), {
+  const ctx = new Context()
+  await ctx.plugin(MemoryCredentials, {
+    RISK_MONITOR_MYSQL_RO: 'test-only-mysql-value',
+    RISK_MONITOR_WEBHOOK: 'test-only-webhook-value',
+  })
+  return createRiskMonitorRuntime(ctx, {
     audit: options.audit,
     logger: options.logger,
     tools: options.tools,
@@ -128,7 +134,7 @@ describe('risk-monitor configuration runtime integration', () => {
     const badYamlPath = join(dir, 'bad.yaml')
     await writeFile(badYamlPath, 'schemaVersion: [unterminated', 'utf8')
     const toolsCalls: string[] = []
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar(toolsCalls),
@@ -144,7 +150,7 @@ describe('risk-monitor configuration runtime integration', () => {
     const sample = await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8')
     const missingFieldPath = join(dir, 'missing-field.yaml')
     await writeFile(missingFieldPath, sample.replace('targets:\n', ''), 'utf8')
-    const second = createRuntime({
+    const second = await createRuntime({
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar(toolsCalls),
@@ -163,7 +169,7 @@ describe('risk-monitor configuration runtime integration', () => {
     await writeFile(configPath, await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8'), 'utf8')
     const audit = new RecordingAuditPort()
     const logger = new RecordingLogger()
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
       audit,
       logger,
       tools: recordingRegistrar([]),
@@ -196,7 +202,7 @@ describe('risk-monitor configuration runtime integration', () => {
     const logger = new RecordingLogger()
     const useCases = new RecordingToolUseCases()
     useCases.result = { output: HEALTH_OUTPUT, warnings: [], objectRefs: [] }
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
       audit,
       logger,
       tools: recordingRegistrar([]),
@@ -267,7 +273,7 @@ describe('risk-monitor configuration runtime integration', () => {
     const configPath = join(dir, 'business-config.yaml')
     const sample = await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8')
     await writeFile(configPath, sample, 'utf8')
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar([]),
@@ -330,7 +336,7 @@ describe('risk-monitor configuration runtime integration', () => {
     const configPath = join(dir, 'business-config.yaml')
     const sample = await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8')
     await writeFile(configPath, sample, 'utf8')
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar([]),

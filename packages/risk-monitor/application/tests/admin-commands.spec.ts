@@ -57,7 +57,7 @@ function command(
 
 function changedConfig(): BusinessConfig {
   const next = structuredClone(makeTestBusinessConfig())
-  next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+  next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
   return next
 }
 

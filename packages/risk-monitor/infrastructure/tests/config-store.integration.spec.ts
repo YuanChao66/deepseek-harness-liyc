@@ -101,7 +101,7 @@ function reloadCommand(expectedVersion: number, reason: string, commandId = 'cmd
 
 function changedConfig(): BusinessConfig {
   const next = structuredClone(makeTestBusinessConfig())
-  next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+  next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
   return next
 }
 
@@ -168,8 +168,8 @@ describe('risk-monitor P3 config persistence integration', () => {
     expect((await service.configService.getSnapshotByVersion(2))?.configSnapshotId).toBe(v2?.configSnapshotId)
     const v3 = await service.configService.getSnapshotByVersion(3)
     expect(v3).toMatchObject({ status: 'ACTIVE', rolledBackFrom: v2?.configSnapshotId, businessConfigHash: v1?.businessConfigHash })
-    expect((await service.configService.resolveBinding(v3!.configSnapshotId)).config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro')
-    expect((await service.configService.resolveBinding(v2!.configSnapshotId)).config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro-v2')
+    expect((await service.configService.resolveBinding(v3!.configSnapshotId)).config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO')
+    expect((await service.configService.resolveBinding(v2!.configSnapshotId)).config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO_V2')
     expect((await adapter.getAdminCommand('cmd-1'))?.status).toBe('COMPLETED')
     expect((await adapter.getAdminCommand('cmd-2'))?.status).toBe('COMPLETED')
     expect(await adapter.getAdminNonce('admin-1', 'nonce-1')).not.toBeNull()
@@ -185,7 +185,7 @@ describe('risk-monitor P3 config persistence integration', () => {
       expect(auditRows.every(row => row.result_status === 'SUCCESS')).toBe(true)
       const auditJson = JSON.stringify(auditRows)
       expect(auditJson).not.toContain('SELECT transaction_id')
-      expect(auditJson).not.toContain('credential-ref/')
+      expect(auditJson).not.toContain('RISK_MONITOR_')
       const snapshotRows = db.prepare('SELECT version, status, credential_refs_json FROM config_snapshot ORDER BY version').all() as Array<Record<string, unknown>>
       expect(snapshotRows.map(row => row.status)).toEqual(['SUPERSEDED', 'ROLLED_BACK', 'ACTIVE'])
       expect(JSON.stringify(snapshotRows)).not.toContain('SELECT transaction_id')

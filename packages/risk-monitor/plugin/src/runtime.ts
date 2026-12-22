@@ -5,6 +5,7 @@ import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-mon
 import {
   AdminCommandService,
   ConfigService,
+  CredentialAdapter,
   InMemoryConfigSnapshotContentPort,
   InMemoryConfigStore,
   LifecycleOrchestrator,
@@ -17,6 +18,7 @@ import {
   type ClockPort,
   type ConfigSnapshotContentPort,
   type ConfigStorePort,
+  type CredentialProviderPort,
   type DirectoryLockPort,
   type IdGeneratorPort,
   type LifecycleState,
@@ -44,6 +46,7 @@ import {
   YamlBusinessConfigAdapter,
 } from '@deepseek-ai/dsh-risk-monitor-infrastructure'
 import { CordisLoggerAdapter } from './logger.ts'
+import { createCredentialProviderResolver } from './credentials.ts'
 import { ReadinessGate } from './readiness.ts'
 import { createRiskMonitorToolDefinitions } from './tool-definitions.ts'
 import { ToolRegistrar } from './tool-registrar.ts'
@@ -78,6 +81,8 @@ export interface RiskMonitorRuntimeOverrides {
   readonly toolUseCases?: ToolUseCasePort
   /** Readiness gate. */
   readonly readiness?: ReadinessPort
+  /** Credential provider override; null simulates an unavailable credentials service. */
+  readonly credentialProvider?: CredentialProviderPort | null
 }
 
 /** Runtime construction options. */
@@ -98,7 +103,11 @@ export class RiskMonitorRuntime {
   readonly configService: ConfigService
   /** Administrator command handler for CONFIG_RELOAD and CONFIG_ROLLBACK. */
   readonly adminCommands: AdminCommandService
+  /** Credential adapter used for reference validation, resolution, and rotation audit. */
+  readonly credentialAdapter: CredentialAdapter
   private readonly persistenceHandle: { current: PersistencePort | null }
+  private readonly credentialUpdateDisposer: (() => void) | null
+  private credentialUpdatesDisposed = false
 
   /**
    * Create a runtime from constructed parts.
@@ -108,6 +117,8 @@ export class RiskMonitorRuntime {
    * @param persistenceHandle - mutable holder for the lazily constructed persistence adapter.
    * @param configService - configuration service bound to the runtime.
    * @param adminCommands - administrator command handler bound to the runtime.
+   * @param credentialAdapter - credential adapter bound to the runtime.
+   * @param credentialUpdateDisposer - disposer for the reference-updated subscription.
    */
   constructor(
     readiness: ReadinessPort,
@@ -116,6 +127,8 @@ export class RiskMonitorRuntime {
     persistenceHandle: { current: PersistencePort | null } = { current: null },
     configService: ConfigService,
     adminCommands: AdminCommandService,
+    credentialAdapter: CredentialAdapter,
+    credentialUpdateDisposer: (() => void) | null = null,
   ) {
     this.readiness = readiness
     this.toolService = toolService
@@ -123,6 +136,8 @@ export class RiskMonitorRuntime {
     this.persistenceHandle = persistenceHandle
     this.configService = configService
     this.adminCommands = adminCommands
+    this.credentialAdapter = credentialAdapter
+    this.credentialUpdateDisposer = credentialUpdateDisposer
   }
 
   /** Current lifecycle state. */
@@ -168,7 +183,14 @@ export class RiskMonitorRuntime {
    * @returns completion when shutdown steps finish.
    */
   async stop(): Promise<void> {
-    await this.orchestrator.stop()
+    try {
+      await this.orchestrator.stop()
+    } finally {
+      if (!this.credentialUpdatesDisposed) {
+        this.credentialUpdatesDisposed = true
+        this.credentialUpdateDisposer?.()
+      }
+    }
   }
 }
 
@@ -200,6 +222,16 @@ export function createRiskMonitorRuntime(
   const audit: AuditPort = overrides.audit ?? new LoggingAuditAdapter(logger)
   const useCases: ToolUseCasePort = overrides.toolUseCases ?? new UnavailableToolUseCaseAdapter()
   let configService: ConfigService | null = null
+  const defaultCredentialResolver = createCredentialProviderResolver(ctx)
+  const credentialProviderOverride = overrides.credentialProvider
+  const credentialAdapter = new CredentialAdapter({
+    provider: () => credentialProviderOverride === undefined ? defaultCredentialResolver() : credentialProviderOverride,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
+  })
   const toolService = new ToolService({
     readiness,
     useCases,
@@ -286,8 +318,17 @@ export function createRiskMonitorRuntime(
     clock,
     idGenerator,
     logger,
+    credentialReferences: credentialAdapter,
   })
   configService = service
+  const disposeCredentialUpdates = ctx.on('credentials/reference-updated', (ref) => {
+    void credentialAdapter.handleReferenceUpdated(ref).catch((error: unknown) => {
+      logger.error('risk-monitor credential rotation audit failed', {
+        credentialRef: ref,
+        error: errorMessage(error),
+      })
+    })
+  })
   const businessConfigPort: BusinessConfigPort = {
     loadAndValidate: () => service.loadAndValidate(),
   }
@@ -378,7 +419,16 @@ export function createRiskMonitorRuntime(
     idGenerator,
   }, options.onStep === undefined ? {} : { onStep: options.onStep })
 
-  return new RiskMonitorRuntime(readiness, toolService, orchestrator, persistenceHandle, service, adminCommands)
+  return new RiskMonitorRuntime(
+    readiness,
+    toolService,
+    orchestrator,
+    persistenceHandle,
+    service,
+    adminCommands,
+    credentialAdapter,
+    disposeCredentialUpdates,
+  )
 }
 
 /**

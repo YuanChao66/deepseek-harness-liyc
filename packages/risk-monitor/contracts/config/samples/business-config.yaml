@@ -14,7 +14,7 @@ sources:
   - sourceId: src-mysql-tx
     sourceType: MYSQL
     endpointRef: endpoint-ref/mysql-prod
-    credentialRef: credential-ref/mysql-ro
+    credentialRef: RISK_MONITOR_MYSQL_RO
     queryTemplateId: qtpl-tx
     mappingId: map-tx
     timeoutMs: 5000
@@ -115,7 +115,7 @@ notification:
     - DELIVERY_FAILURE
   webhook:
     endpointRef: endpoint-ref/webhook
-    credentialRef: credential-ref/webhook
+    credentialRef: RISK_MONITOR_WEBHOOK
     enabled: true
     timeoutMs: 5000
   retry:

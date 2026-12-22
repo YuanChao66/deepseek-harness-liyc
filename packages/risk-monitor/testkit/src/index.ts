@@ -78,7 +78,7 @@ export function makeTestBusinessConfig(): BusinessConfig {
       sourceId: 'src-mysql',
       sourceType: 'MYSQL',
       endpointRef: 'endpoint-ref/mysql',
-      credentialRef: 'credential-ref/mysql-ro',
+      credentialRef: 'RISK_MONITOR_MYSQL_RO',
       queryTemplateId: 'qtpl-tx',
       mappingId: 'map-tx',
       timeoutMs: 5000,
@@ -138,7 +138,7 @@ export function makeTestBusinessConfig(): BusinessConfig {
       types: ['CYCLE_COMPLETED', 'RISK_ALERT', 'COVERAGE_ALERT', 'DELIVERY_FAILURE'],
       webhook: {
         endpointRef: 'endpoint-ref/webhook',
-        credentialRef: 'credential-ref/webhook',
+        credentialRef: 'RISK_MONITOR_WEBHOOK',
         enabled: true,
         timeoutMs: 5000,
       },

@@ -7,7 +7,7 @@ import {
   type ConfigSnapshotContentPort,
   type CredentialReferencePort,
 } from '@deepseek-ai/dsh-risk-monitor-application'
-import type { BusinessConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { BusinessConfig, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   FixedClock,
   RecordingAuditPort,
@@ -23,13 +23,14 @@ function createService(
   loader: () => Promise<BusinessConfig>,
   credentialReferences?: CredentialReferencePort,
   content?: ConfigSnapshotContentPort,
+  config: DshRuntimeConfig = runtimeConfig,
 ) {
   const audit = new RecordingAuditPort()
   const logger = new RecordingLogger()
   const store = new InMemoryConfigStore()
   const service = new ConfigService({
     loader: { loadAndValidate: loader },
-    runtimeConfig: () => runtimeConfig,
+    runtimeConfig: () => config,
     store,
     audit,
     clock: new FixedClock(),
@@ -54,7 +55,7 @@ describe('ConfigService snapshots', () => {
     expect(snapshot).toMatchObject({
       version: 1,
       status: 'ACTIVE',
-      credentialRefs: ['credential-ref/mysql-ro', 'credential-ref/webhook'],
+      credentialRefs: ['RISK_MONITOR_MYSQL_RO', 'RISK_MONITOR_WEBHOOK'],
       rolledBackFrom: null,
       validationErrors: [],
     })
@@ -84,7 +85,7 @@ describe('ConfigService snapshots', () => {
     snapshot.credentialRefs.push('tampered')
     const reread = await service.getActiveSnapshot()
     expect(reread?.status).toBe('ACTIVE')
-    expect(reread?.credentialRefs).toEqual(['credential-ref/mysql-ro', 'credential-ref/webhook'])
+    expect(reread?.credentialRefs).toEqual(['RISK_MONITOR_MYSQL_RO', 'RISK_MONITOR_WEBHOOK'])
   })
 })
 
@@ -95,7 +96,7 @@ describe('ConfigService hot reload', () => {
     await activate(service)
     const oldBinding = await service.bindNewWork()
     const next = structuredClone(current)
-    next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     current = next
     const outcome = await service.reload({ expectedVersion: 1, reason: 'rotate source', operator: 'admin-1' })
     expect(outcome.error).toBeNull()
@@ -104,10 +105,10 @@ describe('ConfigService hot reload', () => {
     expect((await service.getSnapshotByVersion(1))?.status).toBe('SUPERSEDED')
     const oldResolved = await service.resolveBinding(oldBinding.snapshot.configSnapshotId)
     expect(oldResolved.snapshot.version).toBe(1)
-    expect(oldResolved.config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro')
+    expect(oldResolved.config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO')
     const newBinding = await service.bindNewWork()
     expect(newBinding.snapshot.version).toBe(2)
-    expect(newBinding.config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro-v2')
+    expect(newBinding.config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO_V2')
     expect(audit.records.map(record => record.action)).toEqual(['config.activate', 'config.reload'])
   })
 
@@ -146,7 +147,7 @@ describe('ConfigService rollback', () => {
     const { service, audit } = createService(async () => current)
     await activate(service)
     const next = structuredClone(current)
-    next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     current = next
     await service.reload({ expectedVersion: 1, reason: 'update', operator: 'admin-1' })
     const v1 = await service.getSnapshotByVersion(1)
@@ -161,7 +162,7 @@ describe('ConfigService rollback', () => {
     expect((await service.getSnapshotByVersion(1))?.status).toBe('SUPERSEDED')
     const binding = await service.bindNewWork()
     expect(binding.snapshot.version).toBe(3)
-    expect(binding.config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro')
+    expect(binding.config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO')
     expect(audit.records.at(-1)).toMatchObject({ action: 'config.rollback', resultStatus: 'SUCCESS' })
   })
 
@@ -176,7 +177,7 @@ describe('ConfigService rollback', () => {
   })
 
   it('rejects rollback when a target snapshot credential reference is no longer configured', async () => {
-    const configured = new Set(['credential-ref/mysql-ro', 'credential-ref/webhook'])
+    const configured = new Set(['RISK_MONITOR_MYSQL_RO', 'RISK_MONITOR_WEBHOOK'])
     const credentialReferences: CredentialReferencePort = {
       isConfigured: async ref => configured.has(ref),
     }
@@ -184,11 +185,11 @@ describe('ConfigService rollback', () => {
     const { service, audit } = createService(async () => current, credentialReferences)
     await activate(service)
     const next = structuredClone(current)
-    next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     current = next
-    configured.add('credential-ref/mysql-ro-v2')
+    configured.add('RISK_MONITOR_MYSQL_RO_V2')
     await service.reload({ expectedVersion: 1, reason: 'update', operator: 'admin-1' })
-    configured.delete('credential-ref/mysql-ro')
+    configured.delete('RISK_MONITOR_MYSQL_RO')
     const outcome = await service.rollback({ expectedVersion: 2, targetVersion: 1, reason: 'regression', operator: 'admin-1' })
     expect(outcome.snapshot).toBeNull()
     expect(outcome.error).toMatchObject({ code: 'VALIDATION_ERROR' })
@@ -204,7 +205,7 @@ describe('ConfigService rollback', () => {
 describe('ConfigService credential references', () => {
   it('rejects a missing credential reference without activating a snapshot', async () => {
     const credentialReferences: CredentialReferencePort = {
-      isConfigured: async ref => ref !== 'credential-ref/webhook',
+      isConfigured: async ref => ref !== 'RISK_MONITOR_WEBHOOK',
     }
     const { service } = createService(async () => makeTestBusinessConfig(), credentialReferences)
     await expect(service.loadAndValidate()).rejects.toMatchObject({
@@ -215,8 +216,41 @@ describe('ConfigService credential references', () => {
     expect(await service.getActiveSnapshot()).toBeNull()
   })
 
+  it('collects and validates target and admin signing key references', async () => {
+    const config = makeTestRuntimeConfig({
+      admin: { ...runtimeConfig.admin, signingKeyRef: 'RISK_MONITOR_ADMIN_SIGNING_KEY' },
+    })
+    const business = makeTestBusinessConfig()
+    business.targets[0]!.credentialRef = 'RISK_MONITOR_SSH_RO'
+    const missing = new Set(['RISK_MONITOR_SSH_RO'])
+    const credentialReferences: CredentialReferencePort = {
+      isConfigured: async ref => missing.has(ref) || ref === 'RISK_MONITOR_MYSQL_RO' || ref === 'RISK_MONITOR_WEBHOOK',
+    }
+    const rejected = createService(async () => business, credentialReferences, undefined, config)
+    await expect(rejected.service.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: [{ code: 'CREDENTIAL_REF_NOT_CONFIGURED', path: 'admin.signingKeyRef' }],
+    })
+    missing.add('RISK_MONITOR_ADMIN_SIGNING_KEY')
+    missing.delete('RISK_MONITOR_SSH_RO')
+    const rejectedTarget = createService(async () => business, credentialReferences, undefined, config)
+    await expect(rejectedTarget.service.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: [{ code: 'CREDENTIAL_REF_NOT_CONFIGURED', path: 'targets.target-app.credentialRef' }],
+    })
+    missing.add('RISK_MONITOR_SSH_RO')
+    const accepted = createService(async () => business, credentialReferences, undefined, config)
+    await activate(accepted.service)
+    expect((await accepted.service.getActiveSnapshot())?.credentialRefs).toEqual([
+      'RISK_MONITOR_ADMIN_SIGNING_KEY',
+      'RISK_MONITOR_MYSQL_RO',
+      'RISK_MONITOR_SSH_RO',
+      'RISK_MONITOR_WEBHOOK',
+    ])
+  })
+
   it('records a changed credential reference in the new snapshot while old work keeps its original reference', async () => {
-    const configured = new Set(['credential-ref/mysql-ro', 'credential-ref/webhook'])
+    const configured = new Set(['RISK_MONITOR_MYSQL_RO', 'RISK_MONITOR_WEBHOOK'])
     const credentialReferences: CredentialReferencePort = {
       isConfigured: async ref => configured.has(ref),
     }
@@ -225,13 +259,13 @@ describe('ConfigService credential references', () => {
     await activate(service)
     const oldBinding = await service.bindNewWork()
     const next = structuredClone(current)
-    next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     current = next
-    configured.add('credential-ref/mysql-ro-v2')
+    configured.add('RISK_MONITOR_MYSQL_RO_V2')
     const outcome = await service.reload({ expectedVersion: 1, reason: 'change credential reference', operator: 'admin-1' })
-    expect(outcome.snapshot?.credentialRefs).toContain('credential-ref/mysql-ro-v2')
-    expect((await service.resolveBinding(oldBinding.snapshot.configSnapshotId)).config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro')
-    expect((await service.bindNewWork()).config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro-v2')
+    expect(outcome.snapshot?.credentialRefs).toContain('RISK_MONITOR_MYSQL_RO_V2')
+    expect((await service.resolveBinding(oldBinding.snapshot.configSnapshotId)).config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO')
+    expect((await service.bindNewWork()).config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO_V2')
   })
 
   it('rejects tampered snapshot content instead of serving cached configuration', async () => {
@@ -241,14 +275,14 @@ describe('ConfigService credential references', () => {
       write: async (id, config) => backing.write(id, config),
       read: async (id) => {
         const config = await backing.read(id)
-        if (tamper) config.sources[0]!.credentialRef = 'credential-ref/tampered'
+        if (tamper) config.sources[0]!.credentialRef = 'RISK_MONITOR_TAMPERED'
         return config
       },
     }
     const { service } = createService(async () => makeTestBusinessConfig(), undefined, content)
     await activate(service)
     const binding = await service.bindNewWork()
-    expect(binding.config.sources[0]?.credentialRef).toBe('credential-ref/mysql-ro')
+    expect(binding.config.sources[0]?.credentialRef).toBe('RISK_MONITOR_MYSQL_RO')
     tamper = true
     await expect(service.resolveBinding(binding.snapshot.configSnapshotId)).rejects.toMatchObject({
       code: 'CONFIG_SNAPSHOT_CONTENT_INVALID',
@@ -268,8 +302,8 @@ describe('ConfigService credential references', () => {
     expect(snapshotJson).not.toContain('SELECT transaction_id')
     for (const text of [auditJson, loggerJson]) {
       expect(text).not.toContain('SELECT transaction_id')
-      expect(text).not.toContain('credential-ref/mysql-ro')
-      expect(text).not.toContain('credential-ref/webhook')
+      expect(text).not.toContain('RISK_MONITOR_MYSQL_RO')
+      expect(text).not.toContain('RISK_MONITOR_WEBHOOK')
     }
   })
 })

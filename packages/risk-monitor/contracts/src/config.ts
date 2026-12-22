@@ -17,7 +17,15 @@ import {
   type ProposalType,
   type Severity,
 } from '@deepseek-ai/dsh-risk-monitor-domain'
-import { idSchema, isoDateTimeSchema, schemaVersionSchema, stringListSchema, windowSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
+import {
+  credentialReferenceNamePattern,
+  credentialReferenceNameSchema,
+  idSchema,
+  isoDateTimeSchema,
+  schemaVersionSchema,
+  stringListSchema,
+  windowSchema,
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 import type { RuleAst } from '@deepseek-ai/dsh-risk-monitor-domain'
@@ -29,13 +37,19 @@ export interface ConfigValidationIssue {
   message: string
 }
 
+/** DSH POSIX credential reference name (§7.3): a reference only, never a secret value. */
+export const CREDENTIAL_REF_PATTERN = credentialReferenceNamePattern
+
+/** Validated DSH credential reference name; rejects inline secrets, URLs, and paths. */
+export const credentialRefSchema = credentialReferenceNameSchema
+
 /** DSH runtime admin-channel config (§7.1). Contains no business values. */
 export const dshAdminConfigSchema = z.strictObject({
   authMode: z.enum(ADMIN_AUTH_MODES),
   commandDir: z.string().min(1),
   acl: z.string().min(1),
   allowedCommands: z.array(z.enum(ADMIN_OPERATION_TYPES)).min(1),
-  signingKeyRef: z.string().min(1).nullable(),
+  signingKeyRef: credentialRefSchema.nullable(),
   clockSkewSeconds: z.number().int().positive().default(300),
   nonceTtlSeconds: z.number().int().positive().default(600),
 })
@@ -111,7 +125,7 @@ export const sourceConfigSchema = z.strictObject({
   sourceId: idSchema,
   sourceType: z.enum(SOURCE_TYPES),
   endpointRef: z.string().min(1),
-  credentialRef: z.string().min(1),
+  credentialRef: credentialRefSchema,
   queryTemplateId: idSchema.nullable().optional(),
   mappingId: idSchema.nullable().optional(),
   timeoutMs: z.number().int().positive(),
@@ -129,6 +143,7 @@ export const targetConfigSchema = z.strictObject({
   targetId: idSchema,
   hostRef: z.string().min(1),
   components: z.array(z.enum(COMPONENTS)).min(1),
+  credentialRef: credentialRefSchema.nullable().optional(),
   enabled: z.boolean().default(true),
 })
 /** Business system target entry. */
@@ -198,7 +213,7 @@ export const notificationConfigSchema = z.strictObject({
   types: z.array(z.enum(NOTIFICATION_TYPES)).min(1),
   webhook: z.strictObject({
     endpointRef: z.string().min(1),
-    credentialRef: z.string().min(1).nullable(),
+    credentialRef: credentialRefSchema.nullable(),
     enabled: z.boolean().default(true),
     timeoutMs: z.number().int().positive(),
   }),
@@ -600,7 +615,7 @@ export const componentMappingManifestSchema = z.strictObject({
   targetId: idSchema,
   collectionMode: z.enum(['SSH', 'HTTP']),
   endpointRef: z.string().min(1),
-  credentialRef: z.string().min(1),
+  credentialRef: credentialRefSchema,
   commandTemplateId: idSchema.nullable().optional(),
   httpTemplateId: idSchema.nullable().optional(),
   parserId: idSchema,

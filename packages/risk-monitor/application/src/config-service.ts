@@ -36,6 +36,19 @@ export interface CredentialReferencePort {
    * @returns true when the reference is configured.
    */
   isConfigured(credentialRef: string): Promise<boolean>
+  /**
+   * Validate a credential reference and return a secret-free issue when unusable.
+   * @param credentialRef - credential reference name.
+   * @returns a structured issue, or null when the reference is usable.
+   */
+  validateReference?(credentialRef: string): Promise<ConfigValidationIssue | null>
+  /**
+   * Record the references owned by the active snapshot so rotation events can be audited.
+   * @param credentialRefs - credential reference names from the active snapshot.
+   * @param adminSigningKeyRef - administrator signing key reference, when configured.
+   * @returns completion when asynchronous tracking is supported.
+   */
+  trackActiveCredentials?(credentialRefs: readonly string[], adminSigningKeyRef: string | null): void | Promise<void>
 }
 
 /** Snapshot content sidecar, immutable by snapshot identifier. */
@@ -141,14 +154,20 @@ function sha256Json(value: unknown): string {
   return sha256Text(canonicalizeJson(value === undefined ? null : value))
 }
 
-function collectCredentialRefs(config: BusinessConfig): string[] {
+function collectCredentialRefs(config: BusinessConfig, runtimeConfig: DshRuntimeConfig | null): string[] {
   const refs = new Set<string>()
   const sources = Array.isArray(config.sources) ? config.sources : []
   for (const source of sources) {
     if (typeof source.credentialRef === 'string') refs.add(source.credentialRef)
   }
+  const targets = Array.isArray(config.targets) ? config.targets : []
+  for (const target of targets) {
+    if (typeof target.credentialRef === 'string' && target.credentialRef.length > 0) refs.add(target.credentialRef)
+  }
   const webhookRef = config.notification?.webhook?.credentialRef
   if (typeof webhookRef === 'string' && webhookRef.length > 0) refs.add(webhookRef)
+  const signingKeyRef = runtimeConfig?.admin?.signingKeyRef
+  if (typeof signingKeyRef === 'string' && signingKeyRef.length > 0) refs.add(signingKeyRef)
   return [...refs].sort()
 }
 
@@ -229,7 +248,7 @@ export class ConfigService {
     const config = await this.loader.loadAndValidate()
     const issues = await this.validateCredentialReferences(config)
     if (issues.length > 0) throw new RiskMonitorBusinessConfigError(issues)
-    const credentialRefs = collectCredentialRefs(config)
+    const credentialRefs = collectCredentialRefs(config, this.runtimeConfig())
     this.pending = {
       config,
       credentialRefs,
@@ -254,6 +273,7 @@ export class ConfigService {
       && sameStrings(active.credentialRefs, loaded.credentialRefs)) {
       await this.readValidatedContent(active.configSnapshotId)
       this.cachedActiveSnapshotId = active.configSnapshotId
+      await this.trackActiveCredentials(active.credentialRefs)
       return active
     }
     const at = this.clock.now()
@@ -298,6 +318,7 @@ export class ConfigService {
     })
     this.cachedActiveSnapshotId = snapshotId
     await this.emitAudit(audit)
+    await this.trackActiveCredentials(snapshot.credentialRefs)
     return snapshot
   }
 
@@ -403,6 +424,7 @@ export class ConfigService {
     }
     this.cachedActiveSnapshotId = snapshotId
     await this.emitAudit(audit)
+    await this.trackActiveCredentials(snapshot.credentialRefs)
     return { snapshot, auditRef: auditId, error: null }
   }
 
@@ -451,10 +473,12 @@ export class ConfigService {
       return { snapshot: null, auditRef: audit, error }
     }
     let targetConfig: BusinessConfig
+    let rollbackCredentialRefs: string[]
     try {
       targetConfig = await this.readValidatedContent(target.configSnapshotId)
       const credentialIssues = await this.validateCredentialReferences(targetConfig)
       if (credentialIssues.length > 0) throw new RiskMonitorBusinessConfigError(credentialIssues)
+      rollbackCredentialRefs = collectCredentialRefs(targetConfig, this.runtimeConfig())
     } catch (error) {
       const issues = error instanceof RiskMonitorBusinessConfigError
         ? error.issues
@@ -488,7 +512,7 @@ export class ConfigService {
       dshConfigHash: dshHash,
       businessConfigHash: target.businessConfigHash,
       scheduleSnapshotHash: target.scheduleSnapshotHash,
-      credentialRefs: target.credentialRefs,
+      credentialRefs: rollbackCredentialRefs,
       at,
       status: 'ACTIVE',
       rolledBackFrom: active?.configSnapshotId ?? null,
@@ -531,6 +555,7 @@ export class ConfigService {
     }
     this.cachedActiveSnapshotId = snapshotId
     await this.emitAudit(audit)
+    await this.trackActiveCredentials(snapshot.credentialRefs)
     return { snapshot, auditRef: auditId, error: null }
   }
 
@@ -610,28 +635,47 @@ export class ConfigService {
   private async validateCredentialReferences(config: BusinessConfig): Promise<ConfigValidationIssue[]> {
     if (this.credentialReferences === undefined) return []
     const issues: ConfigValidationIssue[] = []
-    for (const source of config.sources) {
-      const configured = await this.credentialReferences.isConfigured(source.credentialRef)
-      if (!configured) {
-        issues.push({
-          code: 'CREDENTIAL_REF_NOT_CONFIGURED',
-          path: `sources.${source.sourceId}.credentialRef`,
-          message: `Credential reference is not configured: ${source.credentialRef}`,
-        })
+    const check = async (credentialRef: string, path: string): Promise<void> => {
+      const issue = await this.validateCredentialReference(credentialRef)
+      if (issue !== null) issues.push({ code: issue.code, path, message: issue.message })
+    }
+    const sources = Array.isArray(config.sources) ? config.sources : []
+    for (const source of sources) {
+      if (typeof source.credentialRef === 'string' && source.credentialRef.length > 0) {
+        await check(source.credentialRef, `sources.${source.sourceId}.credentialRef`)
       }
     }
-    const webhookRef = config.notification.webhook?.credentialRef
-    if (typeof webhookRef === 'string' && webhookRef.length > 0) {
-      const configured = await this.credentialReferences.isConfigured(webhookRef)
-      if (!configured) {
-        issues.push({
-          code: 'CREDENTIAL_REF_NOT_CONFIGURED',
-          path: 'notification.webhook.credentialRef',
-          message: `Credential reference is not configured: ${webhookRef}`,
-        })
+    const targets = Array.isArray(config.targets) ? config.targets : []
+    for (const target of targets) {
+      if (typeof target.credentialRef === 'string' && target.credentialRef.length > 0) {
+        await check(target.credentialRef, `targets.${target.targetId}.credentialRef`)
       }
+    }
+    const webhookRef = config.notification?.webhook?.credentialRef
+    if (typeof webhookRef === 'string' && webhookRef.length > 0) {
+      await check(webhookRef, 'notification.webhook.credentialRef')
+    }
+    const signingKeyRef = this.runtimeConfig()?.admin?.signingKeyRef
+    if (typeof signingKeyRef === 'string' && signingKeyRef.length > 0) {
+      await check(signingKeyRef, 'admin.signingKeyRef')
     }
     return issues
+  }
+
+  private async validateCredentialReference(credentialRef: string): Promise<ConfigValidationIssue | null> {
+    if (this.credentialReferences === undefined) return null
+    if (this.credentialReferences.validateReference !== undefined) {
+      return this.credentialReferences.validateReference(credentialRef)
+    }
+    const configured = await this.credentialReferences.isConfigured(credentialRef)
+    return configured
+      ? null
+      : { code: 'CREDENTIAL_REF_NOT_CONFIGURED', path: 'credentialRef', message: 'Credential reference is not configured' }
+  }
+
+  private async trackActiveCredentials(credentialRefs: readonly string[]): Promise<void> {
+    const signingKeyRef = this.runtimeConfig()?.admin?.signingKeyRef ?? null
+    await this.credentialReferences?.trackActiveCredentials?.(credentialRefs, signingKeyRef)
   }
 
   private buildSnapshot(input: {

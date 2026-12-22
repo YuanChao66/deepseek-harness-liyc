@@ -106,6 +106,6 @@ P2 replaces the bootstrap storage with the authoritative persistence adapter whi
 ## Known Limitations and Deferred Work
 
 - V1 persistence provides pre-migration backups and the recovery drill only; it does not provide full backups, high availability, or point-in-time recovery.
-- Credential resolution belongs to P4; PII-aware audit and logging belong to P5; the administrator command watcher transport belongs to P6. Configuration snapshot persistence and the configuration store are implemented here; the configuration service and rollback policy live in the application package.
+- Credential resolution is implemented in the application package; PII-aware audit and logging belong to P5; the administrator command watcher transport belongs to P6. Configuration snapshot persistence and the configuration store are implemented here; the configuration service and rollback policy live in the application package.
 - Retention jobs that archive or delete expired records are deferred; the business YAML carries the retention periods and the Host configuration introduces no additional threshold.
 - `DeterministicSchedulerAdapter` performs no scheduled collection, and `UnavailableToolUseCaseAdapter` answers every business tool with a structured `INTERNAL_ERROR` until the business use cases exist.

@@ -38,7 +38,7 @@ kind: "package-reference"
 
 ### 配置快照与热更新
 
-`ConfigService` 通过 `BusinessConfigPort` 加载业务配置，用冻结模式与交叉引用检查校验，为 DSH 运行时配置、业务配置与调度计算规范化 SHA-256 哈希，并通过 `ConfigSnapshotContentPort` 保存不可变的 `ConfigSnapshot` 行及旁路内容。`activateInitialSnapshot` 在存储打开后复用完全相同的活动快照，或创建版本 1。`reload` 校验新配置；校验失败时保留活动快照、记录警告与 `REJECTED` 审计；成功时在配置存储中原子比较 `expectedVersion`，把旧活动快照标为 `SUPERSEDED`，并在同一事务中插入新活动快照与审计记录。`rollback` 校验目标快照保存的内容与凭证引用，然后创建新活动版本并把 `rolledBackFrom` 设为旧活动快照；目标行保持不变，旧活动行变为 `ROLLED_BACK`。`bindNewWork` 与 `resolveBinding` 为新创建的任务和周期固定当前活动快照。每次读取内容都会重新读取旁路文件并把规范化哈希与快照行比较，因此缺失或被篡改的内容会以 `CONFIG_SNAPSHOT_CONTENT_INVALID` 失败，而不是返回缓存数据。可选的 `CredentialReferencePort` 校验会报告缺失的凭证引用；P4 提供运行时解析器，因此默认 Host 组合只校验 YAML 与模式引用。
+`ConfigService` 通过 `BusinessConfigPort` 加载业务配置，用冻结模式与交叉引用检查校验，为 DSH 运行时配置、业务配置与调度计算规范化 SHA-256 哈希，并通过 `ConfigSnapshotContentPort` 保存不可变的 `ConfigSnapshot` 行及旁路内容。`activateInitialSnapshot` 在存储打开后复用完全相同的活动快照，或创建版本 1。`reload` 校验新配置；校验失败时保留活动快照、记录警告与 `REJECTED` 审计；成功时在配置存储中原子比较 `expectedVersion`，把旧活动快照标为 `SUPERSEDED`，并在同一事务中插入新活动快照与审计记录。`rollback` 校验目标快照保存的内容与凭证引用，然后创建新活动版本并把 `rolledBackFrom` 设为旧活动快照；目标行保持不变，旧活动行变为 `ROLLED_BACK`。`bindNewWork` 与 `resolveBinding` 为新创建的任务和周期固定当前活动快照。每次读取内容都会重新读取旁路文件并把规范化哈希与快照行比较，因此缺失或被篡改的内容会以 `CONFIG_SNAPSHOT_CONTENT_INVALID` 失败，而不是返回缓存数据。可选的 `CredentialReferencePort` 校验会报告缺失的凭证引用。`CredentialAdapter` 在 `CredentialProviderPort` 之上实现该端口：每次访问都解析当前值，通过 `describe` 校验已配置引用而不解析值；当提供者缺失或引用缺失、未配置、为空或无效时，以结构化错误和 `REJECTED` 审计记录失败关闭。DSH 凭证服务不提供过期或撤销信号；适配器支持提供者返回的可选 `expiresAt` 时间戳，对已过期凭证以 `CREDENTIAL_EXPIRED` 拒绝；已撤销或不可用的引用解析不到值，并在下一次访问时失败关闭。轮换审计只记录引用名、签名密钥 id 与变更类型；管理员签名密钥基线在快照激活或重载时建立，已跟踪引用在重载间累积，基线建立失败会在下一个更新事件重试。适配器拒绝签名密钥环中的私钥 PEM 材料。`ConfigService` 从 `sources[].credentialRef`、`targets[].credentialRef`、`notification.webhook.credentialRef` 与 `admin.signingKeyRef` 收集引用；Host 组合提供该适配器。
 
 ### 管理员命令
 
@@ -106,6 +106,6 @@ kind: "package-reference"
 ## 已知限制与后续工作
 
 - 工具服务仍把业务用例委托给 `ToolUseCasePort`，在业务工作流票实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
-- 凭证解析属于 P4：`ConfigService` 只在注入 `CredentialReferencePort` 时校验凭证引用，默认 Host 组合不解析密钥值。
+- 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
 - 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务属于后续票，通过端口注入。

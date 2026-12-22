@@ -27,7 +27,7 @@ kind: "package-reference"
 
 ### 配置
 
-插件导出 `name = 'risk-monitor-host'`、`inject = ['tools']`、`Config` 与 `apply`。配置只包含 Host 运行时字段：`enabled`、`dataDir`、`sqlitePath`、`businessConfigPath`、`scheduler.enabled`、`admin.{authMode, commandDir, acl, allowedCommands, signingKeyRef, clockSkewSeconds, nonceTtlSeconds}`、`notification.agentTarget.sessionId` 与 `logLevel`。它不携带规则、阈值、指标公式、数据源 SQL 或业务调度窗口；`RuntimeConfigAdapter` 会用严格的 `dshRuntimeConfigSchema` 重新校验原始对象，因此任何这类字段都会导致启动失败。保留周期与其他业务策略留在业务 YAML 中；Host 配置不增加业务阈值。`config/samples/cordis.patch.yml` 是带仅测试用数据目录的 profile patch 样例，并引用示例业务配置。
+插件导出 `name = 'risk-monitor-host'`、`inject = ['tools']`、`Config` 与 `apply`。配置只包含 Host 运行时字段：`enabled`、`dataDir`、`sqlitePath`、`businessConfigPath`、`scheduler.enabled`、`admin.{authMode, commandDir, acl, allowedCommands, signingKeyRef, clockSkewSeconds, nonceTtlSeconds}`、`notification.agentTarget.sessionId` 与 `logLevel`。它不携带规则、阈值、指标公式、数据源 SQL 或业务调度窗口；`RuntimeConfigAdapter` 会用严格的 `dshRuntimeConfigSchema` 重新校验原始对象，因此任何这类字段都会导致启动失败。保留周期与其他业务策略留在业务 YAML 中；Host 配置不增加业务阈值。`config/samples/cordis.patch.yml` 是带仅测试用数据目录的 profile patch 样例，并引用示例业务配置。凭证引用字段只接受 DSH POSIX 名称（如 `RISK_MONITOR_MYSQL_RO`）；不符合 POSIX 引用名的值（包括 URL、路径、带斜杠的名称与 PEM 文本）会被拒绝。形态符合 POSIX 的明文密钥无法仅凭语法与引用名区分，因此密钥只能存放在凭证服务中。
 
 ### 生命周期
 
@@ -35,7 +35,7 @@ kind: "package-reference"
 
 ### 配置快照与管理员命令
 
-`runtime.configService` 加载并校验业务 YAML，在存储打开后激活初始不可变快照，通过对活动版本的比较并交换处理原子 `reload` 与 `rollback`，并通过 `bindNewWork` 与 `resolveBinding` 为新工作固定快照。启动期间校验失败会停止插件；重载期间校验失败会记录警告、写入 `REJECTED` 审计记录并保留活动快照。默认 Host 组合把快照旁路内容保存在 `dataDir/config-snapshots`，并把快照、审计与管理员命令行写入 SQLite。`runtime.adminCommands` 通过冻结的 `admin_command` 契约处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK`，管理员运行时配置不可用时以带审计的 `AUTHORIZATION_ERROR` 失败关闭；签名校验、ACL 执行与目录 watcher 传输属于 P6。工具信封及其审计记录携带来自 `runtime.configService` 的当前 `configSnapshotId`。快照内容读取会校验保存的哈希，回滚在接入 `CredentialReferencePort` 时重新校验凭证引用；P3 不接入解析器，P4 提供它。
+`runtime.configService` 加载并校验业务 YAML，在存储打开后激活初始不可变快照，通过对活动版本的比较并交换处理原子 `reload` 与 `rollback`，并通过 `bindNewWork` 与 `resolveBinding` 为新工作固定快照。启动期间校验失败会停止插件；重载期间校验失败会记录警告、写入 `REJECTED` 审计记录并保留活动快照。默认 Host 组合把快照旁路内容保存在 `dataDir/config-snapshots`，并把快照、审计与管理员命令行写入 SQLite。`runtime.adminCommands` 通过冻结的 `admin_command` 契约处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK`，管理员运行时配置不可用时以带审计的 `AUTHORIZATION_ERROR` 失败关闭；签名校验、ACL 执行与目录 watcher 传输属于 P6。工具信封及其审计记录携带来自 `runtime.configService` 的当前 `configSnapshotId`。快照内容读取会校验保存的哈希，回滚会重新校验凭证引用。`runtime.credentialAdapter` 每次访问都通过 `ctx.get('credentials')` 获取可选的 DSH `credentials` 服务来解析凭证引用，永不持久化或记录密钥值；服务或引用的凭证不可用时失败关闭。适配器在快照激活或重载时建立管理员签名密钥基线，在重载间累积已跟踪引用，拒绝签名密钥环中的私钥 PEM 条目，并支持提供者返回的可选 `expiresAt` 时间戳（以 `CREDENTIAL_EXPIRED` 拒绝）；DSH 凭证服务不提供过期或撤销信号，已撤销的引用解析不到值时失败关闭。`credentials/reference-updated` 通知的轮换审计只包含引用名、签名密钥 id 与变更类型。
 
 ### 工具注册
 
@@ -101,6 +101,6 @@ None; this package neither assembles nor sends model requests.
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 插件交付生命周期、P2 权威持久化以及 P3 配置快照与管理员命令处理器；十一个工具的业务用例尚未实现，在业务工作流票替换默认用例适配器之前，工具调用返回结构化 `INTERNAL_ERROR`。
-- 凭证解析（P4）、审计与 PII 处理（P5），以及带签名校验与 ACL 执行的管理员命令 watcher 传输（P6）会在后续票中通过应用端口注入。V1 持久化提供迁移前备份与恢复演练，不提供全量备份、高可用或时间点恢复。
+- 插件交付生命周期、P2 权威持久化、P3 配置快照与管理员命令处理器以及 P4 凭证适配器；十一个工具的业务用例尚未实现，在业务工作流票替换默认用例适配器之前，工具调用返回结构化 `INTERNAL_ERROR`。
+- 凭证解析已接入可选的 DSH `credentials` 服务；该服务缺失时，已配置的凭证引用会让启动与重载失败关闭。`credentials/reference-updated` 事件的轮换审计已包含在 P4 中；审计与 PII 持久化（P5），以及带签名校验与 ACL 执行的管理员命令 watcher 传输（P6）会在后续票中通过应用端口注入。V1 持久化提供迁移前备份与恢复演练，不提供全量备份、高可用或时间点恢复。
 - 样例 `config/samples/cordis.patch.yml` 使用仅测试用路径，不是生产配置；真实业务配置在启动时从 `businessConfigPath` 校验。

@@ -14,6 +14,7 @@ import {
   RISK_CYCLE_TRANSITIONS,
   TASK_TRANSITIONS,
   applyTransition,
+  configSnapshotSchema,
   computeScore,
   evaluateRuleAst,
   evaluateRuleOutcomes,
@@ -116,6 +117,32 @@ describe('risk-monitor domain fixtures', () => {
       if (entry.valid && result.ok) {
         expect(result.to).toBe(entry.to)
       }
+    }
+  })
+
+  it('rejects non-POSIX credential reference names in configuration snapshots', () => {
+    const timestamp = '2026-01-01T00:00:00.000Z'
+    const snapshot = {
+      schemaVersion: '1.0',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      piiLevel: 'NONE',
+      auditRef: 'audit-1',
+      configSnapshotId: 'config-1',
+      version: 1,
+      dshConfigHash: 'a'.repeat(64),
+      businessConfigHash: 'b'.repeat(64),
+      scheduleSnapshotHash: 'c'.repeat(64),
+      credentialRefs: ['RISK_MONITOR_MYSQL_RO'],
+      loadedAt: timestamp,
+      effectiveAt: timestamp,
+      validatedAt: timestamp,
+      status: 'ACTIVE',
+      validationErrors: [],
+    }
+    expect(configSnapshotSchema.safeParse(snapshot).success).toBe(true)
+    for (const credentialRef of ['credential-ref/mysql-ro', 'plaintext-secret', 'sk-live-test', '']) {
+      expect(configSnapshotSchema.safeParse({ ...snapshot, credentialRefs: [credentialRef] }).success).toBe(false)
     }
   })
 })

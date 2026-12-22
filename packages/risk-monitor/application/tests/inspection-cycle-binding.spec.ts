@@ -63,7 +63,7 @@ describe('InspectionCycleBindingService', () => {
     const { configService, cycles, setConfig } = await setup()
     const first = await cycles.bindWindow(window)
     const next = structuredClone(makeTestBusinessConfig())
-    next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     setConfig(next)
     await configService.reload({ expectedVersion: 1, reason: 'update', operator: 'admin-1' })
     const repeated = await cycles.bindWindow(window)
@@ -78,7 +78,7 @@ describe('InspectionCycleBindingService', () => {
     const { configService, cycles, setConfig } = await setup()
     const first = await cycles.bindWindow(window)
     const next = structuredClone(makeTestBusinessConfig())
-    next.sources[0]!.credentialRef = 'credential-ref/mysql-ro-v2'
+    next.sources[0]!.credentialRef = 'RISK_MONITOR_MYSQL_RO_V2'
     setConfig(next)
     await configService.reload({ expectedVersion: 1, reason: 'update', operator: 'admin-1' })
     const later = await cycles.bindWindow({
