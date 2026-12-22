@@ -105,8 +105,7 @@ export function validateAdminCommandPayload(operationType: string, payload: unkn
  */
 export function adminSigningBytes(command: unknown): Uint8Array {
   if (typeof command !== 'object' || command === null || Array.isArray(command)) {
-    /* plain-error: signing input is untyped JSON; callers receive a TypeError for a non-object command. */
-    throw new TypeError('Admin command must be an object')
+    throw /* plain-error: signing input is untyped JSON; callers receive a TypeError for a non-object command. */ new TypeError('Admin command must be an object')
   }
   const { signature: _signature, ...unsigned } = command as Record<string, unknown>
   return canonicalJsonBytes(adminCommandUnsignedSchema.parse(unsigned))
