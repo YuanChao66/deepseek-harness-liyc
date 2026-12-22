@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/infrastructure/README.md
 /:
-  en: 4ea790b248770777
-  zh: 6c47dd264391b6d6
+  en: 85cbd1e3ce15c547
+  zh: e4de79b93012fef0
 /deepseek-ai-dsh-risk-monitor-infrastructure:
   en: bd69f920ea3c637f
   zh: 7d07bd18083c9ab0
 /deepseek-ai-dsh-risk-monitor-infrastructure/summary:
-  en: 1ce389c8808d6ea3
-  zh: 7204b325b79719c6
+  en: 6f6d7f53427b6300
+  zh: 47f9ac93d09b3b10
 /deepseek-ai-dsh-risk-monitor-infrastructure/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -21,11 +21,11 @@
   en: 99620af88950fa11
   zh: 3f21e90a3a31f6dc
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/configuration:
-  en: f760a9b0b24b0ab0
-  zh: e72d1bd496c7cf51
+  en: d4ce100e98c04270
+  zh: 9aa8a1a35a3e3537
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/sqlite-persistence:
-  en: d554306b324c7510
-  zh: acbd75d06ebdc75e
+  en: a54c3ae76019b33c
+  zh: c23c7b4085fed5c3
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/export-and-recovery-drill:
   en: 475dca0e13a4060c
   zh: f173a9aae0ddb7d7
@@ -33,14 +33,14 @@
   en: 58b4ac2bd46c9d08
   zh: 2e8bad4d656ef07e
 /deepseek-ai-dsh-risk-monitor-infrastructure/understand-the-implementation:
-  en: 0171ad25dba56363
-  zh: 52a3e73798fe3ba0
+  en: 467f2711d5a23174
+  zh: 8f038b2b0aada41c
 /deepseek-ai-dsh-risk-monitor-infrastructure/further-exploration:
   en: 4a245876db397542
   zh: a19cf04f61fc7797
 /deepseek-ai-dsh-risk-monitor-infrastructure/dev-note:
-  en: ed047820aa680bb6
-  zh: 03dce31d6298c686
+  en: 58d5cc568ced2af1
+  zh: 7511a1355dc35b5c
 /deepseek-ai-dsh-risk-monitor-infrastructure/known-limitations-and-deferred-work:
-  en: ce2907264c256f70
-  zh: 1d4dd2eca616c4ca
+  en: 35af543966711b81
+  zh: a892af3f05ed10d5

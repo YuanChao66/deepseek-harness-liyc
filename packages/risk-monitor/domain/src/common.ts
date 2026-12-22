@@ -102,6 +102,12 @@ export const sourceVersionsSchema = z.record(z.string(), z.string())
 /** Schema for a list of string references. */
 export const stringListSchema = z.array(z.string().min(1))
 
+/** DSH POSIX credential reference name pattern: a reference only, never a secret value. */
+export const credentialReferenceNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** Schema for a DSH POSIX credential reference name. */
+export const credentialReferenceNameSchema = z.string().regex(credentialReferenceNamePattern, 'Expected a DSH POSIX credential reference name')
+
 /** Schema for an entity-scope filter. */
 export const entityScopeSchema = z.strictObject({
   subjectType: z.string().min(1).optional(),

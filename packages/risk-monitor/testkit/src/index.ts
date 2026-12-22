@@ -19,7 +19,7 @@ import type {
   ToolUseCaseResult,
 } from '@deepseek-ai/dsh-risk-monitor-application'
 import type { AuditRecord, BusinessConfig, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
-import { dshRuntimeConfigSchema } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { businessConfigSchema, dshRuntimeConfigSchema } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import type { LockOwnerInfo } from '@deepseek-ai/dsh-risk-monitor-application'
 
 /** Empty recovery summary. */
@@ -56,6 +56,122 @@ export function makeTestRuntimeConfig(overrides: Partial<DshRuntimeConfig> = {})
     logLevel: 'INFO',
   }
   return dshRuntimeConfigSchema.parse({ ...base, ...overrides })
+}
+
+/**
+ * Valid minimal business configuration for configuration and snapshot tests.
+ * @returns a schema-valid business configuration with one source, target, metric, and rule.
+ */
+export function makeTestBusinessConfig(): BusinessConfig {
+  return businessConfigSchema.parse({
+    schemaVersion: '1.0',
+    schedule: {
+      scheduleId: 'sched-5m',
+      timezone: 'Asia/Shanghai',
+      trigger: { mode: 'rrule', rrule: 'FREQ=MINUTELY;INTERVAL=5' },
+      window: '5m',
+      missedWindowPolicy: 'MARK_MISSED',
+      catchUpPolicy: 'LATEST_ONLY',
+      enabled: true,
+    },
+    sources: [{
+      sourceId: 'src-mysql',
+      sourceType: 'MYSQL',
+      endpointRef: 'endpoint-ref/mysql',
+      credentialRef: 'RISK_MONITOR_MYSQL_RO',
+      queryTemplateId: 'qtpl-tx',
+      mappingId: 'map-tx',
+      timeoutMs: 5000,
+      maxRows: 1000,
+      maxBytes: 1048576,
+      readOnly: true,
+      fieldWhitelist: ['transaction_id'],
+      configSnapshotId: null,
+    }],
+    targets: [{ targetId: 'target-app', hostRef: 'host-ref/app', components: ['JAVA'], enabled: true }],
+    metricProfiles: [{
+      metricProfileId: 'mp-default',
+      metrics: [{
+        metricKey: 'transaction.count',
+        version: '1',
+        type: 'COUNTER',
+        unit: 'count',
+        precision: 0,
+        aggregation: 'COUNT',
+        formulaRef: null,
+        inputRefs: [],
+        validRange: { min: 0 },
+        status: 'ACTIVE',
+        baseline: { type: 'HISTORICAL_MEAN', window: '7d', minSamples: 10 },
+      }],
+    }],
+    ruleProfiles: [{
+      ruleProfileId: 'rp-default',
+      version: '1',
+      status: 'ACTIVE',
+      rules: [{
+        ruleId: 'rule-high-tx-count',
+        version: '1',
+        name: 'High transaction count',
+        category: 'BR-001',
+        entityType: 'RISK_EVENT',
+        when: { kind: 'compare', metric: 'transaction.count', op: 'gt', value: 1000 },
+        score: 60,
+        priority: 50,
+        proposalType: 'ESCALATE',
+        enabled: true,
+      }],
+    }],
+    scoring: {
+      scoreFormulaVersion: '1',
+      multiHitBonus: 10,
+      severityBands: [
+        { minScore: 0, severity: 'INFO' },
+        { minScore: 20, severity: 'LOW' },
+        { minScore: 40, severity: 'MEDIUM' },
+        { minScore: 60, severity: 'HIGH' },
+        { minScore: 80, severity: 'CRITICAL' },
+      ],
+    },
+    proposalCatalog: [{ category: 'GENERAL', proposalTypes: ['ESCALATE', 'NOTIFY', 'SUPPRESS'] }],
+    concurrency: { global: 8, collection: 3, evaluation: 2, notification: 1, report: 1 },
+    notification: {
+      types: ['CYCLE_COMPLETED', 'RISK_ALERT', 'COVERAGE_ALERT', 'DELIVERY_FAILURE'],
+      webhook: {
+        endpointRef: 'endpoint-ref/webhook',
+        credentialRef: 'RISK_MONITOR_WEBHOOK',
+        enabled: true,
+        timeoutMs: 5000,
+      },
+      retry: { maxAttempts: 3, backoffSeconds: 60 },
+      dedupeWindowSeconds: 300,
+    },
+    retention: { factsDays: 180, evidenceDays: 365, proposalDays: 180, reportDays: 365, auditDays: 730 },
+    pii: {
+      classes: [{ piiClass: 'CUSTOMER_ID', fields: ['customerId'], redaction: 'TOKENIZE', retentionDays: 180 }],
+    },
+    queries: {
+      templates: [{
+        queryTemplateId: 'qtpl-tx',
+        sourceId: 'src-mysql',
+        template: 'SELECT transaction_id FROM transactions',
+        fieldWhitelist: ['transaction_id'],
+        timeColumn: 'created_at',
+      }],
+      limits: {
+        risksDefault: 50,
+        risksMax: 200,
+        logsDefault: 100,
+        logsMax: 500,
+        logsMaxBytes: 2097152,
+        logsMaxRangeSeconds: 86400,
+        risksSyncMs: 5000,
+        logsSyncMs: 10000,
+        otherSyncMs: 5000,
+        asyncCreateMs: 5000,
+      },
+    },
+  })
 }
 
 /** Readiness test double. */

@@ -30,7 +30,7 @@ const runtimeConfig = {
     commandDir: './data/risk-monitor/admin/commands',
     acl: 'admin-only',
     allowedCommands: ['CONFIG_RELOAD', 'TASK_CANCEL'],
-    signingKeyRef: 'credential:risk-monitor-admin-key',
+    signingKeyRef: 'RISK_MONITOR_ADMIN_KEY',
     clockSkewSeconds: 300,
     nonceTtlSeconds: 600,
   },
@@ -95,7 +95,7 @@ const businessConfig: BusinessConfig = {
       sourceId: 'biz-mysql',
       sourceType: 'MYSQL',
       endpointRef: 'env:RISK_MONITOR_MYSQL_ENDPOINT',
-      credentialRef: 'credential:risk-monitor-mysql',
+      credentialRef: 'RISK_MONITOR_MYSQL',
       queryTemplateId: 'login-query',
       mappingId: 'login-mapping',
       timeoutMs: 5000,
@@ -108,7 +108,7 @@ const businessConfig: BusinessConfig = {
       sourceId: 'app-log-mysql',
       sourceType: 'MYSQL_LOG_TABLE',
       endpointRef: 'env:RISK_MONITOR_LOG_MYSQL_ENDPOINT',
-      credentialRef: 'credential:risk-monitor-log-mysql',
+      credentialRef: 'RISK_MONITOR_LOG_MYSQL',
       queryTemplateId: 'app-log-query',
       mappingId: 'app-log-mapping',
       timeoutMs: 5000,
@@ -246,7 +246,7 @@ function componentManifest(component: ComponentMappingManifest['component']): Co
     targetId: 'app-1',
     collectionMode: 'SSH',
     endpointRef: `host:${component.toLowerCase()}`,
-    credentialRef: 'credential:risk-monitor-ssh',
+    credentialRef: 'RISK_MONITOR_SSH',
     commandTemplateId: `template-${component.toLowerCase()}`,
     parserId: `parser-${component.toLowerCase()}`,
     parserVersion: '1',
@@ -280,6 +280,23 @@ describe('DSH runtime config', () => {
     const parsed = dshRuntimeConfigSchema.parse({ ...runtimeConfig, admin })
     expect(parsed.admin.clockSkewSeconds).toBe(300)
     expect(parsed.admin.nonceTtlSeconds).toBe(600)
+  })
+
+  it('accepts only POSIX credential reference names for admin.signingKeyRef', () => {
+    const nullKey = { ...runtimeConfig, admin: { ...runtimeConfig.admin, signingKeyRef: null } }
+    expect(dshRuntimeConfigSchema.safeParse(nullKey).success).toBe(true)
+    for (const signingKeyRef of [
+      'plaintext-secret-value',
+      'postgres://user:password@host/db',
+      'credential-ref/admin-signing-key',
+      '-----BEGIN PRIVATE KEY-----',
+      'RISK_MONITOR_ADMIN_KEY with spaces',
+    ]) {
+      expect(
+        dshRuntimeConfigSchema.safeParse({ ...runtimeConfig, admin: { ...runtimeConfig.admin, signingKeyRef } }).success,
+        signingKeyRef,
+      ).toBe(false)
+    }
   })
 })
 
@@ -325,6 +342,57 @@ describe('business config', () => {
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '0m' } }).success).toBe(false)
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', recalcVersionRetention: 0 } }).success).toBe(false)
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', extra: true } }).success).toBe(false)
+  })
+
+  it('rejects non-POSIX credential reference values', () => {
+    const invalidRefs = [
+      'plaintext-secret-value',
+      'postgres://user:password@host/db',
+      'credential-ref/mysql-ro',
+      '-----BEGIN PRIVATE KEY-----',
+      'sk-live-test-only-value',
+    ]
+    for (const credentialRef of invalidRefs) {
+      const brokenSource = {
+        ...businessConfig,
+        sources: [{ ...businessConfig.sources[0]!, credentialRef }],
+      }
+      expect(businessConfigSchema.safeParse(brokenSource).success, `source ${credentialRef}`).toBe(false)
+      const brokenWebhook = {
+        ...businessConfig,
+        notification: {
+          ...businessConfig.notification,
+          webhook: { ...businessConfig.notification.webhook, credentialRef },
+        },
+      }
+      expect(businessConfigSchema.safeParse(brokenWebhook).success, `webhook ${credentialRef}`).toBe(false)
+      const brokenTarget = {
+        ...businessConfig,
+        targets: [{ ...businessConfig.targets[0]!, credentialRef }],
+      }
+      expect(businessConfigSchema.safeParse(brokenTarget).success, `target ${credentialRef}`).toBe(false)
+    }
+  })
+
+  it('accepts target credential references and rejects non-POSIX component mapping references', () => {
+    const withTargetRef = {
+      ...businessConfig,
+      targets: [{ ...businessConfig.targets[0]!, credentialRef: 'RISK_MONITOR_SSH_RO' }],
+    }
+    expect(businessConfigSchema.safeParse(withTargetRef).success).toBe(true)
+    const withoutTargetRef = {
+      ...businessConfig,
+      targets: [{ ...businessConfig.targets[0]!, credentialRef: null }],
+    }
+    expect(businessConfigSchema.safeParse(withoutTargetRef).success).toBe(true)
+    expect(componentMappingManifestSchema.safeParse({
+      ...componentManifest('JAVA'),
+      credentialRef: 'plaintext-secret-value',
+    }).success).toBe(false)
+    expect(componentMappingManifestSchema.safeParse({
+      ...componentManifest('JAVA'),
+      credentialRef: 'RISK_MONITOR_SSH_RO',
+    }).success).toBe(true)
   })
 
   it('rejects invalid scoring bands and proposal catalogs', () => {

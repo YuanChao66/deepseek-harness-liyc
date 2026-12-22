@@ -132,6 +132,16 @@ describe('YamlBusinessConfigAdapter', () => {
     })
   })
 
+  it('rejects unknown fields in business YAML', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(`${sample}\nunknownBusinessField: true\n`)
+    const adapter = new YamlBusinessConfigAdapter(path)
+    await expect(adapter.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: [{ code: 'SCHEMA_INVALID' }],
+    })
+  })
+
   it('reports broken references during semantic validation', async () => {
     const sample = await readFile(samplePath, 'utf8')
     const path = await tempBusinessConfig(sample.replace('      sourceId: src-mysql-tx\n', '      sourceId: src-missing\n'))
@@ -139,6 +149,26 @@ describe('YamlBusinessConfigAdapter', () => {
     await expect(adapter.loadAndValidate()).rejects.toMatchObject({
       code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
       issues: [{ code: 'UNKNOWN_QUERY_SOURCE' }],
+    })
+  })
+
+  it('rejects a missing required business field', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(sample.replace('schemaVersion: "1.0"\n', ''))
+    const adapter = new YamlBusinessConfigAdapter(path)
+    await expect(adapter.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: [{ code: 'SCHEMA_INVALID' }],
+    })
+  })
+
+  it('rejects a rule AST that references an unknown metric', async () => {
+    const sample = await readFile(samplePath, 'utf8')
+    const path = await tempBusinessConfig(sample.replace('metric: transaction.count', 'metric: transaction.missing'))
+    const adapter = new YamlBusinessConfigAdapter(path)
+    await expect(adapter.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: [{ code: 'UNKNOWN_METRIC_REF' }],
     })
   })
 })

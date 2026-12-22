@@ -25,6 +25,7 @@ import {
   TestReadiness,
   makeTestRuntimeConfig,
 } from '@deepseek-ai/dsh-risk-monitor-testkit'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { createRiskMonitorRuntime } from '../src/runtime.ts'
 
 const SAMPLE_BUSINESS_CONFIG = fileURLToPath(new URL('../../contracts/config/samples/business-config.yaml', import.meta.url))
@@ -67,6 +68,15 @@ function realConfig(dir: string, businessConfigPath = SAMPLE_BUSINESS_CONFIG) {
   })
 }
 
+async function createCtx(): Promise<Context> {
+  const ctx = new Context()
+  await ctx.plugin(MemoryCredentials, {
+    RISK_MONITOR_MYSQL_RO: 'test-only-mysql-value',
+    RISK_MONITOR_WEBHOOK: 'test-only-webhook-value',
+  })
+  return ctx
+}
+
 function recordingRegistrar(registrarCalls: string[]): ToolRegistrarPort {
   return {
     registerAll: async () => { registrarCalls.push('tools.registerAll') },
@@ -81,7 +91,7 @@ describe('risk-monitor runtime lifecycle', () => {
     useCases.result = { output: HEALTH_OUTPUT, warnings: [], objectRefs: [] }
     const steps: string[] = []
     const readinessAtStep: boolean[] = []
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,
@@ -140,7 +150,7 @@ describe('risk-monitor runtime lifecycle', () => {
         await drain
       },
     }
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,
@@ -176,7 +186,7 @@ describe('risk-monitor runtime lifecycle', () => {
     const dir = await makeTempDir()
     const audit = new RecordingAuditPort()
     const toolsCalls: string[] = []
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       audit,
       logger: new RecordingLogger(),
       tools: recordingRegistrar(toolsCalls),
@@ -193,7 +203,7 @@ describe('risk-monitor runtime lifecycle', () => {
     const badPath = join(dir, 'bad-business-config.yaml')
     await writeFile(badPath, sample.replace('      sourceId: src-mysql-tx\n', '      sourceId: src-missing\n'), 'utf8')
     const toolsCalls: string[] = []
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar(toolsCalls),
@@ -211,7 +221,7 @@ describe('risk-monitor runtime lifecycle', () => {
     const firstTools: string[] = []
     const firstAudit = new RecordingAuditPort()
     const firstLogger = new RecordingLogger()
-    const first = createRiskMonitorRuntime(new Context(), {
+    const first = createRiskMonitorRuntime(await createCtx(), {
       audit: firstAudit,
       logger: firstLogger,
       tools: recordingRegistrar(firstTools),
@@ -225,7 +235,7 @@ describe('risk-monitor runtime lifecycle', () => {
     const secondTools: string[] = []
     const secondAudit = new RecordingAuditPort()
     const secondLogger = new RecordingLogger()
-    const second = createRiskMonitorRuntime(new Context(), {
+    const second = createRiskMonitorRuntime(await createCtx(), {
       audit: secondAudit,
       logger: secondLogger,
       tools: recordingRegistrar(secondTools),
@@ -248,7 +258,7 @@ describe('risk-monitor runtime lifecycle', () => {
     expect(existsSync(join(dir, '.risk-monitor.lock'))).toBe(false)
     expect(firstTools).toEqual(['tools.registerAll', 'tools.unregisterAll'])
 
-    const third = createRiskMonitorRuntime(new Context(), {
+    const third = createRiskMonitorRuntime(await createCtx(), {
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar([]),
@@ -261,7 +271,7 @@ describe('risk-monitor runtime lifecycle', () => {
   it('cleans a stale lock after a crash and restores pending work before reporting ready', async () => {
     const dir = await makeTempDir()
     const config = realConfig(dir)
-    const bootstrap = createRiskMonitorRuntime(new Context(), {
+    const bootstrap = createRiskMonitorRuntime(await createCtx(), {
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar([]),
@@ -284,7 +294,7 @@ describe('risk-monitor runtime lifecycle', () => {
 
     const logger = new RecordingLogger()
     const toolsCalls: string[] = []
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       audit: new RecordingAuditPort(),
       logger,
       tools: recordingRegistrar(toolsCalls),
@@ -309,7 +319,7 @@ describe('risk-monitor runtime lifecycle', () => {
     const ports = new RecordingLifecyclePorts({
       runtimeConfig: makeTestRuntimeConfig({ scheduler: { enabled: false } }),
     })
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,
@@ -339,7 +349,7 @@ describe('risk-monitor runtime lifecycle', () => {
         throw new Error('restore failed')
       },
     }
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,
@@ -367,7 +377,7 @@ describe('risk-monitor runtime lifecycle', () => {
   it('does not register tools when the runtime is disabled', async () => {
     const dir = await makeTempDir()
     const toolsCalls: string[] = []
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       audit: new RecordingAuditPort(),
       logger: new RecordingLogger(),
       tools: recordingRegistrar(toolsCalls),
@@ -382,7 +392,7 @@ describe('risk-monitor runtime lifecycle', () => {
 describe('risk-monitor runtime readiness', () => {
   it('returns PLUGIN_NOT_READY with an audit record before recovery completes', async () => {
     const ports = new RecordingLifecyclePorts()
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,
@@ -424,7 +434,7 @@ describe('risk-monitor runtime readiness', () => {
         return { pendingTaskIds: [], pendingOutboxIds: [], pendingInboxIds: [], pendingCycleIds: [], expiredLeaseTaskIds: [] }
       },
     }
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,
@@ -458,7 +468,7 @@ describe('risk-monitor runtime readiness', () => {
 
   it('keeps the shutdown failure structured when a stop step fails', async () => {
     const ports = new RecordingLifecyclePorts()
-    const runtime = createRiskMonitorRuntime(new Context(), {
+    const runtime = createRiskMonitorRuntime(await createCtx(), {
       config: ports.config,
       businessConfig: ports.businessConfig,
       lock: ports.lock,

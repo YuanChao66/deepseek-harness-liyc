@@ -1,5 +1,5 @@
 ---
-description: "risk-monitor Host 生命周期编排、服务与持久化端口、风险聚合事务协调器、工具调用服务、审计记录构造器与结构化生命周期错误。"
+description: "risk-monitor Host 生命周期编排、服务与持久化端口、配置快照与重载服务、管理员命令服务、风险聚合事务协调器、工具调用服务、审计记录构造器与结构化生命周期错误。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把任务持久化为异步任务并处理幂等、租约、取消、截止时间与并发预算的任务管理器、无副作用的查询任务状态服务、把采集事件标准化并持久化、版本化与处置的事件标准化辅助函数与事件生命周期服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、校验并快照业务配置且支持切换与回滚的配置服务、处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 的管理员命令服务、巡检周期快照绑定服务、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把任务持久化为异步任务并处理幂等、租约、取消、截止时间与并发预算的任务管理器、无副作用的查询任务状态服务、把采集事件标准化并持久化、版本化与处置的事件标准化辅助函数与事件生命周期服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -36,9 +36,21 @@ kind: "package-reference"
 
 `PersistenceTransactionCoordinator.commitRiskAggregate` 在单个 SQLite 事务中写入一个 `RiskEvent`、其 `RiskCycle`、状态转换、Evidence 版本、攻击事件与关联、Outbox 行，以及存储为保留 `audit_log` 行的 Journal 逻辑记录。协调器在写入前校验聚合归属，并把此前已提交的相同聚合作为重放返回而不重复写行；`verifyJournal` 检查 Journal 版本唯一、连续且有持久化风险事件支撑。
 
+### 配置快照与热更新
+
+`ConfigService` 通过 `BusinessConfigPort` 加载业务配置，用冻结模式与交叉引用检查校验，为 DSH 运行时配置、业务配置与调度计算规范化 SHA-256 哈希，并通过 `ConfigSnapshotContentPort` 保存不可变的 `ConfigSnapshot` 行及旁路内容。`activateInitialSnapshot` 在存储打开后复用完全相同的活动快照，或创建版本 1。`reload` 校验新配置；校验失败时保留活动快照、记录警告与 `REJECTED` 审计；成功时在配置存储中原子比较 `expectedVersion`，把旧活动快照标为 `SUPERSEDED`，并在同一事务中插入新活动快照与审计记录。`rollback` 校验目标快照保存的内容与凭证引用，然后创建新活动版本并把 `rolledBackFrom` 设为旧活动快照；目标行保持不变，旧活动行变为 `ROLLED_BACK`。`bindNewWork` 与 `resolveBinding` 为新创建的任务和周期固定当前活动快照。每次读取内容都会重新读取旁路文件并把规范化哈希与快照行比较，因此缺失或被篡改的内容会以 `CONFIG_SNAPSHOT_CONTENT_INVALID` 失败，而不是返回缓存数据。可选的 `CredentialReferencePort` 校验会报告缺失的凭证引用。`CredentialAdapter` 在 `CredentialProviderPort` 之上实现该端口：每次访问都解析当前值，通过 `describe` 校验已配置引用而不解析值；当提供者缺失或引用缺失、未配置、为空或无效时，以结构化错误和 `REJECTED` 审计记录失败关闭。DSH 凭证服务不提供过期或撤销信号；适配器支持提供者返回的可选 `expiresAt` 时间戳，对已过期凭证以 `CREDENTIAL_EXPIRED` 拒绝；已撤销或不可用的引用解析不到值，并在下一次访问时失败关闭。轮换审计只记录引用名、签名密钥 id 与变更类型；管理员签名密钥基线在快照激活或重载时建立，已跟踪引用在重载间累积，基线建立失败会在下一个更新事件重试。适配器拒绝签名密钥环中的私钥 PEM 材料。`ConfigService` 从 `sources[].credentialRef`、`targets[].credentialRef`、`notification.webhook.credentialRef` 与 `admin.signingKeyRef` 收集引用；Host 组合提供该适配器。
+
+### 管理员命令
+
+`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，把 `CONFIG_RELOAD` 或 `CONFIG_ROLLBACK` 分派给 `ConfigService`，并最终写入命令状态、结果、错误与审计引用。管理员运行时配置不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。签名校验与 ACL 执行属于 P6 管理员传输层。
+
+### 巡检周期快照绑定
+
+`InspectionCycleBindingService.bindWindow` 用 `scheduleId`、`windowStart` 与 `windowEnd` 计算 `inspection_cycle` 幂等键。该键已有周期时原样返回原周期及原快照；新窗口绑定当前活动快照，并创建带快照 ID 与调度哈希的 `PENDING` 周期。C9 调度器调用本服务；服务本身不启动定时器。
+
 ### 工具服务
 
-`ToolService.invoke` 返回统一工具信封。运行时未就绪时返回 `PLUGIN_NOT_READY` 错误信封并写入 `REJECTED` 审计记录；就绪后通过 contracts 包校验输入与输出，并把单个用例委托给 `ToolUseCasePort`。`buildAuditRecord` 填充冻结的 `AuditRecord` 字段，`RiskMonitorConfigError`、`RiskMonitorBusinessConfigError`、`RiskMonitorLockConflictError` 与 `RiskMonitorLifecycleError` 均继承 `HarnessError`。
+`ToolService.invoke` 返回统一工具信封。运行时未就绪时返回 `PLUGIN_NOT_READY` 错误信封并写入 `REJECTED` 审计记录；就绪后通过 contracts 包校验输入与输出，并把单个用例委托给 `ToolUseCasePort`。`buildAuditRecord` 填充冻结的 `AuditRecord` 字段，包括配置变更可选的变更前后状态，`RiskMonitorConfigError`、`RiskMonitorBusinessConfigError`、`RiskMonitorLockConflictError` 与 `RiskMonitorLifecycleError` 均继承 `HarnessError`。可选的 `configSnapshotIdProvider` 会在工具信封与审计记录中记录当前活动快照 ID。
 
 ### 任务管理与状态查询
 
@@ -59,6 +71,10 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | `src/ports.ts` | 生命周期步骤常量与全部 Host 端口接口 |
+| `src/config-service.ts` | `ConfigService`：业务配置校验、不可变快照、原子重载、回滚与快照绑定 |
+| `src/config-store.ts` | `ConfigStorePort` 与内存配置、管理员命令及周期存储 |
+| `src/admin-commands.ts` | 处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 的 `AdminCommandService` |
+| `src/inspection-cycle-binding.ts` | 按周期窗口幂等键固定快照的 `InspectionCycleBindingService` |
 | `src/persistence.ts` | `PersistencePort`、Journal 与租约类型，以及 `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` 启动、关闭、回滚与状态机 |
 | `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、审计与用例委托 |
@@ -92,7 +108,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。
+启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。P3 加入配置快照、管理员命令与周期绑定服务，不增加生命周期步骤；Host 插件在存储打开后调用 `activateInitialSnapshot`。
 
 C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；并发预算来自业务配置，并在每次领取时重新读取。
 
@@ -104,5 +120,7 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 ## 已知限制与后续工作
 
 - 默认用例适配器把 `query_task_status` 路由到 `QueryTaskStatusService`；其余十个业务工具在业务工作流票实现之前仍返回结构化 `INTERNAL_ERROR`。
-- 权威持久化由基础设施包实现；配置快照与热更新、凭证解析、审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
+- 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
+- 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
+- 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
 - 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。迟到重算记录为带版本的审计请求；实际指标重算版本属于 R1。

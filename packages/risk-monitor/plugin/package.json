@@ -32,6 +32,7 @@
   ],
   "dependencies": {
     "@deepseek-ai/dsh-error": "workspace:*",
+    "@deepseek-ai/dsh-credentials": "workspace:*",
     "@deepseek-ai/dsh-risk-monitor-application": "workspace:*",
     "@deepseek-ai/dsh-risk-monitor-contracts": "workspace:*",
     "@deepseek-ai/dsh-risk-monitor-infrastructure": "workspace:*",

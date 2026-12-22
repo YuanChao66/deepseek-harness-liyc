@@ -26,7 +26,7 @@
             - TASK_CANCEL
             - CONFIG_RELOAD
             - CONFIG_ROLLBACK
-          signingKeyRef: credential-ref/admin-signing-key
+          signingKeyRef: RISK_MONITOR_ADMIN_SIGNING_KEY
           clockSkewSeconds: 300
           nonceTtlSeconds: 600
         notification:

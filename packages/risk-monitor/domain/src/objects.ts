@@ -47,6 +47,7 @@ import {
 } from './enums.ts'
 import {
   collectionStatusSchema,
+  credentialReferenceNameSchema,
   dataQualitySchema,
   decimalStringSchema,
   entityScopeSchema,
@@ -725,7 +726,7 @@ export const configSnapshotSchema = z.strictObject({
   dshConfigHash: sha256HexSchema,
   businessConfigHash: sha256HexSchema,
   scheduleSnapshotHash: sha256HexSchema,
-  credentialRefs: stringListSchema,
+  credentialRefs: z.array(credentialReferenceNameSchema),
   loadedAt: isoDateTimeSchema,
   effectiveAt: isoDateTimeSchema,
   status: z.enum(CONFIG_SNAPSHOT_STATUSES),

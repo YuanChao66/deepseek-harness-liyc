@@ -17,10 +17,16 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { TOOL_NAMES, toolEnvelopeSchema } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import * as RiskMonitorPlugin from '../src/index.ts'
 
 const SAMPLE_BUSINESS_CONFIG = fileURLToPath(new URL('../../contracts/config/samples/business-config.yaml', import.meta.url))
 const SAMPLE_PATCH = fileURLToPath(new URL('../config/samples/cordis.patch.yml', import.meta.url))
+const TEST_ADMIN_KEYRING = JSON.stringify({
+  keys: {
+    'admin-key-1': '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11BRKX73gwDz4fwNBXotOEnHa2GguIPs0Kf2DzMQiio=\n-----END PUBLIC KEY-----\n',
+  },
+})
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -73,6 +79,11 @@ async function boot(dataDir: string, configText?: string): Promise<{ context: Co
   const context = new Context()
   contexts.push(context)
   context.baseUrl = pathToFileURL(dataDir).href + '/'
+  await context.plugin(MemoryCredentials, {
+    RISK_MONITOR_MYSQL_RO: 'test-only-mysql-value',
+    RISK_MONITOR_WEBHOOK: 'test-only-webhook-value',
+    RISK_MONITOR_ADMIN_SIGNING_KEY: TEST_ADMIN_KEYRING,
+  })
   await context.plugin(Loader)
   context.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
@@ -153,7 +164,7 @@ describe('risk-monitor Host plugin composition', () => {
     const entry = riskMonitorEntry(context)
     expect(entry?.options.config).toMatchObject({
       enabled: true,
-      admin: { authMode: 'SIGNATURE', signingKeyRef: 'credential-ref/admin-signing-key' },
+      admin: { authMode: 'SIGNATURE', signingKeyRef: 'RISK_MONITOR_ADMIN_SIGNING_KEY' },
       scheduler: { enabled: true },
     })
   })

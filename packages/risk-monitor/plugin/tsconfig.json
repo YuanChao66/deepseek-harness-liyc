@@ -30,6 +30,9 @@
       "path": "../infrastructure"
     },
     {
+      "path": "../../credentials/credentials"
+    },
+    {
       "path": "../testkit"
     }
   ]

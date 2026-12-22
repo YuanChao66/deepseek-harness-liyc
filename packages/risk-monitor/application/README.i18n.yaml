@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/application/README.md
 /:
-  en: 0ce788e86eac2c91
-  zh: 02ca219b07f8c42b
+  en: e31edf1e7a153954
+  zh: f0704cd2c41469a1
 /deepseek-ai-dsh-risk-monitor-application:
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: 3000898f72142aee
-  zh: 949f7866fa732247
+  en: a5370dd9d4e8ce63
+  zh: f750a794b9bdc2f9
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -26,9 +26,18 @@
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/persistence-transaction-coordinator:
   en: 2c1ce82c2576e604
   zh: 911130295d271d1d
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/configuration-snapshots-and-hot-reload:
+  en: 9ff8561e669d556b
+  zh: d119204a7c40c578
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/administrator-commands:
+  en: 6ede69e8512ab3d7
+  zh: ba63ff01a1b0691b
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/inspection-cycle-snapshot-binding:
+  en: 74a3944137364846
+  zh: c279be0752de41f3
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/tool-service:
-  en: ca7199c0347f366f
-  zh: eae01537ab12cd20
+  en: c48ddcf57513b1a8
+  zh: 235283f7d7448713
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/task-management-and-status-queries:
   en: 26ffd7ef78b9a814
   zh: 821b8bc251712652
@@ -36,14 +45,14 @@
   en: 4c1091299e5a4058
   zh: 3362b0dae204511b
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: f8266b4236ff8d2d
-  zh: b915a2538fb10ae1
+  en: b38a4856dbc9a309
+  zh: 25077302a293f8f5
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
 /deepseek-ai-dsh-risk-monitor-application/dev-note:
-  en: d3fd9912cb261aa0
-  zh: 8260c98e74b3ef33
+  en: c576eacab6c72e12
+  zh: c0e7fe6461db1a20
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: cfede8b1459a7fd8
-  zh: e9476ebb1b71ebe3
+  en: 27a24cf099d7f39f
+  zh: aeaed7ebf94d9480
