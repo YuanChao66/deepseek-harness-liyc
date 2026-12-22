@@ -1,0 +1,35 @@
+{
+  "description": "get_monitor_health output with DEGRADED health due to RULE_MISSING coverage",
+  "kind": "tool-output",
+  "toolName": "get_monitor_health",
+  "valid": true,
+  "output": {
+    "health": "DEGRADED",
+    "plugin": "risk-monitor",
+    "dataSources": [
+      { "sourceId": "src-mysql-tx", "status": "NORMAL", "lastSuccessAt": "2026-01-01T00:00:00Z", "reason": null }
+    ],
+    "coverage": {
+      "status": "RULE_MISSING",
+      "components": [
+        {
+          "component": "JAVA",
+          "status": "NORMAL",
+          "requiredMetrics": ["CPU"],
+          "observedMetrics": ["CPU"],
+          "missingMetrics": [],
+          "lastSuccessAt": "2026-01-01T00:00:00Z",
+          "reason": null
+        }
+      ],
+      "sources": [
+        { "sourceId": "src-mysql-tx", "status": "NORMAL", "lastSuccessAt": "2026-01-01T00:00:00Z", "reason": null }
+      ],
+      "ruleProfiles": [
+        { "ruleProfileId": "rp-default", "ruleSetVersion": "1", "status": "RULE_MISSING", "missingRules": ["rule-high-tx-count"], "reason": "rule missing" }
+      ]
+    },
+    "generatedAt": "2026-01-01T00:00:00Z",
+    "reasons": ["rule profile missing rule"]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "Valid success envelope for get_monitor_health",
+  "kind": "envelope",
+  "valid": true,
+  "envelope": {
+    "ok": true,
+    "data": { "health": "HEALTHY" },
+    "error": null,
+    "meta": {
+      "requestId": "req-1",
+      "toolName": "get_monitor_health",
+      "schemaVersion": "1.0",
+      "auditRef": "audit-1",
+      "idempotencyKeyHash": null,
+      "reused": false,
+      "configSnapshotId": "cfg-1",
+      "warnings": []
+    }
+  }
+}

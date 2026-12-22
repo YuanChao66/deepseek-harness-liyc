@@ -1,0 +1,26 @@
+{
+  "description": "query_task_status output for a cancelled collection task",
+  "kind": "tool-output",
+  "toolName": "query_task_status",
+  "valid": true,
+  "output": {
+    "taskId": "task-1",
+    "taskType": "COLLECTION",
+    "taskStatus": "CANCELLED",
+    "collectionStatus": { "status": "CANCELLED", "coveredCount": 0, "expectedCount": 10, "reasons": ["CANCELLED_BY_OPERATOR"], "lastUpdatedAt": "2026-01-01T00:00:02Z" },
+    "progress": 30,
+    "cycleId": "cycle-1",
+    "windowStart": "2026-01-01T00:00:00Z",
+    "windowEnd": "2026-01-01T00:05:00Z",
+    "resultRef": null,
+    "error": { "code": "CANCELLED_BY_OPERATOR", "message": "Cancelled by operator", "reasons": ["CANCELLED_BY_OPERATOR"] },
+    "configSnapshotId": "cfg-1",
+    "attempt": 1,
+    "deadlineAt": "2026-01-01T00:05:00Z",
+    "cancelRequestedAt": "2026-01-01T00:00:01Z",
+    "cancelReason": "operator requested",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "startedAt": "2026-01-01T00:00:00Z",
+    "finishedAt": "2026-01-01T00:00:02Z"
+  }
+}

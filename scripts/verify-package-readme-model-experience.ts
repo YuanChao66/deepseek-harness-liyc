@@ -35,6 +35,8 @@ const NO_MODEL_EXPERIENCE_SECTION: Readonly<Record<string, string>> = {
   'packages/core/scope': 'The package is a model-agnostic registration and lifecycle primitive; model-facing consumers own any context selection.',
   'packages/core/session-data': 'The package defines the data layer Sessions are built from and registers nothing; Session construction and the model-facing reads built on it belong to the Session Store.',
   'packages/experimental/liveshare-protocol': 'The package only defines wire frames and identity values that its consumers exchange; it registers nothing model-facing.',
+  'packages/risk-monitor/contracts': 'The package only defines schemas, constants, and validators; the Host plugin that registers the eleven tools owns all model-facing input and results.',
+  'packages/risk-monitor/domain': 'The package only evaluates domain transitions, rules, and scores; the Host plugin owns tool registration and model-facing output.',
   'packages/util/brand': 'The package only constructs plain string values and registers nothing model-facing.',
   'packages/util/error': 'The package only defines the HarnessError base class; packages that throw it own any model-facing text.',
   'packages/util/home-paths': 'The package only resolves harness-owned host paths; model-facing consumers own any rendered use.',

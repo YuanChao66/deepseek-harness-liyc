@@ -1,0 +1,20 @@
+{
+  "description": "Invalid success envelope: ok=true with null data and null error",
+  "kind": "envelope",
+  "valid": false,
+  "envelope": {
+    "ok": true,
+    "data": null,
+    "error": null,
+    "meta": {
+      "requestId": "req-2",
+      "toolName": "get_monitor_health",
+      "schemaVersion": "1.0",
+      "auditRef": "audit-2",
+      "idempotencyKeyHash": null,
+      "reused": false,
+      "configSnapshotId": null,
+      "warnings": []
+    }
+  }
+}

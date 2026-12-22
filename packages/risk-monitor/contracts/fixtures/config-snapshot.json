@@ -1,0 +1,164 @@
+{
+  "description": "Valid DSH runtime config and business config samples for a config snapshot",
+  "kind": "config",
+  "dshRuntime": {
+    "enabled": true,
+    "dataDir": "./data/risk-monitor",
+    "sqlitePath": "./data/risk-monitor/risk-monitor.sqlite",
+    "businessConfigPath": "./config/business-config.yaml",
+    "scheduler": { "enabled": true },
+    "admin": {
+      "authMode": "SIGNATURE",
+      "commandDir": "./data/risk-monitor/admin/commands",
+      "acl": "risk-monitor-admins",
+      "allowedCommands": [
+        "PROPOSAL_REVIEW_RECORD",
+        "RISK_CYCLE_CLOSE",
+        "RISK_CYCLE_REOPEN",
+        "RISK_CYCLE_OBSERVE_START",
+        "UNKNOWN_RESOLVE",
+        "CYCLE_CATCHUP",
+        "TASK_CANCEL",
+        "CONFIG_RELOAD",
+        "CONFIG_ROLLBACK"
+      ],
+      "signingKeyRef": "credential-ref/admin-signing-key",
+      "clockSkewSeconds": 300,
+      "nonceTtlSeconds": 600
+    },
+    "notification": { "agentTarget": { "sessionId": "session-risk-monitor-notify" } },
+    "logLevel": "INFO"
+  },
+  "business": {
+    "schemaVersion": "1.0",
+    "schedule": {
+      "scheduleId": "sched-5m",
+      "timezone": "Asia/Shanghai",
+      "rrule": "FREQ=MINUTELY;INTERVAL=5",
+      "window": "5m",
+      "missedWindowPolicy": "MARK_MISSED",
+      "catchUpPolicy": "LATEST_ONLY",
+      "enabled": true
+    },
+    "sources": [
+      {
+        "sourceId": "src-mysql-tx",
+        "sourceType": "MYSQL",
+        "endpointRef": "endpoint-ref/mysql-prod",
+        "credentialRef": "credential-ref/mysql-ro",
+        "queryTemplateId": "qtpl-tx",
+        "mappingId": "map-tx",
+        "timeoutMs": 5000,
+        "maxRows": 10000,
+        "maxBytes": 1048576,
+        "readOnly": true,
+        "fieldWhitelist": ["transaction_id", "customer_id", "account_id", "amount", "currency", "scale", "status", "type", "created_at", "updated_at"],
+        "configSnapshotId": null
+      }
+    ],
+    "targets": [
+      {
+        "targetId": "target-app-1",
+        "hostRef": "host-ref/app-1",
+        "components": ["JAVA", "TOMCAT", "REDIS", "MYSQL", "NGINX", "DOCKER", "ZOOKEEPER", "APACHE"],
+        "enabled": true
+      }
+    ],
+    "metricProfiles": [
+      {
+        "metricProfileId": "mp-default",
+        "metrics": [
+          {
+            "metricKey": "transaction.count",
+            "version": "1",
+            "type": "COUNTER",
+            "unit": "count",
+            "precision": 0,
+            "aggregation": "COUNT",
+            "formulaRef": null,
+            "inputRefs": [],
+            "validRange": { "min": 0 },
+            "status": "ACTIVE",
+            "baseline": { "type": "HISTORICAL_MEAN", "window": "7d", "minSamples": 10 }
+          }
+        ]
+      }
+    ],
+    "ruleProfiles": [
+      {
+        "ruleProfileId": "rp-default",
+        "version": "1",
+        "status": "ACTIVE",
+        "rules": [
+          {
+            "ruleId": "rule-high-tx-count",
+            "version": "1",
+            "name": "High transaction count",
+            "category": "BR-001",
+            "entityType": "RISK_EVENT",
+            "when": { "kind": "compare", "metric": "transaction.count", "op": "gt", "value": 1000 },
+            "score": 60,
+            "priority": 50,
+            "proposalType": "ESCALATE",
+            "enabled": true
+          }
+        ]
+      }
+    ],
+    "scoring": {
+      "scoreFormulaVersion": "1",
+      "multiHitBonus": 10,
+      "severityBands": [
+        { "minScore": 0, "severity": "INFO" },
+        { "minScore": 20, "severity": "LOW" },
+        { "minScore": 40, "severity": "MEDIUM" },
+        { "minScore": 60, "severity": "HIGH" },
+        { "minScore": 80, "severity": "CRITICAL" }
+      ]
+    },
+    "proposalCatalog": [
+      { "category": "GENERAL", "proposalTypes": ["ESCALATE", "NOTIFY", "SUPPRESS"] },
+      { "category": "ACCOUNT", "proposalTypes": ["ACCOUNT_REVIEW", "ACCOUNT_LOCK"] }
+    ],
+    "notification": {
+      "types": ["CYCLE_COMPLETED", "RISK_ALERT", "COVERAGE_ALERT", "DELIVERY_FAILURE"],
+      "webhook": {
+        "endpointRef": "endpoint-ref/webhook",
+        "credentialRef": "credential-ref/webhook",
+        "enabled": true,
+        "timeoutMs": 5000
+      },
+      "retry": { "maxAttempts": 3, "backoffSeconds": 60 },
+      "dedupeWindowSeconds": 300
+    },
+    "retention": { "factsDays": 180, "evidenceDays": 365, "proposalDays": 180, "reportDays": 365, "auditDays": 730 },
+    "pii": {
+      "classes": [
+        { "piiClass": "CUSTOMER_ID", "fields": ["customerId", "accountId"], "redaction": "TOKENIZE", "retentionDays": 180 }
+      ]
+    },
+    "queries": {
+      "templates": [
+        {
+          "queryTemplateId": "qtpl-tx",
+          "sourceId": "src-mysql-tx",
+          "template": "SELECT transaction_id, customer_id, account_id, amount, currency, scale, status, type, created_at FROM transactions WHERE created_at >= ? AND created_at < ?",
+          "fieldWhitelist": ["transaction_id", "created_at"],
+          "timeColumn": "created_at"
+        }
+      ],
+      "limits": {
+        "risksDefault": 50,
+        "risksMax": 200,
+        "logsDefault": 100,
+        "logsMax": 500,
+        "logsMaxBytes": 2097152,
+        "logsMaxRangeSeconds": 86400,
+        "risksSyncMs": 5000,
+        "logsSyncMs": 10000,
+        "otherSyncMs": 5000,
+        "asyncCreateMs": 5000
+      }
+    }
+  }
+}

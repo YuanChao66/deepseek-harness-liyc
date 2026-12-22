@@ -1,0 +1,13 @@
+{
+  "description": "Two consecutive NO_HIT windows with NORMAL data quality recover a cycle",
+  "kind": "recovery",
+  "requiredNoHitWindows": 2,
+  "steps": [
+    { "evaluationStatus": "NO_HIT", "dataQualityStatus": "NORMAL" },
+    { "evaluationStatus": "NO_HIT", "dataQualityStatus": "NORMAL" }
+  ],
+  "expectedStreak": 2,
+  "expectedRecovered": true,
+  "resetStep": { "evaluationStatus": "HIT", "dataQualityStatus": "NORMAL" },
+  "expectedResetStreak": 0
+}

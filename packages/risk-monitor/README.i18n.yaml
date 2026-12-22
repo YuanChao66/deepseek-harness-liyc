@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/risk-monitor/README.md
+/:
+  en: 7afaab2f128ecdb3
+  zh: b2c4ad6072ecd85a
+/risk-monitor-risk-monitor-contracts-and-domain:
+  en: 6436564d4c456bf3
+  zh: 00263f2986ff37c3
+/risk-monitor-risk-monitor-contracts-and-domain/summary:
+  en: 147201d4b113902a
+  zh: f9c802a4a69db1c3
+/risk-monitor-risk-monitor-contracts-and-domain/table-of-contents:
+  en: 1eb35b015a6c423f
+  zh: 1eb35b015a6c423f
+/risk-monitor-risk-monitor-contracts-and-domain/packages:
+  en: 2c5b9da2a2b975fc
+  zh: d85e8ac4ba4e85c9
+/risk-monitor-risk-monitor-contracts-and-domain/related-documentation:
+  en: 368900a6034e9f1e
+  zh: 800468ac678d0a26
+/risk-monitor-risk-monitor-contracts-and-domain/dev-note:
+  en: ae6f7626cc1e11f2
+  zh: 45c3d6406a5560c7

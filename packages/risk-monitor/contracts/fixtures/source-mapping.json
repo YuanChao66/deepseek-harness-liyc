@@ -1,0 +1,45 @@
+{
+  "description": "Transaction source mapping manifest covering every required DTO field",
+  "kind": "source-mapping",
+  "statusValues": ["SUCCESS", "FAILED"],
+  "expectedIssues": [],
+  "manifest": {
+    "mappingId": "map-tx",
+    "version": "1",
+    "sourceId": "src-mysql-tx",
+    "eventType": "TRANSACTION",
+    "table": "transactions",
+    "primaryKey": ["transaction_id"],
+    "eventTimeColumn": "created_at",
+    "sourceVersionColumn": "updated_at",
+    "watermark": {
+      "type": "TIMESTAMP",
+      "column": "updated_at",
+      "initialValue": "2026-01-01T00:00:00Z",
+      "overlapMs": 60000
+    },
+    "deleteSemantics": "NONE",
+    "statusMapping": [
+      { "sourceValue": "SUCCESS", "normalizedValue": "SUCCESS" },
+      { "sourceValue": "FAILED", "normalizedValue": "FAILED" }
+    ],
+    "fieldMappings": [
+      { "sourceColumn": "transaction_id", "targetField": "transactionId", "type": "string", "transform": "none", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "customer_id", "targetField": "customerId", "type": "string", "transform": "tokenize", "required": true, "piiClass": "CUSTOMER_ID" },
+      { "sourceColumn": "account_id", "targetField": "accountId", "type": "string", "transform": "tokenize", "required": true, "piiClass": "CUSTOMER_ID" },
+      { "sourceColumn": "amount", "targetField": "amount", "type": "decimal", "transform": "toDecimalString", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "currency", "targetField": "currency", "type": "string", "transform": "none", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "scale", "targetField": "scale", "type": "int", "transform": "none", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "status", "targetField": "transactionStatus", "type": "string", "transform": "statusMapping", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "type", "targetField": "transactionType", "type": "string", "transform": "none", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "created_at", "targetField": "transactionTime", "type": "datetime", "transform": "toUtcIso", "required": true, "piiClass": "NONE" }
+    ],
+    "piiFields": [
+      { "field": "customerId", "class": "CUSTOMER_ID", "tokenize": true, "retention": "180d" },
+      { "field": "accountId", "class": "CUSTOMER_ID", "tokenize": true, "retention": "180d" }
+    ],
+    "schemaDrift": { "mode": "FAIL", "maxUnknownColumns": 0 },
+    "timezone": "UTC",
+    "configSnapshotId": null
+  }
+}

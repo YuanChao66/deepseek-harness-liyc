@@ -1,0 +1,26 @@
+{
+  "description": "query_application_logs accepts literal keywords and rejects control characters",
+  "kind": "tool-input",
+  "cases": [
+    {
+      "toolName": "query_application_logs",
+      "input": { "logSourceId": "log-1", "keyword": "/var/log/app.log ERROR", "levels": ["ERROR"], "limit": 100 },
+      "valid": true
+    },
+    {
+      "toolName": "query_application_logs",
+      "input": { "logSourceId": "log-1", "keyword": "a; rm -rf /", "levels": ["WARN"] },
+      "valid": true
+    },
+    {
+      "toolName": "query_application_logs",
+      "input": { "logSourceId": "log-1", "keyword": "bad\nline" },
+      "valid": false
+    },
+    {
+      "toolName": "query_application_logs",
+      "input": { "logSourceId": "log-1", "limit": 501 },
+      "valid": false
+    }
+  ]
+}

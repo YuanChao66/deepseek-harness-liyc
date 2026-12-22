@@ -1,0 +1,13 @@
+{
+  "description": "One proposal per cycle is selected by highest priority, then ruleId ascending",
+  "kind": "proposal-selection",
+  "hitRules": [
+    { "ruleId": "rule-b", "priority": 50, "proposalType": "ESCALATE", "score": 60 },
+    { "ruleId": "rule-a", "priority": 50, "proposalType": "NOTIFY", "score": 80 },
+    { "ruleId": "rule-c", "priority": 90, "proposalType": null, "score": 90 }
+  ],
+  "multiHitBonus": 10,
+  "expectedRuleId": "rule-a",
+  "expectedScore": 100,
+  "expectedSeverity": "CRITICAL"
+}

@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/risk-monitor/contracts/README.md
+/:
+  en: 1df145043a48eac5
+  zh: d74357dbdc70a607
+/deepseek-ai-dsh-risk-monitor-contracts:
+  en: abb7b5d445dfeb0c
+  zh: c3c0509fa06ec75f
+/deepseek-ai-dsh-risk-monitor-contracts/summary:
+  en: 5b850a0eec77520d
+  zh: ebb9d845f5237836
+/deepseek-ai-dsh-risk-monitor-contracts/table-of-contents:
+  en: b04936ef3db07bfb
+  zh: 1df90e1f0f378878
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package:
+  en: a72446a07aa9d799
+  zh: 56a8b4faecfef88e
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/tool-protocol:
+  en: 38ab47d6b4be5081
+  zh: 703a6e7d952ce2af
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/events-and-domain-objects:
+  en: 104e23ff5d323b47
+  zh: 49008d52161ed7f7
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/idempotency:
+  en: 7608049368ff04c6
+  zh: 73e6b5fcbc180af5
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/admin-commands:
+  en: ebd8a8fed7c2c051
+  zh: 3ecadbb18484350d
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/configuration:
+  en: 6efb9403aeed5a55
+  zh: 214f69074b938674
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/persistence:
+  en: c5f86d4ba3ef2379
+  zh: d6e989c19b776016
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/fixtures-and-samples:
+  en: 894d7907f0a07c92
+  zh: 1afed5de886f9897
+/deepseek-ai-dsh-risk-monitor-contracts/understand-the-implementation:
+  en: 307aebaad37c84f5
+  zh: e375c23e0e6b3751
+/deepseek-ai-dsh-risk-monitor-contracts/further-exploration:
+  en: 1fc80b48f28b1b47
+  zh: 9e980668fe3f7556
+/deepseek-ai-dsh-risk-monitor-contracts/dev-note:
+  en: d383c5afb0866e63
+  zh: 199a1fc00d7418ea
+/deepseek-ai-dsh-risk-monitor-contracts/known-limitations-and-deferred-work:
+  en: 5d5b833d10c66a71
+  zh: 2587f7d27d5d50ff

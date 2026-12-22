@@ -1,0 +1,31 @@
+{
+  "description": "generate_risk_reports input with a separate narrative attachment bounded to 16 KiB",
+  "kind": "tool-input",
+  "cases": [
+    {
+      "toolName": "generate_risk_reports",
+      "input": {
+        "reportType": "CYCLE_REPORT",
+        "scope": { "cycleId": "cycle-1" },
+        "format": "MARKDOWN",
+        "narrativeAttachment": {
+          "title": "Cycle narrative",
+          "body": "Summary narrative text",
+          "language": "zh-CN",
+          "basedOnEvidenceRefs": ["ev-1"]
+        }
+      },
+      "valid": true
+    },
+    {
+      "toolName": "generate_risk_reports",
+      "input": {
+        "reportType": "CYCLE_REPORT",
+        "scope": { "cycleId": "cycle-1" },
+        "format": "JSON"
+      },
+      "valid": true
+    }
+  ],
+  "maxAttachmentBytes": 16384
+}

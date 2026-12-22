@@ -1,0 +1,111 @@
+---
+description: "Frozen risk-monitor contracts: tool schemas and envelopes, event DTOs, domain objects, error codes, idempotency hashing, admin commands, configuration schemas, and the SQLite schema."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-risk-monitor-contracts
+
+English | [中文](README.zh.md)
+
+## Summary
+
+`@deepseek-ai/dsh-risk-monitor-contracts` holds the frozen risk-monitor contract baseline: the eleven business tool schemas, the unified tool envelope, tool error codes and task failure reasons, the five event DTOs, the domain objects, the idempotency key specification, admin command payloads and signing, the DSH runtime and business configuration schemas, the mapping manifests, and the SQLite schema v1 with its migration strategy. It is a pure library of Zod schemas, validators, and constants; it registers no Cordis service, tool, or event.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Dev Note](#dev-note)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+The package exports schema definitions and validation helpers only. Every runtime consumer (the Host plugin, the application layer, and the persistence layer) validates at its boundary through these exports.
+
+### Tool protocol
+
+`TOOL_INPUT_SCHEMAS` and `TOOL_OUTPUT_SCHEMAS` map each of the eleven tool names to its input and output schema. `validateToolInput` and `validateToolOutput` return structured issue lists (`{ path, message }[]`) and never throw. The unified envelope is `toolEnvelopeSchema`; error codes and their retry flags live in `TOOL_ERROR_CODES`, and task failure reasons in `TASK_FAILURE_REASONS`.
+
+### Events and domain objects
+
+`events.ts` defines the five event payload DTOs and the `Event` union; `objects.ts` defines the domain objects (`Task`, `InspectionCycle`, `RiskEvent`, `RiskCycle`, `AttackEvent`, `AttackEventLink`, `Evidence`, `Proposal`, `ProposalReviewRecord`, `Report`, `ReportNarrative`, `Notification`, `Delivery`, `DeliveryAttempt`, `Outbox`, `Inbox`, `AdminCommand`, `AuditRecord`, `AdminNonce`, `ConfigSnapshot`, and the supporting metric, rule, and evaluation objects).
+
+### Idempotency
+
+`computeIdempotencyKeyHash(kind, fields)` builds the canonical preimage from the frozen field order and hashes it with SHA-256. `resolveIdempotency` classifies an existing record as replay, in-progress, or conflict. `canonicalizeJson` produces RFC 8785 canonical JSON for admin signing bytes.
+
+### Admin commands
+
+`admin.ts` validates each of the nine admin operation payloads, builds the signing bytes (`adminSigningBytes`), signs and verifies Ed25519 signatures (`signAdminCommand`, `verifyAdminCommandSignature`), and checks clock skew and nonce replay (`checkAdminReplay`).
+
+### Configuration
+
+`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`).
+
+### Persistence
+
+`sqlite.ts` exposes `SQLITE_SCHEMA_VERSION`, `SCHEMA_V1_TABLES`, `SCHEMA_V1_DDL`, `MIGRATIONS`, `getPendingMigrations`, and `findMissingSchemaV1Tables`. `schema/v1.sql` is the same DDL as a standalone file.
+
+### Fixtures and samples
+
+`fixtures/` holds the minimal contract fixture set; `config/samples/` holds schema-valid sample files. Both are test data only, not production configuration.
+
+-----
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+<details>
+<summary>Source map and design decisions — click to expand</summary>
+
+| File | Responsibility |
+|---|---|
+| `src/common.ts` | Shared primitives: ids, instants, decimal strings, windows, data quality, collection status, source references, entity scopes |
+| `src/enums.ts` | Closed enum value lists for every object, state, and query vocabulary |
+| `src/errors.ts` | Tool error codes with retry flags and task failure reasons |
+| `src/events.ts` | Five event payload DTOs and the `Event` discriminated union |
+| `src/rules.ts` | Rule DSL AST schemas, literal and duration primitives, rule-set validation |
+| `src/objects.ts` | Domain objects, state enums, and category-to-proposal-type mapping |
+| `src/idempotency.ts` | Canonical JSON, preimage construction, SHA-256 hashing, and replay/conflict resolution |
+| `src/admin.ts` | Admin payload schemas, signing bytes, Ed25519 sign/verify, clock-skew and nonce checks |
+| `src/config.ts` | Runtime and business configuration schemas, mapping manifests, cross-field validators |
+| `src/sqlite.ts` | SQLite schema v1 tables, DDL, migration entries, pending-migration and table checks |
+| `src/tools.ts` | Eleven tool input/output schemas, envelope, and validation helpers |
+| `src/index.ts` | Public re-exports |
+
+Schemas are strict Zod objects: unknown properties are rejected, so an Agent cannot smuggle forbidden fields (`score`, `severity`, `target state`, `evidence body`, `manual review`, host, path, SQL, shell, or URL) through a tool input. Optional fields that the contract marks nullable are required-and-nullable rather than omitted. The idempotency field order and the admin signing bytes are frozen constants and must not be reordered.
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+- [Domain package](../domain/README.md) — state-machine tables, rule evaluation, scoring, and recovery streaks.
+- [Package group map](../README.md) — the risk-monitor group and its package roles.
+- [Package group overview](../../README.md) — the repository's package groups and release classification.
+
+-----
+
+<a id="dev-note"></a>
+## Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+The contract baseline is frozen against risk-monitor requirements 01 V1.10, 02 V1.4, and 03 V1.3. Changing a schema, enum, error code, or the idempotency field order requires bumping `CONTRACT_SCHEMA_VERSION` or the affected object version and updating every consumer and fixture.
+
+</details>
+
+-----
+
+<a id="known-limitations-and-deferred-work"></a>
+## Known Limitations and Deferred Work
+
+- The package ships schemas, validators, fixtures, and samples only; runtime enforcement of permissions, audit, idempotency persistence, and the admin channel belongs to the Host plugin.
+- Production source mappings (TBD-001, TBD-002) and business configuration values (TBD-003, TBD-011, TBD-012) are not included; fixtures and samples are test data only.

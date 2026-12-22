@@ -1,0 +1,19 @@
+{
+  "description": "Restricted Agent session exposes only the eleven business tools plus ask_user_question",
+  "kind": "preset-policy",
+  "allowedTools": [
+    "collect_business_data",
+    "collect_system_metrics",
+    "collect_application_logs",
+    "calculate_metrics",
+    "evaluate_risk_rules",
+    "query_risks",
+    "manage_action_proposals",
+    "generate_risk_reports",
+    "get_monitor_health",
+    "query_task_status",
+    "query_application_logs",
+    "ask_user_question"
+  ],
+  "expectedBusinessToolCount": 11
+}

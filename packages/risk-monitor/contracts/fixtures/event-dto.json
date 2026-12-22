@@ -1,0 +1,52 @@
+{
+  "description": "Transaction event DTO; invalid transaction status is rejected",
+  "kind": "event",
+  "invalidTransactionStatus": "COMPLETED",
+  "event": {
+    "eventId": "evt-1",
+    "schemaVersion": "1.0",
+    "sourceId": "src-mysql-tx",
+    "sourceType": "MYSQL",
+    "eventType": "TRANSACTION",
+    "subjectType": "ACCOUNT",
+    "subjectId": "acct-1",
+    "eventTime": "2026-01-01T00:00:00Z",
+    "collectedAt": "2026-01-01T00:00:05Z",
+    "ingestedAt": "2026-01-01T00:00:06Z",
+    "producer": "collector",
+    "traceId": null,
+    "correlationId": null,
+    "tags": ["test"],
+    "payloadHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceReference": { "table": "transactions", "primaryKey": ["tx-1"], "sourceVersion": "v1" },
+    "sourceVersion": "v1",
+    "idempotencyKey": "collection_event:src-mysql-tx:transactions:tx-1:v1",
+    "idempotencyKeyHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "quality": {
+      "status": "NORMAL",
+      "completeness": 1,
+      "freshness": null,
+      "parseErrorRate": 0,
+      "missingFields": [],
+      "reasons": [],
+      "sampledAt": "2026-01-01T00:00:06Z"
+    },
+    "status": "ACCEPTED",
+    "statusReason": null,
+    "lifecycleRef": "life-1",
+    "supersedesEventId": null,
+    "supersededByEventId": null,
+    "payload": {
+      "transactionId": "tx-1",
+      "customerId": "cust-1",
+      "accountId": "acct-1",
+      "amount": "100.50",
+      "currency": "CNY",
+      "scale": 2,
+      "transactionStatus": "SUCCESS",
+      "transactionType": "DEBIT",
+      "transactionTime": "2026-01-01T00:00:00Z",
+      "refundOrReversalRef": null
+    }
+  }
+}

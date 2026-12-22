@@ -1,0 +1,17 @@
+{
+  "description": "query_risks pagination limits and cursor fields",
+  "kind": "tool-input",
+  "cases": [
+    { "toolName": "query_risks", "input": { "queryType": "RISK_EVENT", "limit": 50, "sort": "UPDATED_DESC" }, "valid": true },
+    { "toolName": "query_risks", "input": { "queryType": "RISK_EVENT", "limit": 200, "cursor": "cursor-1" }, "valid": true },
+    { "toolName": "query_risks", "input": { "queryType": "RISK_EVENT", "limit": 201 }, "valid": false },
+    { "toolName": "query_risks", "input": { "queryType": "RISK_EVENT", "limit": 0 }, "valid": false },
+    { "toolName": "query_risks", "input": { "queryType": "RISK_EVENT", "sort": "SCORE_DESC" }, "valid": false }
+  ],
+  "output": {
+    "items": [],
+    "evidenceSummaries": [],
+    "nextCursor": null,
+    "redactionLevel": "TOKENIZED"
+  }
+}

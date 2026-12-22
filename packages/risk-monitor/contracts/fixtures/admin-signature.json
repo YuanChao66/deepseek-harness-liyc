@@ -1,0 +1,26 @@
+{
+  "description": "Admin command signing bytes (RFC 8785 without signature, UTF-8) and Ed25519 signature",
+  "kind": "admin-signature",
+  "command": {
+    "commandId": "cmd-close-1",
+    "schemaVersion": "1.0",
+    "operationType": "RISK_CYCLE_CLOSE",
+    "targetId": "cycle-1",
+    "operator": "ops-admin",
+    "reason": "confirmed resolved",
+    "expectedVersion": 2,
+    "payload": {
+      "reason": "confirmed resolved",
+      "expectedVersion": 2
+    },
+    "issuedAt": "2026-01-01T00:00:00Z",
+    "nonce": "nonce-1",
+    "payloadHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authMode": "SIGNATURE",
+    "signature": "MVL90KSw9xRiGLEBEMfhmvTobt/3f7FQamJqojygwxMDsYO6Q8GLu5kgoVvyhxmG7Yy7SXmZu+jkDz3LcARhBg==",
+    "keyId": "admin-key-1"
+  },
+  "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11BRKX73gwDz4fwNBXotOEnHa2GguIPs0Kf2DzMQiio=\n-----END PUBLIC KEY-----\n",
+  "signatureValid": true,
+  "canonicalJson": "{\"authMode\":\"SIGNATURE\",\"commandId\":\"cmd-close-1\",\"expectedVersion\":2,\"issuedAt\":\"2026-01-01T00:00:00Z\",\"keyId\":\"admin-key-1\",\"nonce\":\"nonce-1\",\"operationType\":\"RISK_CYCLE_CLOSE\",\"operator\":\"ops-admin\",\"payload\":{\"expectedVersion\":2,\"reason\":\"confirmed resolved\"},\"payloadHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"reason\":\"confirmed resolved\",\"schemaVersion\":\"1.0\",\"targetId\":\"cycle-1\"}"
+}

@@ -1,0 +1,8 @@
+{
+  "description": "PII levels accept tokenized output only; PLAIN and raw redaction are rejected",
+  "kind": "pii",
+  "validPiiLevel": "TOKENIZED",
+  "invalidPiiLevel": "PLAIN",
+  "validRedactionLevel": "TOKENIZED",
+  "invalidRedactionLevel": "RAW"
+}

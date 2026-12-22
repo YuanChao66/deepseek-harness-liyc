@@ -1,0 +1,17 @@
+{
+  "description": "Missing metric yields UNKNOWN three-valued result and INSUFFICIENT_DATA evaluation",
+  "kind": "rule-evaluation",
+  "ast": {
+    "kind": "all",
+    "nodes": [
+      { "kind": "exists", "metric": "m1" },
+      { "kind": "compare", "metric": "m2", "op": "gt", "value": 1 }
+    ]
+  },
+  "metrics": {
+    "m1": { "value": 10, "status": "NORMAL" },
+    "m2": { "value": null, "status": "NORMAL" }
+  },
+  "expectedTri": "UNKNOWN",
+  "expectedEvaluation": "INSUFFICIENT_DATA"
+}

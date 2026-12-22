@@ -1,0 +1,22 @@
+{
+  "description": "Same idempotency fields in different key order produce the same hash and replay the original result",
+  "kind": "idempotency",
+  "idempotencyKind": "collection_event",
+  "fieldsA": {
+    "source": "src-mysql-tx",
+    "table": "transactions",
+    "primaryKey": ["tx-1"],
+    "sourceVersion": "v1"
+  },
+  "fieldsB": {
+    "sourceVersion": "v1",
+    "primaryKey": ["tx-1"],
+    "table": "transactions",
+    "source": "src-mysql-tx"
+  },
+  "existing": {
+    "state": "COMPLETED",
+    "resultRef": "risk-1"
+  },
+  "expectedDecision": "REPLAY"
+}

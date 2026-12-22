@@ -1,0 +1,22 @@
+{
+  "description": "Same idempotency key with a different source version is an IDEMPOTENCY_CONFLICT",
+  "kind": "idempotency",
+  "idempotencyKind": "collection_event",
+  "fieldsA": {
+    "source": "src-mysql-tx",
+    "table": "transactions",
+    "primaryKey": ["tx-1"],
+    "sourceVersion": "v1"
+  },
+  "fieldsB": {
+    "source": "src-mysql-tx",
+    "table": "transactions",
+    "primaryKey": ["tx-1"],
+    "sourceVersion": "v2"
+  },
+  "existing": {
+    "state": "COMPLETED",
+    "resultRef": "risk-1"
+  },
+  "expectedDecision": "IDEMPOTENCY_CONFLICT"
+}

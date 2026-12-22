@@ -1,0 +1,111 @@
+---
+description: "冻结的 risk-monitor 契约：工具模式与信封、事件 DTO、领域对象、错误码、幂等哈希、管理员命令、配置模式与 SQLite 模式。"
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-risk-monitor-contracts
+
+[English](README.md) | 中文
+
+## 概述
+
+`@deepseek-ai/dsh-risk-monitor-contracts` 保存冻结的 risk-monitor 契约基线：十一个业务工具模式、统一工具信封、工具错误码与任务失败原因、五个事件 DTO、领域对象、幂等键规范、管理员命令载荷与签名、DSH 运行时与业务配置模式、映射清单，以及带迁移策略的 SQLite 模式 v1。它是一个只含 Zod 模式、校验函数与常量的纯库；不注册任何 Cordis 服务、工具或事件。
+
+## 目录
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Dev Note](#dev-note)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+本包只导出模式定义与校验辅助函数。每个运行时消费方（Host 插件、应用层、持久化层）都在自己的边界通过这些导出做校验。
+
+### 工具协议
+
+`TOOL_INPUT_SCHEMAS` 与 `TOOL_OUTPUT_SCHEMAS` 把十一个工具名映射到各自的输入与输出模式。`validateToolInput` 与 `validateToolOutput` 返回结构化问题列表（`{ path, message }[]`），不抛异常。统一信封是 `toolEnvelopeSchema`；错误码及其重试标记在 `TOOL_ERROR_CODES`，任务失败原因在 `TASK_FAILURE_REASONS`。
+
+### 事件与领域对象
+
+`events.ts` 定义五个事件载荷 DTO 与 `Event` 联合类型；`objects.ts` 定义领域对象（`Task`、`InspectionCycle`、`RiskEvent`、`RiskCycle`、`AttackEvent`、`AttackEventLink`、`Evidence`、`Proposal`、`ProposalReviewRecord`、`Report`、`ReportNarrative`、`Notification`、`Delivery`、`DeliveryAttempt`、`Outbox`、`Inbox`、`AdminCommand`、`AuditRecord`、`AdminNonce`、`ConfigSnapshot`，以及配套的指标、规则与评估对象）。
+
+### 幂等
+
+`computeIdempotencyKeyHash(kind, fields)` 按冻结的字段顺序构造规范前像，并用 SHA-256 哈希。`resolveIdempotency` 把已有记录归类为重放、处理中或冲突。`canonicalizeJson` 生成用于管理员签名字节的 RFC 8785 规范 JSON。
+
+### 管理员命令
+
+`admin.ts` 校验九个管理员操作载荷，构造签名字节（`adminSigningBytes`），签发与校验 Ed25519 签名（`signAdminCommand`、`verifyAdminCommandSignature`），并检查时钟偏移与 nonce 重放（`checkAdminReplay`）。
+
+### 配置
+
+`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。
+
+### 持久化
+
+`sqlite.ts` 导出 `SQLITE_SCHEMA_VERSION`、`SCHEMA_V1_TABLES`、`SCHEMA_V1_DDL`、`MIGRATIONS`、`getPendingMigrations` 与 `findMissingSchemaV1Tables`。`schema/v1.sql` 是同一份 DDL 的独立文件。
+
+### Fixtures 与样例
+
+`fixtures/` 保存最小契约 fixture 集合；`config/samples/` 保存模式合法的样例文件。两者都只是测试数据，不是生产配置。
+
+-----
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+<details>
+<summary>源码地图与设计决策——点击展开</summary>
+
+| 文件 | 职责 |
+|---|---|
+| `src/common.ts` | 共享原语：id、时刻、十进制字符串、窗口、数据质量、采集状态、源引用、实体范围 |
+| `src/enums.ts` | 每个对象、状态与查询词汇的封闭枚举值列表 |
+| `src/errors.ts` | 带重试标记的工具错误码与任务失败原因 |
+| `src/events.ts` | 五个事件载荷 DTO 与 `Event` 判别联合 |
+| `src/rules.ts` | 规则 DSL AST 模式、字面量与时长原语、规则集校验 |
+| `src/objects.ts` | 领域对象、状态枚举与类别到提案类型的映射 |
+| `src/idempotency.ts` | 规范 JSON、前像构造、SHA-256 哈希、重放与冲突判定 |
+| `src/admin.ts` | 管理员载荷模式、签名字节、Ed25519 签发与校验、时钟偏移与 nonce 检查 |
+| `src/config.ts` | 运行时与业务配置模式、映射清单、跨字段校验函数 |
+| `src/sqlite.ts` | SQLite 模式 v1 表、DDL、迁移条目、待执行迁移与表检查 |
+| `src/tools.ts` | 十一个工具输入/输出模式、信封与校验辅助函数 |
+| `src/index.ts` | 公共再导出 |
+
+模式都是严格的 Zod 对象：未知属性会被拒绝，因此 Agent 无法通过工具输入夹带禁用字段（`score`、`severity`、`target state`、`evidence body`、`manual review`、host、path、SQL、shell 或 URL）。契约标为可空的字段是必填可空，而非可省略。幂等字段顺序与管理员签名字节是冻结常量，不得重排。
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## 进一步探索
+
+- [领域包](../domain/README.zh.md) — 状态机转移表、规则求值、评分与恢复连续窗口。
+- [包组地图](../README.zh.md) — risk-monitor 包组及其包职责。
+- [包组总览](../../README.zh.md) — 仓库的包组与发布分类。
+
+-----
+
+<a id="dev-note"></a>
+## 开发备注
+
+<details>
+<summary>维护者工作上下文——点击展开</summary>
+
+契约基线依据 risk-monitor 需求 01 V1.10、02 V1.4 与 03 V1.3 冻结。变更模式、枚举、错误码或幂等字段顺序需要提升 `CONTRACT_SCHEMA_VERSION` 或受影响对象版本，并更新所有消费方与 fixture。
+
+</details>
+
+-----
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 本包只提供模式、校验函数、fixture 与样例；权限、审计、幂等持久化与管理员通道的运行时强制执行属于 Host 插件。
+- 不包含生产源映射（TBD-001、TBD-002）与业务配置取值（TBD-003、TBD-011、TBD-012）；fixture 与样例都只是测试数据。

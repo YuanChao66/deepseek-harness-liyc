@@ -29,6 +29,14 @@
     // under its own tsconfig boundary.
     "paths": {
       "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],
+      // The risk-monitor packages carry a `risk-monitor-` name infix while
+      // their directories are `risk-monitor/<pkg>`, so the generated region
+      // below cannot map them and these hand-written aliases are the only
+      // source-level resolution they get.
+      "@deepseek-ai/dsh-risk-monitor-contracts": ["./packages/risk-monitor/contracts/src/index.ts"],
+      "@deepseek-ai/dsh-risk-monitor-contracts/src/*": ["./packages/risk-monitor/contracts/src/*"],
+      "@deepseek-ai/dsh-risk-monitor-domain": ["./packages/risk-monitor/domain/src/index.ts"],
+      "@deepseek-ai/dsh-risk-monitor-domain/src/*": ["./packages/risk-monitor/domain/src/*"],
       "@deepseek-ai/dsh-client-script-realm": ["./packages/client/script-realm/src/index.ts"],
       "@deepseek-ai/dsh-client-script-realm/client": ["./packages/client/script-realm/src/client/index.ts"],
       "@deepseek-ai/dsh-client-script-realm-iframe": ["./packages/client/script-realm-iframe/src/index.ts"],

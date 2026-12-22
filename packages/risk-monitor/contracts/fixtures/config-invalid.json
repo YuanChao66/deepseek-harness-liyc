@@ -1,0 +1,6 @@
+{
+  "description": "Business config whose query template references an unknown source",
+  "kind": "config-invalid",
+  "mutation": { "path": ["queries", "templates", 0, "sourceId"], "value": "src-missing" },
+  "expectedIssueCode": "UNKNOWN_QUERY_SOURCE"
+}

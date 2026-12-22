@@ -1,0 +1,34 @@
+{
+  "description": "Rule set whose AST stays within the closed DSL node types and metric capabilities",
+  "kind": "rule-set",
+  "expectedIssues": [],
+  "metricDefinitions": [
+    {
+      "metricKey": "tx.count",
+      "version": "1",
+      "type": "COUNTER",
+      "unit": "count",
+      "precision": 0,
+      "aggregation": "COUNT",
+      "formulaRef": null,
+      "inputRefs": [],
+      "validRange": { "min": 0 },
+      "status": "ACTIVE"
+    }
+  ],
+  "registeredOperations": [],
+  "rules": [
+    {
+      "ruleId": "rule-high-tx-count",
+      "version": "1",
+      "name": "High transaction count",
+      "category": "BR-001",
+      "entityType": "RISK_EVENT",
+      "when": { "kind": "compare", "metric": "tx.count", "op": "gt", "value": 1000 },
+      "score": 60,
+      "priority": 50,
+      "proposalType": "ESCALATE",
+      "enabled": true
+    }
+  ]
+}

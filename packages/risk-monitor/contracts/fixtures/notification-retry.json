@@ -1,0 +1,11 @@
+{
+  "description": "Delivery retry transitions FAILED back to SENDING and terminal states reject retry",
+  "kind": "transition",
+  "table": "DELIVERY",
+  "cases": [
+    { "from": "FAILED", "event": "RETRY", "valid": true, "to": "SENDING" },
+    { "from": "UNKNOWN", "event": "RETRY", "valid": false },
+    { "from": "SENT", "event": "RETRY", "valid": false },
+    { "from": "FAILED", "event": "DEAD_LETTER", "valid": true, "to": "DEAD_LETTER" }
+  ]
+}

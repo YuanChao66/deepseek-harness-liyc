@@ -1,0 +1,70 @@
+{
+  "description": "Agent tool inputs reject forbidden authority fields and accept the minimal legal input",
+  "kind": "tool-input",
+  "cases": [
+    {
+      "toolName": "collect_business_data",
+      "input": { "sourceId": "src-mysql-tx", "mode": "WINDOW", "score": 99 },
+      "valid": false
+    },
+    {
+      "toolName": "collect_business_data",
+      "input": { "sourceId": "src-mysql-tx", "mode": "WINDOW", "host": "10.0.0.1" },
+      "valid": false
+    },
+    {
+      "toolName": "collect_business_data",
+      "input": { "sourceId": "src-mysql-tx", "mode": "WINDOW", "sql": "select 1" },
+      "valid": false
+    },
+    {
+      "toolName": "query_risks",
+      "input": { "queryType": "RISK_EVENT", "url": "http://internal" },
+      "valid": false
+    },
+    {
+      "toolName": "manage_action_proposals",
+      "input": {
+        "operationType": "CREATE_DRAFT",
+        "draft": {
+          "riskEventId": "re-1",
+          "riskCycleId": "rc-1",
+          "category": "GENERAL",
+          "proposalType": "ESCALATE",
+          "title": "t",
+          "summary": "s",
+          "recommendation": "r",
+          "reason": "why",
+          "applicableTargets": [{ "targetType": "ACCOUNT", "targetId": "acct-1" }],
+          "evidenceRefs": ["ev-1"],
+          "severity": "CRITICAL"
+        }
+      },
+      "valid": false
+    },
+    {
+      "toolName": "collect_business_data",
+      "input": { "sourceId": "src-mysql-tx", "mode": "WINDOW" },
+      "valid": true
+    },
+    {
+      "toolName": "manage_action_proposals",
+      "input": {
+        "operationType": "CREATE_DRAFT",
+        "draft": {
+          "riskEventId": "re-1",
+          "riskCycleId": "rc-1",
+          "category": "GENERAL",
+          "proposalType": "ESCALATE",
+          "title": "t",
+          "summary": "s",
+          "recommendation": "r",
+          "reason": "why",
+          "applicableTargets": [{ "targetType": "ACCOUNT", "targetId": "acct-1" }],
+          "evidenceRefs": ["ev-1"]
+        }
+      },
+      "valid": true
+    }
+  ]
+}

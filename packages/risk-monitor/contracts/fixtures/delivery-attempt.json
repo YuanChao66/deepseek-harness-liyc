@@ -1,0 +1,18 @@
+{
+  "description": "DeliveryAttempt record with attempt number starting at one",
+  "kind": "object",
+  "objectType": "deliveryAttempt",
+  "valid": true,
+  "value": {
+    "attemptId": "attempt-1",
+    "deliveryId": "delivery-1",
+    "attemptNo": 1,
+    "startedAt": "2026-01-01T00:00:00Z",
+    "finishedAt": "2026-01-01T00:00:01Z",
+    "result": "SENT",
+    "error": null,
+    "providerMessageId": "provider-1",
+    "requestRef": "req-1",
+    "responseRef": "res-1"
+  }
+}

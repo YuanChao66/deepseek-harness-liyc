@@ -1,0 +1,15 @@
+{
+  "description": "UNKNOWN_RESOLVE payload accepts only the three closed resolutions",
+  "kind": "admin-payload",
+  "operationType": "UNKNOWN_RESOLVE",
+  "validPayload": {
+    "resolution": "RECOVERED",
+    "basis": "data quality returned to NORMAL",
+    "expectedVersion": 3
+  },
+  "invalidPayload": {
+    "resolution": "CLOSED",
+    "basis": "data quality returned to NORMAL",
+    "expectedVersion": 3
+  }
+}
