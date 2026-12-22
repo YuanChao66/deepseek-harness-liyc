@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for issue-tracker.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/agents/issue-tracker.md
+/issue-tracker-github:
+  en: 2a909f4f0fbe758e
+  zh: d9bd7c2df5caa4a3
+/issue-tracker-github/conventions:
+  en: 6f79cede8826da43
+  zh: 498d17fa0f2a818e
+/issue-tracker-github/pull-requests-as-a-triage-surface:
+  en: b02a5da72cec0a4b
+  zh: f9c69948328b0dea
+/issue-tracker-github/when-a-skill-says-publish-to-the-issue-tracker:
+  en: 8dba0ab042d4a015
+  zh: 311602d2255c7f33
+/issue-tracker-github/when-a-skill-says-fetch-the-relevant-ticket:
+  en: 3dc1ab26a446ee90
+  zh: c21c703c7e125f22
+/issue-tracker-github/wayfinding-operations:
+  en: 54a126d5bbc315db
+  zh: e2e0c7e48ee9a9e8

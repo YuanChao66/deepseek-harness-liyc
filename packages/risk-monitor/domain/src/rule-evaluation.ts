@@ -8,10 +8,11 @@ import type {
   OperationFlowViolation,
   OperationGroupBy,
   RequestStage,
-  RuleAst,
   SequenceOrder,
   WindowAggregation,
-} from '@deepseek-ai/dsh-risk-monitor-contracts'
+} from './enums.ts'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
+import type { RuleAst } from './rules.ts'
 import type { TriValue } from './scoring.ts'
 
 /** A single metric observation supplied to the rule evaluator. */
@@ -241,7 +242,7 @@ function evaluateNode(node: RuleAst, context: RuleEvaluationContext): TriValue {
     case 'metricRef':
       return existsMetric(context, node.metricKey, node.version)
     default:
-      return 'UNKNOWN'
+      return assertNever(node)
   }
 }
 

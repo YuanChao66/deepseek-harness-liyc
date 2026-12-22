@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-contracts` holds the frozen risk-monitor contract baseline: the eleven business tool schemas, the unified tool envelope, tool error codes and task failure reasons, the five event DTOs, the domain objects, the idempotency key specification, admin command payloads and signing, the DSH runtime and business configuration schemas, the mapping manifests, and the SQLite schema v1 with its migration strategy. It is a pure library of Zod schemas, validators, and constants; it registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-contracts` holds the frozen risk-monitor contract baseline: the eleven business tool schemas, the unified tool envelope, the five event DTOs, the idempotency key specification, admin command payloads and signing, the DSH runtime and business configuration schemas, the mapping manifests, and the SQLite schema v1 with its migration strategy. It re-exports the domain objects, enums, rule DSL, and error codes from `@deepseek-ai/dsh-risk-monitor-domain`. It is a pure library of Zod schemas, validators, and constants; it registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -30,9 +30,9 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 `TOOL_INPUT_SCHEMAS` and `TOOL_OUTPUT_SCHEMAS` map each of the eleven tool names to its input and output schema. `validateToolInput` and `validateToolOutput` return structured issue lists (`{ path, message }[]`) and never throw. The unified envelope is `toolEnvelopeSchema`; error codes and their retry flags live in `TOOL_ERROR_CODES`, and task failure reasons in `TASK_FAILURE_REASONS`.
 
-### Events and domain objects
+### Events
 
-`events.ts` defines the five event payload DTOs and the `Event` union; `objects.ts` defines the domain objects (`Task`, `InspectionCycle`, `RiskEvent`, `RiskCycle`, `AttackEvent`, `AttackEventLink`, `Evidence`, `Proposal`, `ProposalReviewRecord`, `Report`, `ReportNarrative`, `Notification`, `Delivery`, `DeliveryAttempt`, `Outbox`, `Inbox`, `AdminCommand`, `AuditRecord`, `AdminNonce`, `ConfigSnapshot`, and the supporting metric, rule, and evaluation objects).
+`events.ts` defines the five event payload DTOs and the `Event` union. The domain objects (`Task`, `InspectionCycle`, `RiskEvent`, `RiskCycle`, `AttackEvent`, `AttackEventLink`, `Evidence`, `Proposal`, `ProposalReviewRecord`, `Report`, `ReportNarrative`, `Notification`, `Delivery`, `DeliveryAttempt`, `Outbox`, `Inbox`, `AdminCommand`, `AuditRecord`, `AdminNonce`, `ConfigSnapshot`, and the supporting metric, rule, and evaluation objects) live in `@deepseek-ai/dsh-risk-monitor-domain` and are re-exported by this package.
 
 ### Idempotency
 
@@ -64,12 +64,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 | File | Responsibility |
 |---|---|
-| `src/common.ts` | Shared primitives: ids, instants, decimal strings, windows, data quality, collection status, source references, entity scopes |
-| `src/enums.ts` | Closed enum value lists for every object, state, and query vocabulary |
-| `src/errors.ts` | Tool error codes with retry flags and task failure reasons |
 | `src/events.ts` | Five event payload DTOs and the `Event` discriminated union |
-| `src/rules.ts` | Rule DSL AST schemas, literal and duration primitives, rule-set validation |
-| `src/objects.ts` | Domain objects, state enums, and category-to-proposal-type mapping |
 | `src/idempotency.ts` | Canonical JSON, preimage construction, SHA-256 hashing, and replay/conflict resolution |
 | `src/admin.ts` | Admin payload schemas, signing bytes, Ed25519 sign/verify, clock-skew and nonce checks |
 | `src/config.ts` | Runtime and business configuration schemas, mapping manifests, cross-field validators |
@@ -86,7 +81,7 @@ Schemas are strict Zod objects: unknown properties are rejected, so an Agent can
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Domain package](../domain/README.md) — state-machine tables, rule evaluation, scoring, and recovery streaks.
+- [Domain package](../domain/README.md) — domain objects, enums, rule DSL, state-machine tables, rule evaluation, scoring, and recovery streaks.
 - [Package group map](../README.md) — the risk-monitor group and its package roles.
 - [Package group overview](../../README.md) — the repository's package groups and release classification.
 
@@ -98,7 +93,7 @@ Schemas are strict Zod objects: unknown properties are rejected, so an Agent can
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The contract baseline is frozen against risk-monitor requirements 01 V1.10, 02 V1.4, and 03 V1.3. Changing a schema, enum, error code, or the idempotency field order requires bumping `CONTRACT_SCHEMA_VERSION` or the affected object version and updating every consumer and fixture.
+The contract baseline is frozen against risk-monitor requirements 01 V1.10, 02 V1.4, and 03 V1.3. Changing a schema, enum, error code, or the idempotency field order requires bumping the affected object's `schemaVersion` and updating every consumer and fixture.
 
 </details>
 

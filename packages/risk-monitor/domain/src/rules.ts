@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import {
   COMPARE_OPERATORS,
   CONSTANT_TYPES,
@@ -378,6 +379,7 @@ export interface RuleMetricDefinitionView {
   metricKey: string
   version: string
   type: MetricType
+  unit: string
   aggregation: string
   inputRefs: readonly string[]
 }
@@ -417,8 +419,23 @@ function walkAst(node: RuleAst, path: string, visit: (node: RuleAst, path: strin
     case 'not':
       walkAst(node.node, `${path}.node`, visit)
       break
-    default:
+    case 'compare':
+    case 'between':
+    case 'in':
+    case 'exists':
+    case 'windowAggregate':
+    case 'historicalMean':
+    case 'movingAverage':
+    case 'sequence':
+    case 'interval':
+    case 'operationCombination':
+    case 'operationFlow':
+    case 'threshold':
+    case 'constant':
+    case 'metricRef':
       break
+    default:
+      assertNever(node)
   }
 }
 
@@ -453,11 +470,21 @@ function isNumericLiteral(value: string | number | boolean): value is number {
 export function validateMetricDefinitions(definitions: readonly RuleMetricDefinitionView[]): RuleValidationIssue[] {
   const issues: RuleValidationIssue[] = []
   const byKey = new Map<string, RuleMetricDefinitionView>()
+  const unitByKey = new Map<string, string>()
   for (const definition of definitions) {
     if (byKey.has(definition.metricKey)) {
       issues.push({ code: 'DUPLICATE_METRIC_KEY', path: `metricDefinitions.${definition.metricKey}`, message: `Duplicate metric definition ${definition.metricKey}` })
     }
     byKey.set(definition.metricKey, definition)
+    if (definition.unit.trim() === '') {
+      issues.push({ code: 'MISSING_METRIC_UNIT', path: `metricDefinitions.${definition.metricKey}.unit`, message: `Metric ${definition.metricKey} must declare a unit` })
+    }
+    const existingUnit = unitByKey.get(definition.metricKey)
+    if (existingUnit !== undefined && existingUnit !== definition.unit) {
+      issues.push({ code: 'METRIC_UNIT_MISMATCH', path: `metricDefinitions.${definition.metricKey}.unit`, message: `Metric ${definition.metricKey} declares conflicting units ${existingUnit} and ${definition.unit}` })
+    } else {
+      unitByKey.set(definition.metricKey, definition.unit)
+    }
     if (!NUMERIC_METRIC_TYPES.has(definition.type)) {
       issues.push({ code: 'UNKNOWN_METRIC_TYPE', path: `metricDefinitions.${definition.metricKey}.type`, message: `Unknown metric type ${definition.type}` })
     }
@@ -520,6 +547,9 @@ export function validateRuleAst(
     if (!definition) {
       issues.push({ code: 'UNKNOWN_METRIC_REF', path: nodePath, message: `Metric ${metric} is not defined` })
       return undefined
+    }
+    if (definition.unit.trim() === '') {
+      issues.push({ code: 'MISSING_METRIC_UNIT', path: nodePath, message: `Metric ${metric} must declare a unit` })
     }
     if (version !== undefined && definition.version !== version) {
       issues.push({ code: 'METRIC_VERSION_MISMATCH', path: nodePath, message: `Metric ${metric} version ${version} does not match ${definition.version}` })
@@ -613,8 +643,14 @@ export function validateRuleAst(
       case 'metricRef':
         checkMetric(node.metricKey, node.version, `${nodePath}.metricKey`)
         break
-      default:
+      case 'all':
+      case 'any':
+      case 'not':
+      case 'sequence':
+      case 'constant':
         break
+      default:
+        assertNever(node)
     }
   })
   return issues

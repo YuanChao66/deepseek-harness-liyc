@@ -4,6 +4,11 @@
   "objectType": "deliveryAttempt",
   "valid": true,
   "value": {
+    "schemaVersion": "1.0",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "piiLevel": "NONE",
+    "auditRef": "audit-1",
     "attemptId": "attempt-1",
     "deliveryId": "delivery-1",
     "attemptNo": 1,

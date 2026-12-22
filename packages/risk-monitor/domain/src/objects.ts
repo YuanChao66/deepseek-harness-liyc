@@ -31,6 +31,7 @@ import {
   PROPOSAL_REVIEW_OUTCOMES,
   PROPOSAL_STATUSES,
   PROPOSAL_TYPES,
+  PROPOSAL_TYPES_BY_CATEGORY,
   REOPEN_SOURCES,
   REPORT_FORMATS,
   REPORT_STATUSES,
@@ -51,6 +52,8 @@ import {
   entityScopeSchema,
   idSchema,
   isoDateTimeSchema,
+  persistedCommonFields,
+  persistedOptionalFields,
   piiLevelSchema,
   schemaVersionSchema,
   sha256HexSchema,
@@ -87,6 +90,8 @@ export type ObjectRef = z.infer<typeof objectRefSchema>
 /** Task object (§4.4). */
 export const taskSchema = z
   .strictObject({
+    ...persistedCommonFields,
+    ...persistedOptionalFields,
     taskId: idSchema,
     taskType: z.enum(TASK_TYPES),
     status: z.enum(TASK_STATUSES),
@@ -104,7 +109,7 @@ export const taskSchema = z
     deadlineAt: isoDateTimeSchema,
     cancelRequestedAt: isoDateTimeSchema.nullable().optional(),
     cancelReason: z.string().min(1).nullable().optional(),
-    createdAt: isoDateTimeSchema.nullable().optional(),
+    createdAt: isoDateTimeSchema,
     startedAt: isoDateTimeSchema.nullable().optional(),
     finishedAt: isoDateTimeSchema.nullable().optional(),
     error: taskErrorSchema.nullable().optional(),
@@ -122,6 +127,8 @@ export type Task = z.infer<typeof taskSchema>
 
 /** Inspection cycle object (§4.4). */
 export const inspectionCycleSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   cycleId: idSchema,
   scheduleId: idSchema,
   windowStart: isoDateTimeSchema,
@@ -136,7 +143,7 @@ export const inspectionCycleSchema = z.strictObject({
   reportId: idSchema.nullable().optional(),
   notificationId: idSchema.nullable().optional(),
   createdBy: z.enum(CYCLE_CREATORS),
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   completedAt: isoDateTimeSchema.nullable().optional(),
   idempotencyKeyHash: sha256HexSchema,
   catchUp: z.boolean(),
@@ -148,6 +155,8 @@ export type InspectionCycle = z.infer<typeof inspectionCycleSchema>
 
 /** Subject object (§4.5). */
 export const subjectSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   subjectType: idSchema,
   subjectId: idSchema,
   displayRef: z.string().min(1).nullable().optional(),
@@ -160,6 +169,8 @@ export type Subject = z.infer<typeof subjectSchema>
 
 /** Source identity object (§4.5). */
 export const sourceIdentitySchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   sourceId: idSchema,
   sourceType: z.enum(SOURCE_TYPES),
   version: idSchema,
@@ -172,6 +183,8 @@ export type SourceIdentity = z.infer<typeof sourceIdentitySchema>
 
 /** Metric object (§4.6). */
 export const metricSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   metricId: idSchema,
   metricKey: idSchema,
   metricVersion: idSchema,
@@ -193,8 +206,8 @@ export const metricSchema = z.strictObject({
 /** Metric object. */
 export type Metric = z.infer<typeof metricSchema>
 
-/** Metric definition object (§4.6). */
-export const metricDefinitionSchema = z.strictObject({
+/** Metric definition fields as embedded in business config (§4.6). */
+export const metricDefinitionConfigSchema = z.strictObject({
   metricKey: idSchema,
   version: idSchema,
   type: z.enum(METRIC_TYPES),
@@ -212,11 +225,16 @@ export const metricDefinitionSchema = z.strictObject({
     .optional(),
   status: z.enum(METRIC_DEFINITION_STATUSES),
 })
+/** Metric definition config entry. */
+export type MetricDefinitionConfig = z.infer<typeof metricDefinitionConfigSchema>
+
+/** Metric definition object (§4.6). */
+export const metricDefinitionSchema = metricDefinitionConfigSchema.extend(persistedCommonFields)
 /** Metric definition object. */
 export type MetricDefinition = z.infer<typeof metricDefinitionSchema>
 
-/** Rule object (§4.7). */
-export const ruleSchema = z.strictObject({
+/** Rule fields as embedded in business config (§4.7). */
+export const ruleConfigSchema = z.strictObject({
   ruleId: idSchema,
   version: idSchema,
   name: z.string().min(1),
@@ -228,11 +246,18 @@ export const ruleSchema = z.strictObject({
   proposalType: z.enum(PROPOSAL_TYPES).nullable().optional(),
   enabled: z.boolean(),
 })
+/** Rule config entry. */
+export type RuleConfig = z.infer<typeof ruleConfigSchema>
+
+/** Rule object (§4.7). */
+export const ruleSchema = ruleConfigSchema.extend(persistedCommonFields)
 /** Rule object. */
 export type Rule = z.infer<typeof ruleSchema>
 
 /** Rule set object (§4.7). */
 export const ruleSetSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   ruleSetId: idSchema,
   ruleProfileId: idSchema,
   version: idSchema,
@@ -259,6 +284,8 @@ export type MatchedRule = z.infer<typeof matchedRuleSchema>
 
 /** Evaluation object (§4.7). */
 export const evaluationSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   evaluationId: idSchema,
   ruleSetVersion: idSchema,
   scoreFormulaVersion: idSchema,
@@ -281,6 +308,8 @@ export type Evaluation = z.infer<typeof evaluationSchema>
 
 /** Risk event object (§4.8). */
 export const riskEventSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   riskEventId: idSchema,
   subjectType: idSchema,
   subjectId: idSchema,
@@ -300,6 +329,8 @@ export type RiskEvent = z.infer<typeof riskEventSchema>
 
 /** Risk cycle object (§4.8). */
 export const riskCycleSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   riskCycleId: idSchema,
   riskEventId: idSchema,
   windowStart: isoDateTimeSchema,
@@ -314,7 +345,7 @@ export const riskCycleSchema = z.strictObject({
   requiredNoHitWindows: z.number().int().positive(),
   dataQualityStreak: z.array(z.enum(['NORMAL', 'STALE', 'PARTIAL', 'ERROR', 'INVALID'])),
   snapshotId: idSchema,
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   closedAt: isoDateTimeSchema.nullable().optional(),
 }).superRefine((cycle, ctx) => {
   if (cycle.dataQualityStreak.length > cycle.requiredNoHitWindows) {
@@ -330,6 +361,8 @@ export type RiskCycle = z.infer<typeof riskCycleSchema>
 
 /** Attack event object (§4.8). */
 export const attackEventSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   attackEventId: idSchema,
   attackType: idSchema,
   riskEventIds: stringListSchema,
@@ -338,7 +371,7 @@ export const attackEventSchema = z.strictObject({
   severity: z.enum(SEVERITIES).nullable().optional(),
   evidenceRefs: stringListSchema,
   status: z.enum(ATTACK_EVENT_STATUSES),
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   closedAt: isoDateTimeSchema.nullable().optional(),
 })
 /** Attack event object. */
@@ -346,6 +379,8 @@ export type AttackEvent = z.infer<typeof attackEventSchema>
 
 /** Attack-event link object (§4.8). */
 export const attackEventLinkSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   linkId: idSchema,
   attackEventId: idSchema,
   riskEventId: idSchema,
@@ -361,6 +396,8 @@ export type AttackEventLink = z.infer<typeof attackEventLinkSchema>
 
 /** Evidence object (§4.9). */
 export const evidenceSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   evidenceId: idSchema,
   riskEventId: idSchema,
   riskCycleId: idSchema,
@@ -389,6 +426,8 @@ export type Evidence = z.infer<typeof evidenceSchema>
 
 /** Evidence version object (§4.9). */
 export const evidenceVersionSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   evidenceId: idSchema,
   version: z.number().int().positive(),
   summary: z.string().min(1).max(512),
@@ -412,6 +451,8 @@ export type ApplicableTarget = z.infer<typeof applicableTargetSchema>
 
 /** Proposal object (§4.10). */
 export const proposalSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   proposalId: idSchema,
   riskEventId: idSchema,
   riskCycleId: idSchema,
@@ -427,18 +468,28 @@ export const proposalSchema = z.strictObject({
   status: z.enum(PROPOSAL_STATUSES),
   version: z.number().int().positive(),
   createdBy: idSchema,
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   submittedAt: isoDateTimeSchema.nullable().optional(),
   withdrawnAt: isoDateTimeSchema.nullable().optional(),
   supersededBy: idSchema.nullable().optional(),
   expiresAt: isoDateTimeSchema.nullable().optional(),
   idempotencyKeyHash: sha256HexSchema,
+}).superRefine((proposal, ctx) => {
+  if (!(PROPOSAL_TYPES_BY_CATEGORY[proposal.category] as readonly string[]).includes(proposal.proposalType)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['proposalType'],
+      message: `Proposal type ${proposal.proposalType} is not allowed for category ${proposal.category}`,
+    })
+  }
 })
 /** Proposal object. */
 export type Proposal = z.infer<typeof proposalSchema>
 
 /** Proposal review record (§4.10). */
 export const proposalReviewRecordSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   reviewId: idSchema,
   proposalId: idSchema,
   proposalVersion: z.number().int().positive(),
@@ -464,8 +515,29 @@ export const reportScopeSchema = z
 /** Report scope. */
 export type ReportScope = z.infer<typeof reportScopeSchema>
 
+/**
+ * Check that a report scope declares the range required by its report type.
+ * @param reportType - report type.
+ * @param scope - report scope.
+ * @returns an issue message, or null when the scope is valid for the type.
+ */
+export function reportScopeIssue(reportType: (typeof REPORT_TYPES)[number], scope: ReportScope): string | null {
+  if (reportType === 'CYCLE_REPORT' && scope.cycleId === undefined) {
+    return 'CYCLE_REPORT requires scope.cycleId'
+  }
+  if (reportType === 'RISK_REPORT' && scope.riskEventId === undefined) {
+    return 'RISK_REPORT requires scope.riskEventId'
+  }
+  if (reportType === 'AD_HOC_REPORT' && scope.timeRange === undefined) {
+    return 'AD_HOC_REPORT requires scope.timeRange'
+  }
+  return null
+}
+
 /** Report object (§4.11). */
 export const reportSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   reportId: idSchema,
   reportType: z.enum(REPORT_TYPES),
   scope: reportScopeSchema,
@@ -478,12 +550,17 @@ export const reportSchema = z.strictObject({
   narrativeAttachmentRef: idSchema.nullable().optional(),
   status: z.enum(REPORT_STATUSES),
   createdAt: isoDateTimeSchema,
+}).superRefine((report, ctx) => {
+  const message = reportScopeIssue(report.reportType, report.scope)
+  if (message !== null) ctx.addIssue({ code: 'custom', path: ['scope'], message })
 })
 /** Report object. */
 export type Report = z.infer<typeof reportSchema>
 
 /** Report narrative object (§4.11). */
 export const reportNarrativeSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   narrativeId: idSchema,
   reportId: idSchema,
   narrativeVersion: z.number().int().positive(),
@@ -511,6 +588,8 @@ export const REPORT_CHAPTERS = [
 
 /** Notification object (§4.12). */
 export const notificationSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   notificationId: idSchema,
   type: z.enum(NOTIFICATION_TYPES),
   severity: z.enum(SEVERITIES),
@@ -533,6 +612,8 @@ export type NotificationEnvelope = z.infer<typeof notificationEnvelopeSchema>
 
 /** Delivery object (§4.12). */
 export const deliverySchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   deliveryId: idSchema,
   notificationId: idSchema,
   channel: z.enum(DELIVERY_CHANNELS),
@@ -541,7 +622,7 @@ export const deliverySchema = z.strictObject({
   dedupeKey: idSchema,
   attemptCount: z.number().int().nonnegative(),
   nextRetryAt: isoDateTimeSchema.nullable().optional(),
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   deliveredAt: isoDateTimeSchema.nullable().optional(),
   lastError: z.record(z.string(), z.unknown()).nullable().optional(),
 })
@@ -550,6 +631,8 @@ export type Delivery = z.infer<typeof deliverySchema>
 
 /** Delivery attempt object (§4.12). */
 export const deliveryAttemptSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   attemptId: idSchema,
   deliveryId: idSchema,
   attemptNo: z.number().int().positive(),
@@ -566,6 +649,8 @@ export type DeliveryAttempt = z.infer<typeof deliveryAttemptSchema>
 
 /** Outbox object (§4.12). */
 export const outboxSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   outboxId: idSchema,
   aggregateType: idSchema,
   aggregateId: idSchema,
@@ -575,7 +660,7 @@ export const outboxSchema = z.strictObject({
   status: z.enum(OUTBOX_STATUSES),
   attempts: z.number().int().nonnegative(),
   nextAttemptAt: isoDateTimeSchema,
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   deliveredAt: isoDateTimeSchema.nullable().optional(),
 })
 /** Outbox object. */
@@ -583,6 +668,8 @@ export type Outbox = z.infer<typeof outboxSchema>
 
 /** Inbox object (§4.12). */
 export const inboxSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   inboxId: idSchema,
   source: idSchema,
   messageId: idSchema,
@@ -596,6 +683,8 @@ export type Inbox = z.infer<typeof inboxSchema>
 
 /** Audit record object (§4.13). */
 export const auditRecordSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   auditId: idSchema,
   actorType: z.enum(AUDIT_ACTOR_TYPES),
   actorId: idSchema,
@@ -616,6 +705,8 @@ export type AuditRecord = z.infer<typeof auditRecordSchema>
 
 /** Admin nonce object (§4.13). */
 export const adminNonceSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   operator: idSchema,
   nonce: idSchema,
   commandId: idSchema,
@@ -627,6 +718,8 @@ export type AdminNonce = z.infer<typeof adminNonceSchema>
 
 /** Config snapshot object (§4.14). */
 export const configSnapshotSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   configSnapshotId: idSchema,
   version: z.number().int().positive(),
   dshConfigHash: sha256HexSchema,
@@ -643,8 +736,8 @@ export const configSnapshotSchema = z.strictObject({
 /** Config snapshot object. */
 export type ConfigSnapshot = z.infer<typeof configSnapshotSchema>
 
-/** Admin command file fields from 03 §8.1. */
-const adminCommandFileFields = {
+/** Unsigned admin command fields used for signing bytes (03 §7.2.1). */
+const adminCommandUnsignedFields = {
   commandId: idSchema,
   schemaVersion: schemaVersionSchema,
   operationType: z.enum(ADMIN_OPERATION_TYPES),
@@ -657,8 +750,18 @@ const adminCommandFileFields = {
   nonce: idSchema,
   payloadHash: sha256HexSchema,
   authMode: z.enum(ADMIN_AUTH_MODES),
-  signature: idSchema.nullable().optional(),
   keyId: idSchema.nullable().optional(),
+} as const
+
+/** Unsigned admin command: the command without its top-level `signature`. */
+export const adminCommandUnsignedSchema = z.strictObject(adminCommandUnsignedFields)
+/** Unsigned admin command. */
+export type AdminCommandUnsigned = z.infer<typeof adminCommandUnsignedSchema>
+
+/** Admin command file fields from 03 §8.1. */
+const adminCommandFileFields = {
+  ...adminCommandUnsignedFields,
+  signature: idSchema.nullable().optional(),
 } as const
 
 /** Admin command file as written to the configured admin directory (03 §8.1). */
@@ -672,11 +775,13 @@ export type AdminCommandFile = z.infer<typeof adminCommandFileSchema>
 
 /** Admin command envelope persisted in SQLite and shared with the result (§4.13, §8). */
 export const adminCommandSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   ...adminCommandFileFields,
   status: z.enum(ADMIN_COMMAND_STATUSES),
   result: z.record(z.string(), z.unknown()).nullable().optional(),
   error: taskErrorSchema.nullable().optional(),
-  createdAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
   completedAt: isoDateTimeSchema.nullable().optional(),
 }).superRefine((command, ctx) => {
   if (command.authMode === 'SIGNATURE' && (command.signature == null || command.keyId == null)) {

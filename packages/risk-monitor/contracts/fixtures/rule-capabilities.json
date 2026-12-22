@@ -28,7 +28,12 @@
       "score": 60,
       "priority": 50,
       "proposalType": "ESCALATE",
-      "enabled": true
+      "enabled": true,
+      "schemaVersion": "1.0",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "piiLevel": "NONE",
+      "auditRef": "audit-1"
     }
   ]
 }

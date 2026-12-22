@@ -3,8 +3,12 @@
   "kind": "event",
   "invalidTransactionStatus": "COMPLETED",
   "event": {
-    "eventId": "evt-1",
     "schemaVersion": "1.0",
+    "createdAt": "2026-01-01T00:00:06Z",
+    "updatedAt": "2026-01-01T00:00:06Z",
+    "piiLevel": "NONE",
+    "auditRef": "audit-1",
+    "eventId": "evt-1",
     "sourceId": "src-mysql-tx",
     "sourceType": "MYSQL",
     "eventType": "TRANSACTION",

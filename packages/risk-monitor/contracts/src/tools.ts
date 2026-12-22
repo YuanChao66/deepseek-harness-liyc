@@ -5,11 +5,13 @@ import {
   CONSISTENCY_LEVELS,
   COVERAGE_STATUSES,
   HEALTH_STATUSES,
+  INSPECTION_CYCLE_STATUSES,
   LOG_LEVELS,
   PROPOSAL_CATEGORIES,
   PROPOSAL_OPERATION_TYPES,
   PROPOSAL_STATUSES,
   PROPOSAL_TYPES,
+  PROPOSAL_TYPES_BY_CATEGORY,
   QUERY_SORTS,
   QUERY_TYPES,
   REDACTION_LEVELS,
@@ -18,7 +20,7 @@ import {
   SEVERITIES,
   TASK_STATUSES,
   TASK_TYPES,
-} from './enums.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
   collectionStatusSchema,
   dataQualitySchema,
@@ -30,15 +32,16 @@ import {
   sourceVersionsSchema,
   subjectScopeSchema,
   windowSchema,
-} from './common.ts'
-import { taskErrorSchema, toolErrorCodeSchema } from './errors.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
+import { taskErrorSchema, toolErrorCodeSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
   applicableTargetSchema,
   attackEventSchema,
+  reportScopeIssue,
   reportScopeSchema,
   riskCycleSchema,
   riskEventSchema,
-} from './objects.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /** Closed list of the eleven Agent business tools. */
 export const TOOL_NAMES = [
@@ -107,15 +110,6 @@ export const toolEnvelopeSchema = z
 /** Unified tool envelope. */
 export type ToolEnvelope = z.infer<typeof toolEnvelopeSchema>
 
-/** Input reference for metric calculations. */
-export const toolInputRefSchema = z.strictObject({
-  refType: z.enum(['METRIC', 'EVENT', 'CALCULATION']),
-  refId: idSchema,
-  version: idSchema.nullable().optional(),
-})
-/** Input reference for metric calculations. */
-export type ToolInputRef = z.infer<typeof toolInputRefSchema>
-
 /** Async task acceptance output shared by TOOL-001..003. */
 export const asyncTaskAcceptedSchema = z.strictObject({
   taskId: idSchema,
@@ -127,12 +121,18 @@ export const asyncTaskAcceptedSchema = z.strictObject({
 })
 
 /** TOOL-001 collect_business_data input (§3.1). */
-export const collectBusinessDataInputSchema = z.strictObject({
-  sourceId: idSchema,
-  mode: z.enum(COLLECTION_MODES),
-  range: windowSchema.optional(),
-  subjectScope: subjectScopeSchema.optional(),
-})
+export const collectBusinessDataInputSchema = z
+  .strictObject({
+    sourceId: idSchema,
+    mode: z.enum(COLLECTION_MODES),
+    range: windowSchema.optional(),
+    subjectScope: subjectScopeSchema.optional(),
+  })
+  .superRefine((input, context) => {
+    if (input.mode === 'BACKFILL' && input.range === undefined) {
+      context.addIssue({ code: 'custom', path: ['range'], message: 'BACKFILL requires range' })
+    }
+  })
 /** TOOL-001 input. */
 export type CollectBusinessDataInput = z.infer<typeof collectBusinessDataInputSchema>
 
@@ -163,7 +163,7 @@ export const calculateMetricsInputSchema = z
     metricKeys: z.array(z.string().min(1)).min(1).optional(),
     window: windowSchema,
     dimensions: z.record(z.string(), z.string()).optional(),
-    inputRefs: z.array(toolInputRefSchema).min(1),
+    inputRefs: z.array(idSchema).min(1),
   })
   .superRefine((input, context) => {
     if (!input.metricProfileId && !input.metricKeys) {
@@ -230,18 +230,24 @@ export const queryRisksOutputSchema = z.strictObject({
 export type QueryRisksOutput = z.infer<typeof queryRisksOutputSchema>
 
 /** Proposal draft supplied by the Agent for CREATE_DRAFT or APPEND_VERSION. */
-export const proposalDraftSchema = z.strictObject({
-  riskEventId: idSchema,
-  riskCycleId: idSchema,
-  category: z.enum(PROPOSAL_CATEGORIES),
-  proposalType: z.enum(PROPOSAL_TYPES),
-  title: z.string().min(1),
-  summary: z.string().min(1),
-  recommendation: z.string().min(1),
-  reason: z.string().min(1),
-  applicableTargets: z.array(applicableTargetSchema).min(1),
-  evidenceRefs: z.array(idSchema).min(1),
-})
+export const proposalDraftSchema = z
+  .strictObject({
+    riskEventId: idSchema,
+    riskCycleId: idSchema,
+    category: z.enum(PROPOSAL_CATEGORIES),
+    proposalType: z.enum(PROPOSAL_TYPES),
+    title: z.string().min(1),
+    summary: z.string().min(1),
+    recommendation: z.string().min(1),
+    reason: z.string().min(1),
+    applicableTargets: z.array(applicableTargetSchema).min(1),
+    evidenceRefs: z.array(idSchema).min(1),
+  })
+  .superRefine((draft, context) => {
+    if (!PROPOSAL_TYPES_BY_CATEGORY[draft.category].some(type => type === draft.proposalType)) {
+      context.addIssue({ code: 'custom', path: ['proposalType'], message: `Proposal type ${draft.proposalType} is not allowed for category ${draft.category}` })
+    }
+  })
 /** Proposal draft. */
 export type ProposalDraft = z.infer<typeof proposalDraftSchema>
 
@@ -295,12 +301,17 @@ export const narrativeAttachmentSchema = z.strictObject({
   basedOnEvidenceRefs: z.array(idSchema).min(1),
 })
 /** TOOL-008 input (§3.8). */
-export const generateRiskReportsInputSchema = z.strictObject({
-  reportType: z.enum(REPORT_TYPES),
-  scope: reportScopeSchema,
-  format: z.enum(REPORT_FORMATS),
-  narrativeAttachment: narrativeAttachmentSchema.optional(),
-})
+export const generateRiskReportsInputSchema = z
+  .strictObject({
+    reportType: z.enum(REPORT_TYPES),
+    scope: reportScopeSchema,
+    format: z.enum(REPORT_FORMATS),
+    narrativeAttachment: narrativeAttachmentSchema.optional(),
+  })
+  .superRefine((input, context) => {
+    const message = reportScopeIssue(input.reportType, input.scope)
+    if (message !== null) context.addIssue({ code: 'custom', path: ['scope'], message })
+  })
 /** TOOL-008 input. */
 export type GenerateRiskReportsInput = z.infer<typeof generateRiskReportsInputSchema>
 
@@ -357,10 +368,25 @@ export const coverageSchema = z.strictObject({
   ruleProfiles: z.array(ruleProfileCoverageSchema),
 })
 /** TOOL-009 output (§3.9). */
+export const pluginHealthSchema = z.strictObject({
+  status: z.enum(HEALTH_STATUSES),
+  version: z.string().min(1),
+  schedulerStatus: z.enum(['STOPPED', 'RUNNING', 'DEGRADED', 'UNKNOWN']),
+  recoveryStatus: z.enum(['NOT_REQUIRED', 'IN_PROGRESS', 'COMPLETE', 'FAILED', 'UNKNOWN']),
+})
+/** Data-source health entry (§3.9). */
+export const dataSourceHealthSchema = z.strictObject({
+  sourceId: idSchema,
+  status: z.enum(COVERAGE_STATUSES),
+  lastSuccessAt: isoDateTimeSchema.nullable(),
+  error: z.string().min(1).nullable(),
+  latencyMs: z.number().int().nonnegative().nullable(),
+})
+/** TOOL-009 output (§3.9). */
 export const getMonitorHealthOutputSchema = z.strictObject({
   health: z.enum(HEALTH_STATUSES),
-  plugin: z.string().min(1),
-  dataSources: z.array(sourceCoverageSchema),
+  plugin: pluginHealthSchema,
+  dataSources: z.array(dataSourceHealthSchema),
   coverage: coverageSchema,
   generatedAt: isoDateTimeSchema,
   reasons: z.array(z.string().min(1)),
@@ -378,26 +404,40 @@ export const queryTaskStatusInputSchema = z.strictObject({
 export type QueryTaskStatusInput = z.infer<typeof queryTaskStatusInputSchema>
 
 /** TOOL-010 output (§3.10). */
-export const queryTaskStatusOutputSchema = z.strictObject({
-  taskId: idSchema,
-  taskType: z.enum(QUERY_TASK_TYPES),
-  taskStatus: z.enum(TASK_STATUSES),
-  collectionStatus: collectionStatusSchema.nullable(),
-  progress: z.number().int().min(0).max(100),
-  cycleId: idSchema.nullable(),
-  windowStart: isoDateTimeSchema.nullable(),
-  windowEnd: isoDateTimeSchema.nullable(),
-  resultRef: z.record(z.string(), z.unknown()).nullable(),
-  error: taskErrorSchema.nullable(),
-  configSnapshotId: idSchema.nullable(),
-  attempt: z.number().int().positive().nullable(),
-  deadlineAt: isoDateTimeSchema.nullable(),
-  cancelRequestedAt: isoDateTimeSchema.nullable(),
-  cancelReason: z.string().min(1).nullable(),
-  createdAt: isoDateTimeSchema,
-  startedAt: isoDateTimeSchema.nullable(),
-  finishedAt: isoDateTimeSchema.nullable(),
-})
+export const queryTaskStatusOutputSchema = z
+  .strictObject({
+    taskId: idSchema,
+    taskType: z.enum(QUERY_TASK_TYPES),
+    taskStatus: z.union([z.enum(TASK_STATUSES), z.enum(INSPECTION_CYCLE_STATUSES)]),
+    collectionStatus: collectionStatusSchema.nullable(),
+    progress: z.number().int().min(0).max(100),
+    cycleId: idSchema.nullable(),
+    windowStart: isoDateTimeSchema.nullable(),
+    windowEnd: isoDateTimeSchema.nullable(),
+    resultRef: z.record(z.string(), z.unknown()).nullable(),
+    error: taskErrorSchema.nullable(),
+    configSnapshotId: idSchema.nullable(),
+    attempt: z.number().int().positive().nullable(),
+    deadlineAt: isoDateTimeSchema.nullable(),
+    cancelRequestedAt: isoDateTimeSchema.nullable(),
+    cancelReason: z.string().min(1).nullable(),
+    createdAt: isoDateTimeSchema,
+    startedAt: isoDateTimeSchema.nullable(),
+    finishedAt: isoDateTimeSchema.nullable(),
+  })
+  .superRefine((output, context) => {
+    const isCycle = output.taskType === 'CYCLE'
+    const allowed = isCycle ? INSPECTION_CYCLE_STATUSES : TASK_STATUSES
+    if (!(allowed as readonly string[]).includes(output.taskStatus)) {
+      context.addIssue({ code: 'custom', path: ['taskStatus'], message: isCycle ? 'taskStatus must be an InspectionCycle status for taskType CYCLE' : 'taskStatus must be a Task status for non-CYCLE taskType' })
+    }
+    if (isCycle) {
+      if (output.attempt !== null) context.addIssue({ code: 'custom', path: ['attempt'], message: 'CYCLE status must not carry attempt' })
+      if (output.deadlineAt !== null) context.addIssue({ code: 'custom', path: ['deadlineAt'], message: 'CYCLE status must not carry deadlineAt' })
+      if (output.cancelRequestedAt !== null) context.addIssue({ code: 'custom', path: ['cancelRequestedAt'], message: 'CYCLE status must not carry cancelRequestedAt' })
+      if (output.cancelReason !== null) context.addIssue({ code: 'custom', path: ['cancelReason'], message: 'CYCLE status must not carry cancelReason' })
+    }
+  })
 /** TOOL-010 output. */
 export type QueryTaskStatusOutput = z.infer<typeof queryTaskStatusOutputSchema>
 
@@ -406,17 +446,27 @@ const keywordSchema = z
   .max(256)
   .refine(value => !/[\u0000-\u001f\u007f]/u.test(value), { message: 'Keyword must not contain newline or control characters' })
 
+/** Maximum query_application_logs time range in milliseconds (24 hours). */
+export const LOG_QUERY_MAX_RANGE_MS = 24 * 60 * 60 * 1000
+
 /** TOOL-011 input (§3.11). */
-export const queryApplicationLogsInputSchema = z.strictObject({
-  logSourceId: idSchema,
-  range: windowSchema.optional(),
-  levels: z.array(z.enum(LOG_LEVELS)).min(1).optional(),
-  keyword: keywordSchema.optional(),
-  logger: z.string().min(1).max(128).optional(),
-  traceId: z.string().min(1).max(128).optional(),
-  limit: z.number().int().min(1).max(500).default(100),
-  cursor: idSchema.optional(),
-})
+export const queryApplicationLogsInputSchema = z
+  .strictObject({
+    logSourceId: idSchema,
+    range: windowSchema.optional(),
+    levels: z.array(z.enum(LOG_LEVELS)).min(1).optional(),
+    keyword: keywordSchema.optional(),
+    logger: z.string().min(1).max(128).optional(),
+    traceId: z.string().min(1).max(128).optional(),
+    limit: z.number().int().min(1).max(500).default(100),
+    cursor: idSchema.optional(),
+  })
+  .superRefine((input, context) => {
+    if (input.range === undefined) return
+    if (Date.parse(input.range.end) - Date.parse(input.range.start) > LOG_QUERY_MAX_RANGE_MS) {
+      context.addIssue({ code: 'custom', path: ['range'], message: 'Log query range must not exceed 24 hours' })
+    }
+  })
 /** TOOL-011 input. */
 export type QueryApplicationLogsInput = z.infer<typeof queryApplicationLogsInputSchema>
 
@@ -474,7 +524,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
     matchedRules: z.array(z.record(z.string(), z.unknown())),
     riskRefs: z.array(idSchema),
     evidenceRefs: z.array(idSchema),
-    score: z.number().int().min(1).max(100).nullable(),
+    score: z.number().int().min(0).max(100).nullable(),
     severity: z.enum(SEVERITIES).nullable(),
     dataQuality: dataQualitySchema,
   }),

@@ -9,7 +9,7 @@ import {
   adminSigningBytes,
   validateToolInput,
   verifyAdminCommandSignature,
-} from '@deepseek-ai/dsh-risk-monitor-contracts'
+} from '../src/index.ts'
 import {
   DELIVERY_TRANSITIONS,
   EVENT_LIFECYCLE_TRANSITIONS,
@@ -21,7 +21,7 @@ import {
   RISK_CYCLE_TRANSITIONS,
   TASK_TRANSITIONS,
   type TransitionRow,
-} from '../src/index.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(readFileSync(new URL(relativePath, import.meta.url), 'utf8')) as Record<string, unknown>
@@ -55,22 +55,22 @@ const ALIGNED_TABLES: readonly [string, readonly TransitionRow<string, string>[]
 ]
 
 describe('contract and domain integration', () => {
-  it('consumes contracts from domain without a circular package dependency', () => {
-    const contractsPackage = readJson('../../contracts/package.json')
+  it('consumes domain from contracts without a circular package dependency', () => {
+    const contractsPackage = readJson('../package.json')
     const domainPackage = readJson('../../domain/package.json')
-    const domainDependencies = domainPackage.dependencies as Record<string, string>
-    expect(domainDependencies['@deepseek-ai/dsh-risk-monitor-contracts']).toBe('workspace:*')
+    const contractsDependencies = contractsPackage.dependencies as Record<string, string>
+    expect(contractsDependencies['@deepseek-ai/dsh-risk-monitor-domain']).toBe('workspace:*')
     for (const section of ['dependencies', 'peerDependencies', 'devDependencies'] as const) {
-      const entries = (contractsPackage[section] ?? {}) as Record<string, string>
-      expect(Object.hasOwn(entries, '@deepseek-ai/dsh-risk-monitor-domain')).toBe(false)
+      const entries = (domainPackage[section] ?? {}) as Record<string, string>
+      expect(Object.hasOwn(entries, '@deepseek-ai/dsh-risk-monitor-contracts')).toBe(false)
     }
 
-    const contractsSrc = fileURLToPath(new URL('../../contracts/src/', import.meta.url))
-    const domainSrc = fileURLToPath(new URL('../src/', import.meta.url))
+    const contractsSrc = fileURLToPath(new URL('../src/', import.meta.url))
+    const domainSrc = fileURLToPath(new URL('../../domain/src/', import.meta.url))
     const contractsSources = readdirSync(contractsSrc).map(name => readFileSync(`${contractsSrc}${name}`, 'utf8'))
     const domainSources = readdirSync(domainSrc).map(name => readFileSync(`${domainSrc}${name}`, 'utf8'))
-    expect(contractsSources.some(source => /dsh-risk-monitor-domain|\.\.\/domain\//.test(source))).toBe(false)
-    expect(domainSources.some(source => source.includes('@deepseek-ai/dsh-risk-monitor-contracts'))).toBe(true)
+    expect(contractsSources.some(source => source.includes('@deepseek-ai/dsh-risk-monitor-domain'))).toBe(true)
+    expect(domainSources.some(source => source.includes('@deepseek-ai/dsh-risk-monitor-contracts'))).toBe(false)
   })
 
   it('aligns every state-machine table with the SQLite CHECK constraints', () => {
@@ -145,7 +145,7 @@ describe('contract and domain integration', () => {
   })
 
   it('verifies the admin command fixture over its RFC 8785 signing bytes', () => {
-    const fixture = readJson('../../contracts/fixtures/admin-signature.json')
+    const fixture = readJson('../fixtures/admin-signature.json')
     const command = fixture.command as Record<string, unknown>
     const canonicalJson = fixture.canonicalJson as string
     const publicKeyPem = fixture.publicKeyPem as string

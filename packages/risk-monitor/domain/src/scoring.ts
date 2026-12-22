@@ -1,4 +1,4 @@
-import type { EvaluationStatus, ProposalType, Severity } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { DataQualityStatus, EvaluationStatus, ProposalType, Severity } from './enums.ts'
 
 /** Three-valued rule result (03 §5.2). */
 export type TriValue = 'TRUE' | 'FALSE' | 'UNKNOWN'
@@ -30,10 +30,10 @@ export function evaluateRuleOutcomes(outcomes: readonly TriValue[]): EvaluationS
  * `min(100, max(rule.score) + multiHitBonus * (n - 1))`. The same rule is
  * counted once per window/subject/riskType; callers deduplicate rule IDs.
  * @param hitRuleScores - scores of hit rules (1-100 each).
- * @param multiHitBonus - configured bonus per extra hit rule (0-20, default 10).
+ * @param multiHitBonus - configured bonus per extra hit rule (0-20).
  * @returns integer score 1-100, or null when no rule hit.
  */
-export function computeScore(hitRuleScores: readonly number[], multiHitBonus = 10): number | null {
+export function computeScore(hitRuleScores: readonly number[], multiHitBonus: number): number | null {
   if (hitRuleScores.length === 0) return null
   if (!Number.isInteger(multiHitBonus) || multiHitBonus < 0 || multiHitBonus > 20) {
     throw /* plain-error: contract guard on caller-supplied scoring config; callers validate config first. */ new RangeError('multiHitBonus must be an integer between 0 and 20')
@@ -57,7 +57,7 @@ export function computeScore(hitRuleScores: readonly number[], multiHitBonus = 1
  */
 export function scoreToSeverity(
   score: number,
-  bands: readonly { minScore: number; severity: Severity }[] = DEFAULT_SEVERITY_BANDS,
+  bands: readonly { minScore: number; severity: Severity }[],
 ): Severity {
   const sorted = [...bands].sort((left, right) => right.minScore - left.minScore)
   for (const band of sorted) {
@@ -100,7 +100,7 @@ export interface RecoveryStreakInput {
   consecutiveNoHitWindows: number
   requiredNoHitWindows: number
   evaluationStatus: EvaluationStatus
-  dataQualityStatus: string
+  dataQualityStatus: DataQualityStatus
 }
 
 /** Result of updating the recovery streak. */
@@ -113,12 +113,18 @@ export interface RecoveryStreakResult {
  * Update the consecutive NO_HIT window count (01 FR-RISK-006): only a NO_HIT
  * window with NORMAL data quality increments the streak; a HIT resets it;
  * INSUFFICIENT_DATA or non-NORMAL quality leaves it unchanged. Recovery is
- * reached when the streak reaches requiredNoHitWindows (default 2).
+ * reached when the streak reaches requiredNoHitWindows.
  * @param input - current streak and window evaluation.
  * @returns updated streak and whether recovery is satisfied.
  */
 export function updateRecoveryStreak(input: RecoveryStreakInput): RecoveryStreakResult {
-  const required = input.requiredNoHitWindows > 0 ? input.requiredNoHitWindows : 2
+  if (!Number.isInteger(input.requiredNoHitWindows) || input.requiredNoHitWindows < 1) {
+    throw /* plain-error: contract guard on caller-supplied recovery window count; callers validate config first. */ new RangeError('requiredNoHitWindows must be a positive integer')
+  }
+  if (!Number.isInteger(input.consecutiveNoHitWindows) || input.consecutiveNoHitWindows < 0) {
+    throw /* plain-error: contract guard on caller-supplied recovery streak; persisted streaks are validated before use. */ new RangeError('consecutiveNoHitWindows must be a non-negative integer')
+  }
+  const required = input.requiredNoHitWindows
   let next = input.consecutiveNoHitWindows
   if (input.evaluationStatus === 'NO_HIT' && input.dataQualityStatus === 'NORMAL') {
     next += 1

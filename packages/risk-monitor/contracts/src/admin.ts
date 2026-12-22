@@ -1,9 +1,9 @@
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
 import { z } from 'zod'
-import { ADMIN_OPERATION_TYPES, PROPOSAL_REVIEW_OUTCOMES } from './enums.ts'
-import { idSchema, isoDateTimeSchema, sha256HexSchema } from './common.ts'
+import { ADMIN_OPERATION_TYPES, PROPOSAL_REVIEW_OUTCOMES } from '@deepseek-ai/dsh-risk-monitor-domain'
+import { idSchema, isoDateTimeSchema, sha256HexSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { canonicalJsonBytes } from './idempotency.ts'
-import { adminCommandFileSchema } from './objects.ts'
+import { adminCommandFileSchema, adminCommandUnsignedSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /** Payload of `PROPOSAL_REVIEW_RECORD`. */
 export const proposalReviewRecordPayloadSchema = z.strictObject({
@@ -104,9 +104,12 @@ export function validateAdminCommandPayload(operationType: string, payload: unkn
  * @returns UTF-8 bytes to sign or verify.
  */
 export function adminSigningBytes(command: unknown): Uint8Array {
-  const parsed = adminCommandFileSchema.parse(command)
-  const { signature: _signature, ...unsigned } = parsed
-  return canonicalJsonBytes(unsigned)
+  if (typeof command !== 'object' || command === null || Array.isArray(command)) {
+    /* plain-error: signing input is untyped JSON; callers receive a TypeError for a non-object command. */
+    throw new TypeError('Admin command must be an object')
+  }
+  const { signature: _signature, ...unsigned } = command as Record<string, unknown>
+  return canonicalJsonBytes(adminCommandUnsignedSchema.parse(unsigned))
 }
 
 function resolvePrivateKey(privateKey: string | Uint8Array | KeyObject): KeyObject {

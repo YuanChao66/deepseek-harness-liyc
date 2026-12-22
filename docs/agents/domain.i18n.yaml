@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for domain.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/agents/domain.md
+/domain-docs:
+  en: 6afd92a21178dea3
+  zh: 02f28d57d0500f8a
+/domain-docs/layout:
+  en: da845f494c70c09c
+  zh: 334f5027500c0367
+/domain-docs/before-exploring-read-these:
+  en: cc0a80edda57ab5f
+  zh: 90a846a5a9ed4bd5
+/domain-docs/file-structure:
+  en: 0b9c8e7c3847b1e1
+  zh: 40802b0d32893083
+/domain-docs/use-the-glossary-s-vocabulary:
+  en: c45c655cae8b74e1
+  zh: 36c2e28f50d4f76b
+/domain-docs/flag-adr-conflicts:
+  en: 5164c6e959d533ec
+  zh: 8bb67300249edd22

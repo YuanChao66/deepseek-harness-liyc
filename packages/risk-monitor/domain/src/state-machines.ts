@@ -8,7 +8,8 @@ import type {
   RiskCycleStatus,
   Severity,
   TaskStatus,
-} from '@deepseek-ai/dsh-risk-monitor-contracts'
+} from './enums.ts'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 
 /** A single legal transition row. */
 export interface TransitionRow<State extends string, Event extends string> {
@@ -181,7 +182,6 @@ export type EventTransitionEvent = 'ACCEPT' | 'DEDUPLICATE' | 'REJECT' | 'QUARAN
 
 /** Event-status transition table frozen by 03 §4.2. */
 export const EVENT_TRANSITIONS: readonly TransitionRow<EventStatus, EventTransitionEvent>[] = [
-  { from: 'ACCEPTED', event: 'ACCEPT', to: 'ACCEPTED' },
   { from: 'ACCEPTED', event: 'SUPERSEDE', to: 'SUPERSEDED' },
   { from: 'QUARANTINED', event: 'ACCEPT', to: 'ACCEPTED' },
   { from: 'QUARANTINED', event: 'REJECT', to: 'REJECTED' },
@@ -299,6 +299,8 @@ export function taskStatusToCollectionStatus(status: TaskStatus): CollectionStat
     case 'QUEUED':
     case 'RUNNING':
       return null
+    default:
+      return assertNever(status)
   }
 }
 

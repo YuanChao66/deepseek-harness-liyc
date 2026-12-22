@@ -10,6 +10,7 @@ import {
   validateComponentMappingManifest,
   validateComponentMappingSet,
   validateProposalCatalog,
+  validateRuleSet,
   validateScoringConfig,
   validateSourceMappingManifest,
   type BusinessConfig,
@@ -76,7 +77,7 @@ const businessConfig: BusinessConfig = {
   schedule: {
     scheduleId: 'default',
     timezone: 'Asia/Shanghai',
-    rrule: 'FREQ=MINUTELY;INTERVAL=5',
+    trigger: { mode: 'rrule', rrule: 'FREQ=MINUTELY;INTERVAL=5' },
     window: '5m',
     missedWindowPolicy: 'MARK_MISSED',
     catchUpPolicy: 'LATEST_ONLY',
@@ -340,6 +341,35 @@ describe('business config', () => {
     const codes = validateBusinessConfig(broken).map(issue => issue.code)
     expect(codes).toContain('DUPLICATE_SOURCE_ID')
     expect(codes).toContain('UNKNOWN_QUERY_SOURCE')
+  })
+
+  it('defers operation registry checks to runtime rule loading', () => {
+    const withOperationRule: BusinessConfig = {
+      ...businessConfig,
+      ruleProfiles: [
+        {
+          ...businessConfig.ruleProfiles[0]!,
+          rules: [
+            {
+              ...businessConfig.ruleProfiles[0]!.rules[0]!,
+              when: {
+                kind: 'operationCombination',
+                operations: ['op-withdraw', 'op-transfer'],
+                mode: 'ALL',
+                window: '5m',
+                groupBy: ['SUBJECT'],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    expect(validateBusinessConfig(withOperationRule)).toEqual([])
+    const metricDefinitions = withOperationRule.metricProfiles.flatMap(profile => profile.metrics)
+    const rules = withOperationRule.ruleProfiles.flatMap(profile => profile.rules)
+    expect(
+      validateRuleSet(rules, { metricDefinitions, registeredOperations: ['op-transfer'] }).map(issue => issue.code),
+    ).toContain('UNKNOWN_OPERATION')
   })
 })
 

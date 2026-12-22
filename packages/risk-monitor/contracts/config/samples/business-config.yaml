@@ -3,7 +3,9 @@ schemaVersion: "1.0"
 schedule:
   scheduleId: sched-5m
   timezone: Asia/Shanghai
-  rrule: "FREQ=MINUTELY;INTERVAL=5"
+  trigger:
+    mode: rrule
+    rrule: "FREQ=MINUTELY;INTERVAL=5"
   window: 5m
   missedWindowPolicy: MARK_MISSED
   catchUpPolicy: LATEST_ONLY

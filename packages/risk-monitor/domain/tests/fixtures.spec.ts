@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import type { DataQualityStatus, EvaluationStatus, RuleAst } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { DataQualityStatus, EvaluationStatus, RuleAst } from '../src/index.ts'
 import {
+  DEFAULT_SEVERITY_BANDS,
   DELIVERY_TRANSITIONS,
   EVENT_LIFECYCLE_TRANSITIONS,
   EVENT_TRANSITIONS,
@@ -81,7 +82,7 @@ describe('risk-monitor domain fixtures', () => {
     const scores = (data.hitRules ?? []).map(rule => rule.score)
     const score = computeScore(scores, data.multiHitBonus ?? 10)
     expect(score).toBe(data.expectedScore)
-    expect(scoreToSeverity(score ?? 0)).toBe(data.expectedSeverity)
+    expect(scoreToSeverity(score ?? 0, DEFAULT_SEVERITY_BANDS)).toBe(data.expectedSeverity)
   })
 
   it('counts consecutive NO_HIT NORMAL windows and resets on HIT', () => {

@@ -122,3 +122,19 @@ export const configSnapshotIdSchema = idSchema.nullable()
 
 /** Schema for an audit reference. */
 export const auditRefSchema = idSchema
+
+/** Required fields shared by every persisted object (03 §4.1). */
+export const persistedCommonFields = {
+  schemaVersion: schemaVersionSchema,
+  createdAt: isoDateTimeSchema,
+  updatedAt: isoDateTimeSchema,
+  piiLevel: piiLevelSchema,
+  auditRef: idSchema,
+} as const
+
+/** Optional fields shared by every persisted object (03 §4.1). */
+export const persistedOptionalFields = {
+  configSnapshotId: configSnapshotIdSchema.optional(),
+  sourceVersions: sourceVersionsSchema.optional(),
+  dataQuality: dataQualitySchema.optional(),
+} as const

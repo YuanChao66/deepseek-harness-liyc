@@ -30,6 +30,8 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "@deepseek-ai/dsh-error": "workspace:*",
+    "@deepseek-ai/dsh-risk-monitor-domain": "workspace:*",
     "zod": "4.6.6"
   },
   "peerDependencies": {

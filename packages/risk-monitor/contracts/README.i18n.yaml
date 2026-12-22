@@ -9,8 +9,8 @@
   en: abb7b5d445dfeb0c
   zh: c3c0509fa06ec75f
 /deepseek-ai-dsh-risk-monitor-contracts/summary:
-  en: 5b850a0eec77520d
-  zh: ebb9d845f5237836
+  en: 54ae0130f4eafee3
+  zh: 6bdbf968564a7160
 /deepseek-ai-dsh-risk-monitor-contracts/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -20,9 +20,9 @@
 /deepseek-ai-dsh-risk-monitor-contracts/use-this-package/tool-protocol:
   en: 38ab47d6b4be5081
   zh: 703a6e7d952ce2af
-/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/events-and-domain-objects:
-  en: 104e23ff5d323b47
-  zh: 49008d52161ed7f7
+/deepseek-ai-dsh-risk-monitor-contracts/use-this-package/events:
+  en: 3ce23a3891277005
+  zh: ba9816d8797787ca
 /deepseek-ai-dsh-risk-monitor-contracts/use-this-package/idempotency:
   en: 7608049368ff04c6
   zh: 73e6b5fcbc180af5
@@ -39,14 +39,14 @@
   en: 894d7907f0a07c92
   zh: 1afed5de886f9897
 /deepseek-ai-dsh-risk-monitor-contracts/understand-the-implementation:
-  en: 307aebaad37c84f5
-  zh: e375c23e0e6b3751
+  en: 8bf06bb60e704b2a
+  zh: 0885de49a6bb5dc9
 /deepseek-ai-dsh-risk-monitor-contracts/further-exploration:
-  en: 1fc80b48f28b1b47
-  zh: 9e980668fe3f7556
+  en: 2b25c6a04b2ab7e6
+  zh: 96abe95c7a4587bc
 /deepseek-ai-dsh-risk-monitor-contracts/dev-note:
-  en: d383c5afb0866e63
-  zh: 199a1fc00d7418ea
+  en: da742cc654834e95
+  zh: 570eff8850bb0fd5
 /deepseek-ai-dsh-risk-monitor-contracts/known-limitations-and-deferred-work:
   en: 5d5b833d10c66a71
   zh: 2587f7d27d5d50ff

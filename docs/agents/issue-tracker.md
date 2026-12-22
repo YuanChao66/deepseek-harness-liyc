@@ -1,5 +1,7 @@
 # Issue tracker: GitHub
 
+English | [中文](issue-tracker.zh.md)
+
 Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
 
 ## Conventions

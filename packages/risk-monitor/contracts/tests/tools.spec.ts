@@ -10,11 +10,14 @@ import {
   calculateMetricsInputSchema,
   collectBusinessDataInputSchema,
   evaluateRiskRulesInputSchema,
+  generateRiskReportsInputSchema,
   getMonitorHealthInputSchema,
+  getMonitorHealthOutputSchema,
   manageActionProposalsInputSchema,
   queryApplicationLogsInputSchema,
   queryRisksInputSchema,
   queryTaskStatusInputSchema,
+  queryTaskStatusOutputSchema,
   toolEnvelopeSchema,
   isRetryableErrorCode,
   validateToolInput,
@@ -144,6 +147,7 @@ describe('tool inputs', () => {
         range: { start: NOW, end: LATER },
       }).success,
     ).toBe(true)
+    expect(collectBusinessDataInputSchema.safeParse({ sourceId: 'src-1', mode: 'BACKFILL' }).success).toBe(false)
     expect(validateToolInput('collect_business_data', { sourceId: 'src-1', mode: 'WINDOW' })).toEqual([])
   })
 
@@ -154,7 +158,7 @@ describe('tool inputs', () => {
       collect_application_logs: { logSourceId: 'log-1', mode: 'WINDOW' },
       calculate_metrics: {
         window: { start: NOW, end: LATER },
-        inputRefs: [{ refType: 'METRIC', refId: 'm-1' }],
+        inputRefs: ['ref-m-1'],
       },
       evaluate_risk_rules: {
         ruleProfileId: 'rp-1',
@@ -254,13 +258,19 @@ describe('tool inputs', () => {
     expect(
       manageActionProposalsInputSchema.safeParse({ operationType: 'APPEND_VERSION', proposalId: 'p-1', expectedVersion: 1 }).success,
     ).toBe(false)
+    expect(
+      manageActionProposalsInputSchema.safeParse({
+        operationType: 'CREATE_DRAFT',
+        draft: { ...draft, category: 'NETWORK', proposalType: 'ESCALATE' },
+      }).success,
+    ).toBe(false)
   })
 
   it('validates calculate_metrics input references and profile or metric keys', () => {
     expect(
       calculateMetricsInputSchema.safeParse({
         window: { start: NOW, end: LATER },
-        inputRefs: [{ refType: 'METRIC', refId: 'm-1' }],
+        inputRefs: ['ref-m-1'],
       }).success,
     ).toBe(false)
     expect(
@@ -274,7 +284,7 @@ describe('tool inputs', () => {
       calculateMetricsInputSchema.safeParse({
         metricKeys: ['cpu'],
         window: { start: NOW, end: LATER },
-        inputRefs: [{ refType: 'METRIC', refId: 'm-1' }],
+        inputRefs: ['ref-m-1'],
       }).success,
     ).toBe(true)
   })
@@ -311,12 +321,76 @@ describe('tool inputs', () => {
     expect(queryApplicationLogsInputSchema.safeParse({ logSourceId: 'log-1', keyword: 'a\nb' }).success).toBe(false)
     expect(queryApplicationLogsInputSchema.safeParse({ logSourceId: 'log-1', keyword: 'a'.repeat(257) }).success).toBe(false)
     expect(queryApplicationLogsInputSchema.safeParse({ logSourceId: 'log-1', keyword: 'path/to/file; rm -rf' }).success).toBe(true)
+    expect(
+      queryApplicationLogsInputSchema.safeParse({
+        logSourceId: 'log-1',
+        range: { start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:01Z' },
+      }).success,
+    ).toBe(false)
   })
 
   it('accepts health and task status queries', () => {
     expect(getMonitorHealthInputSchema.safeParse({}).success).toBe(true)
     expect(queryTaskStatusInputSchema.safeParse({ taskId: 't-1', taskType: 'CYCLE' }).success).toBe(true)
     expect(queryTaskStatusInputSchema.safeParse({ taskId: 't-1', taskType: 'NOPE' }).success).toBe(false)
+  })
+
+  it('validates health plugin and data source health objects', () => {
+    const base = {
+      health: 'DEGRADED',
+      plugin: { status: 'DEGRADED', version: '1.0.0', schedulerStatus: 'RUNNING', recoveryStatus: 'COMPLETE' },
+      dataSources: [{ sourceId: 'src-1', status: 'NORMAL', lastSuccessAt: NOW, error: null, latencyMs: 12 }],
+      coverage: { status: 'RULE_MISSING', components: [], sources: [], ruleProfiles: [] },
+      generatedAt: NOW,
+      reasons: ['rule missing'],
+    }
+    expect(getMonitorHealthOutputSchema.safeParse(base).success).toBe(true)
+    expect(getMonitorHealthOutputSchema.safeParse({ ...base, plugin: 'risk-monitor' }).success).toBe(false)
+  })
+
+  it('validates cycle status through query_task_status output', () => {
+    const base = {
+      taskId: 'cycle-1',
+      taskType: 'CYCLE',
+      taskStatus: 'RUNNING',
+      collectionStatus: null,
+      progress: 0,
+      cycleId: 'cycle-1',
+      windowStart: NOW,
+      windowEnd: LATER,
+      resultRef: null,
+      error: null,
+      configSnapshotId: 'cfg-1',
+      attempt: null,
+      deadlineAt: null,
+      cancelRequestedAt: null,
+      cancelReason: null,
+      createdAt: NOW,
+      startedAt: null,
+      finishedAt: null,
+    }
+    expect(queryTaskStatusOutputSchema.safeParse(base).success).toBe(true)
+    expect(queryTaskStatusOutputSchema.safeParse({ ...base, attempt: 1 }).success).toBe(false)
+    expect(
+      queryTaskStatusOutputSchema.safeParse({ ...base, taskType: 'COLLECTION', taskStatus: 'MISSED' }).success,
+    ).toBe(false)
+  })
+
+  it('validates report scope against report type', () => {
+    expect(
+      generateRiskReportsInputSchema.safeParse({
+        reportType: 'CYCLE_REPORT',
+        scope: { riskEventId: 're-1' },
+        format: 'JSON',
+      }).success,
+    ).toBe(false)
+    expect(
+      generateRiskReportsInputSchema.safeParse({
+        reportType: 'AD_HOC_REPORT',
+        scope: { timeRange: { start: NOW, end: LATER } },
+        format: 'MARKDOWN',
+      }).success,
+    ).toBe(true)
   })
 
   it('accepts async task acceptance output', () => {

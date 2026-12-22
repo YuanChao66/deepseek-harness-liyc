@@ -16,11 +16,11 @@ import {
   type ProposalCategory,
   type ProposalType,
   type Severity,
-} from './enums.ts'
-import { idSchema, isoDateTimeSchema, schemaVersionSchema, stringListSchema, windowSchema } from './common.ts'
-import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from './rules.ts'
-import { metricDefinitionSchema, ruleSchema } from './objects.ts'
-import type { RuleAst } from './rules.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
+import { idSchema, isoDateTimeSchema, schemaVersionSchema, stringListSchema, windowSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
+import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
+import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
+import type { RuleAst } from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /** A config validation issue. */
 export interface ConfigValidationIssue {
@@ -69,11 +69,35 @@ export const dshRuntimeConfigSchema = z.strictObject({
 /** DSH runtime config. */
 export type DshRuntimeConfig = z.infer<typeof dshRuntimeConfigSchema>
 
+/** Weekday token for weekly schedules. */
+export const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const
+
+/** Wall-clock time of day in the business timezone (HH:MM). */
+const timeOfDaySchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM')
+
+/**
+ * Schedule trigger from 01 FR-SCHED-002: every, daily, weekly, cron, or rrule.
+ * The selected `mode` fixes the remaining required fields.
+ */
+export const scheduleTriggerSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('every'), interval: durationSchema }),
+  z.strictObject({ mode: z.literal('daily'), time: timeOfDaySchema }),
+  z.strictObject({
+    mode: z.literal('weekly'),
+    days: z.array(z.enum(WEEKDAYS)).min(1),
+    time: timeOfDaySchema,
+  }),
+  z.strictObject({ mode: z.literal('cron'), expression: z.string().min(1) }),
+  z.strictObject({ mode: z.literal('rrule'), rrule: z.string().min(1) }),
+])
+/** Schedule trigger. */
+export type ScheduleTrigger = z.infer<typeof scheduleTriggerSchema>
+
 /** Business schedule entry (§7.2). */
 export const scheduleConfigSchema = z.strictObject({
   scheduleId: idSchema,
   timezone: z.string().min(1),
-  rrule: z.string().min(1),
+  trigger: scheduleTriggerSchema,
   window: durationSchema,
   missedWindowPolicy: z.enum(['MARK_MISSED', 'LATEST_ONLY', 'SKIP']).default('MARK_MISSED'),
   catchUpPolicy: z.enum(['LATEST_ONLY', 'NONE', 'ADMIN_ONLY']).default('LATEST_ONLY'),
@@ -124,7 +148,7 @@ export const metricProfileConfigSchema = z.strictObject({
   metricProfileId: idSchema,
   metrics: z
     .array(
-      metricDefinitionSchema.extend({
+      metricDefinitionConfigSchema.extend({
         baseline: metricBaselineConfigSchema.nullable().optional(),
       }),
     )
@@ -138,7 +162,7 @@ export const ruleProfileConfigSchema = z.strictObject({
   ruleProfileId: idSchema,
   version: schemaVersionSchema,
   status: z.enum(['DRAFT', 'ACTIVE', 'RETIRED']),
-  rules: z.array(ruleSchema).min(1),
+  rules: z.array(ruleConfigSchema).min(1),
   effectiveFrom: isoDateTimeSchema.nullable().optional(),
   effectiveTo: isoDateTimeSchema.nullable().optional(),
 })
@@ -272,9 +296,9 @@ export const businessConfigSchema = z.strictObject({
 export type BusinessConfig = z.infer<typeof businessConfigSchema>
 
 /**
- * Validate scoring config: bands must be sorted by descending minimum score,
- * start at 100 or below, and cover score 0 with the lowest band; severities
- * must follow INFO..CRITICAL order.
+ * Validate scoring config: bands must be sorted by strictly ascending minimum
+ * score, the first band must start at score 0, and severities must follow
+ * INFO..CRITICAL order.
  * @param scoring - scoring config.
  * @returns validation issues; empty when valid.
  */
@@ -339,7 +363,10 @@ export function validateProposalCatalog(catalog: readonly ProposalCatalogEntry[]
 /**
  * Validate cross-references inside a parsed business config: unique IDs,
  * source/target/template/mapping references, PII fields, metric and rule AST
- * validity, scoring, and proposal catalog.
+ * validity, scoring, and proposal catalog. Operation identifiers are not part
+ * of the business YAML; the runtime passes its registered operation set to
+ * `validateRuleSet` when it loads rules, so config loading accepts rules whose
+ * operation references are checked against the live registry.
  * @param config - parsed business config.
  * @returns validation issues; empty when valid.
  */
@@ -382,12 +409,12 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
         metricKey: metric.metricKey,
         version: metric.version,
         type: metric.type,
+        unit: metric.unit,
         aggregation: metric.aggregation,
         inputRefs: metric.inputRefs,
       })
     }
   }
-  const registeredOperations = [...new Set(config.metricProfiles.flatMap(profile => profile.metrics.map(metric => metric.metricKey)))]
   const ruleProfileIds = new Set<string>()
   for (const profile of config.ruleProfiles) {
     if (ruleProfileIds.has(profile.ruleProfileId)) {
@@ -396,7 +423,7 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     ruleProfileIds.add(profile.ruleProfileId)
     const ruleIssues = validateRuleSet(
       profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when as RuleAst })),
-      { metricDefinitions, registeredOperations },
+      { metricDefinitions },
     )
     for (const issue of ruleIssues) {
       issues.push({ code: issue.code, path: `ruleProfiles.${profile.ruleProfileId}.${issue.path}`, message: issue.message })

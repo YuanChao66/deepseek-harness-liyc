@@ -5,9 +5,14 @@
   "valid": true,
   "output": {
     "health": "DEGRADED",
-    "plugin": "risk-monitor",
+    "plugin": {
+      "status": "DEGRADED",
+      "version": "1.0.0",
+      "schedulerStatus": "RUNNING",
+      "recoveryStatus": "COMPLETE"
+    },
     "dataSources": [
-      { "sourceId": "src-mysql-tx", "status": "NORMAL", "lastSuccessAt": "2026-01-01T00:00:00Z", "reason": null }
+      { "sourceId": "src-mysql-tx", "status": "NORMAL", "lastSuccessAt": "2026-01-01T00:00:00Z", "error": null, "latencyMs": null }
     ],
     "coverage": {
       "status": "RULE_MISSING",

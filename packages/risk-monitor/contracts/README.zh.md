@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-contracts` 保存冻结的 risk-monitor 契约基线：十一个业务工具模式、统一工具信封、工具错误码与任务失败原因、五个事件 DTO、领域对象、幂等键规范、管理员命令载荷与签名、DSH 运行时与业务配置模式、映射清单，以及带迁移策略的 SQLite 模式 v1。它是一个只含 Zod 模式、校验函数与常量的纯库；不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-contracts` 保存冻结的 risk-monitor 契约基线：十一个业务工具模式、统一工具信封、五个事件 DTO、幂等键规范、管理员命令载荷与签名、DSH 运行时与业务配置模式、映射清单，以及带迁移策略的 SQLite 模式 v1。它从 `@deepseek-ai/dsh-risk-monitor-domain` 再导出领域对象、枚举、规则 DSL 与错误码。它是一个只含 Zod 模式、校验函数与常量的纯库；不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -30,9 +30,9 @@ kind: "package-reference"
 
 `TOOL_INPUT_SCHEMAS` 与 `TOOL_OUTPUT_SCHEMAS` 把十一个工具名映射到各自的输入与输出模式。`validateToolInput` 与 `validateToolOutput` 返回结构化问题列表（`{ path, message }[]`），不抛异常。统一信封是 `toolEnvelopeSchema`；错误码及其重试标记在 `TOOL_ERROR_CODES`，任务失败原因在 `TASK_FAILURE_REASONS`。
 
-### 事件与领域对象
+### 事件
 
-`events.ts` 定义五个事件载荷 DTO 与 `Event` 联合类型；`objects.ts` 定义领域对象（`Task`、`InspectionCycle`、`RiskEvent`、`RiskCycle`、`AttackEvent`、`AttackEventLink`、`Evidence`、`Proposal`、`ProposalReviewRecord`、`Report`、`ReportNarrative`、`Notification`、`Delivery`、`DeliveryAttempt`、`Outbox`、`Inbox`、`AdminCommand`、`AuditRecord`、`AdminNonce`、`ConfigSnapshot`，以及配套的指标、规则与评估对象）。
+`events.ts` 定义五个事件载荷 DTO 与 `Event` 联合类型。领域对象（`Task`、`InspectionCycle`、`RiskEvent`、`RiskCycle`、`AttackEvent`、`AttackEventLink`、`Evidence`、`Proposal`、`ProposalReviewRecord`、`Report`、`ReportNarrative`、`Notification`、`Delivery`、`DeliveryAttempt`、`Outbox`、`Inbox`、`AdminCommand`、`AuditRecord`、`AdminNonce`、`ConfigSnapshot`，以及配套的指标、规则与评估对象）位于 `@deepseek-ai/dsh-risk-monitor-domain`，由本包再导出。
 
 ### 幂等
 
@@ -64,12 +64,7 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| `src/common.ts` | 共享原语：id、时刻、十进制字符串、窗口、数据质量、采集状态、源引用、实体范围 |
-| `src/enums.ts` | 每个对象、状态与查询词汇的封闭枚举值列表 |
-| `src/errors.ts` | 带重试标记的工具错误码与任务失败原因 |
 | `src/events.ts` | 五个事件载荷 DTO 与 `Event` 判别联合 |
-| `src/rules.ts` | 规则 DSL AST 模式、字面量与时长原语、规则集校验 |
-| `src/objects.ts` | 领域对象、状态枚举与类别到提案类型的映射 |
 | `src/idempotency.ts` | 规范 JSON、前像构造、SHA-256 哈希、重放与冲突判定 |
 | `src/admin.ts` | 管理员载荷模式、签名字节、Ed25519 签发与校验、时钟偏移与 nonce 检查 |
 | `src/config.ts` | 运行时与业务配置模式、映射清单、跨字段校验函数 |
@@ -86,7 +81,7 @@ kind: "package-reference"
 <a id="further-exploration"></a>
 ## 进一步探索
 
-- [领域包](../domain/README.zh.md) — 状态机转移表、规则求值、评分与恢复连续窗口。
+- [领域包](../domain/README.zh.md) — 领域对象、枚举、规则 DSL、状态机转移表、规则求值、评分与恢复连续窗口。
 - [包组地图](../README.zh.md) — risk-monitor 包组及其包职责。
 - [包组总览](../../README.zh.md) — 仓库的包组与发布分类。
 
@@ -98,7 +93,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文——点击展开</summary>
 
-契约基线依据 risk-monitor 需求 01 V1.10、02 V1.4 与 03 V1.3 冻结。变更模式、枚举、错误码或幂等字段顺序需要提升 `CONTRACT_SCHEMA_VERSION` 或受影响对象版本，并更新所有消费方与 fixture。
+契约基线依据 risk-monitor 需求 01 V1.10、02 V1.4 与 03 V1.3 冻结。变更模式、枚举、错误码或幂等字段顺序需要提升受影响对象的 `schemaVersion`，并更新所有消费方与 fixture。
 
 </details>
 

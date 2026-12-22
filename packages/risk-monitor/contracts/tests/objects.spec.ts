@@ -28,6 +28,14 @@ const LATER = '2026-01-01T01:00:00.000Z'
 
 const quality = { status: 'NORMAL', missingFields: [], reasons: [], sampledAt: NOW } satisfies DataQuality
 
+const common = {
+  schemaVersion: CONTRACT_SCHEMA_VERSION,
+  createdAt: NOW,
+  updatedAt: NOW,
+  piiLevel: 'NONE' as const,
+  auditRef: 'audit-1',
+}
+
 const transactionPayload = {
   transactionId: 'tx-1',
   customerId: 'cust-1',
@@ -41,6 +49,7 @@ const transactionPayload = {
 } satisfies Omit<TransactionEvent, 'sourceReference'>
 
 const transactionEvent: RiskMonitorEvent = {
+  ...common,
   eventId: 'ev-1',
   schemaVersion: CONTRACT_SCHEMA_VERSION,
   sourceId: 'src-1',
@@ -126,14 +135,15 @@ describe('event DTOs', () => {
   })
 
   it('validates event lifecycle records', () => {
-    expect(eventLifecycleSchema.safeParse({ eventId: 'ev-1', status: 'RECEIVED', attempt: 0 }).success).toBe(true)
-    expect(eventLifecycleSchema.safeParse({ eventId: 'ev-1', status: 'BOGUS', attempt: 0 }).success).toBe(false)
+    expect(eventLifecycleSchema.safeParse({ ...common, eventId: 'ev-1', status: 'RECEIVED', attempt: 0 }).success).toBe(true)
+    expect(eventLifecycleSchema.safeParse({ ...common, eventId: 'ev-1', status: 'BOGUS', attempt: 0 }).success).toBe(false)
   })
 })
 
 describe('domain objects', () => {
   it('requires exactly one of cycleId or triggerId on a task', () => {
     const base = {
+      ...common,
       taskId: 't-1',
       taskType: 'COLLECTION',
       status: 'QUEUED',
@@ -156,6 +166,7 @@ describe('domain objects', () => {
   it('validates inspection cycles, risk events and risk cycles', () => {
     expect(
       inspectionCycleSchema.safeParse({
+        ...common,
         cycleId: 'c-1',
         scheduleId: 's-1',
         windowStart: NOW,
@@ -174,6 +185,7 @@ describe('domain objects', () => {
 
     expect(
       riskEventSchema.safeParse({
+        ...common,
         riskEventId: 're-1',
         subjectType: 'ACCOUNT',
         subjectId: 'acct-1',
@@ -190,6 +202,7 @@ describe('domain objects', () => {
 
     expect(
       riskCycleSchema.safeParse({
+        ...common,
         riskCycleId: 'rc-1',
         riskEventId: 're-1',
         windowStart: NOW,
@@ -205,6 +218,7 @@ describe('domain objects', () => {
     ).toBe(true)
     expect(
       riskCycleSchema.safeParse({
+        ...common,
         riskCycleId: 'rc-1',
         riskEventId: 're-1',
         windowStart: NOW,
@@ -221,6 +235,7 @@ describe('domain objects', () => {
   it('validates attack links and evidence', () => {
     expect(
       attackEventLinkSchema.safeParse({
+        ...common,
         linkId: 'l-1',
         attackEventId: 'ae-1',
         riskEventId: 're-1',
@@ -232,6 +247,7 @@ describe('domain objects', () => {
     ).toBe(true)
     expect(
       attackEventLinkSchema.safeParse({
+        ...common,
         linkId: 'l-1',
         attackEventId: 'ae-1',
         riskEventId: 're-1',
@@ -244,6 +260,7 @@ describe('domain objects', () => {
 
     expect(
       evidenceSchema.safeParse({
+        ...common,
         evidenceId: 'evd-1',
         riskEventId: 're-1',
         riskCycleId: 'rc-1',
@@ -271,6 +288,7 @@ describe('domain objects', () => {
 
   it('validates proposals, review records, and narratives', () => {
     const proposal = {
+      ...common,
       proposalId: 'p-1',
       riskEventId: 're-1',
       riskCycleId: 'rc-1',
@@ -292,6 +310,7 @@ describe('domain objects', () => {
     expect(proposalSchema.safeParse({ ...proposal, status: 'APPROVED' }).success).toBe(false)
     expect(
       proposalReviewRecordSchema.safeParse({
+        ...common,
         reviewId: 'rev-1',
         proposalId: 'p-1',
         proposalVersion: 1,
@@ -303,6 +322,7 @@ describe('domain objects', () => {
     ).toBe(true)
     expect(
       reportNarrativeSchema.safeParse({
+        ...common,
         narrativeId: 'n-1',
         reportId: 'rep-1',
         narrativeVersion: 1,
@@ -319,6 +339,7 @@ describe('domain objects', () => {
 
   it('validates admin command and result envelopes', () => {
     const command = {
+      ...common,
       commandId: 'cmd-1',
       schemaVersion: '1.0',
       operationType: 'RISK_CYCLE_CLOSE',

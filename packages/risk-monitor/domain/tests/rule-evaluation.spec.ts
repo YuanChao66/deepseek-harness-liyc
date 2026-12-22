@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { RuleAst } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { RuleAst } from '../src/index.ts'
 import { evaluateRuleAst, type MetricObservation, type RuleEvaluationContext } from '../src/index.ts'
 
 function context(metrics: Record<string, MetricObservation>, overrides: Partial<RuleEvaluationContext> = {}): RuleEvaluationContext {

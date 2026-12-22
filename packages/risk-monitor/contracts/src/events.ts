@@ -10,17 +10,19 @@ import {
   SOURCE_TYPES,
   TRANSACTION_STATUSES,
   TRANSACTION_TYPES,
-} from './enums.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
   dataQualitySchema,
   decimalStringSchema,
   idSchema,
   isoDateTimeSchema,
+  persistedCommonFields,
+  persistedOptionalFields,
   schemaVersionSchema,
   sha256HexSchema,
   sourceReferenceSchema,
   windowSchema,
-} from './common.ts'
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /** Schema for a transaction event payload (standalone DTO). */
 export const transactionEventSchema = z.strictObject({
@@ -137,6 +139,8 @@ const systemMetricSamplePayloadSchema = systemMetricSampleSchema.omit({ sourceRe
 const applicationLogEventPayloadSchema = applicationLogEventSchema.omit({ sourceReference: true })
 
 const eventBaseFields = {
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   eventId: idSchema,
   schemaVersion: schemaVersionSchema,
   sourceId: idSchema,
@@ -212,6 +216,8 @@ export type RiskMonitorEvent = z.infer<typeof eventSchema>
 
 /** Schema for an event lifecycle record. */
 export const eventLifecycleSchema = z.strictObject({
+  ...persistedCommonFields,
+  ...persistedOptionalFields,
   eventId: idSchema,
   status: z.enum(EVENT_LIFECYCLE_STATUSES),
   reason: z.string().min(1).nullable().optional(),

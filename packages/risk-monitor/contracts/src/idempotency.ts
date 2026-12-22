@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { sha256HexSchema } from './common.ts'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { sha256HexSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /**
  * Idempotency key kinds frozen by 03 §2.4.
@@ -42,8 +43,10 @@ export const IDEMPOTENCY_FIELD_ORDER: Record<IdempotencyKind, readonly string[]>
 }
 
 /** Error thrown when idempotency key input cannot be canonicalized. */
-export class IdempotencyKeyInputError extends /* plain-error: library input guard thrown to callers; not a tool failure code. */ Error {
-  override readonly name = 'IdempotencyKeyInputError'
+export class IdempotencyKeyInputError extends HarnessError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, 'IDEMPOTENCY_KEY_INPUT', options)
+  }
 }
 
 /** JSON value accepted by the RFC 8785 canonicalizer. */
@@ -168,7 +171,13 @@ export function resolveIdempotency(existing: IdempotencyRecord | undefined, inco
   if (!existing) return { kind: 'NEW' }
   if (existing.hash !== incomingHash) return { kind: 'IDEMPOTENCY_CONFLICT' }
   if (existing.state === 'IN_PROGRESS') {
-    return { kind: 'IN_PROGRESS', taskId: existing.taskId ?? '', status: existing.status ?? 'IN_PROGRESS' }
+    if (existing.taskId === undefined || existing.status === undefined) {
+      throw new IdempotencyKeyInputError('IN_PROGRESS idempotency record requires taskId and status')
+    }
+    return { kind: 'IN_PROGRESS', taskId: existing.taskId, status: existing.status }
   }
-  return { kind: 'REPLAY', resultRef: existing.resultRef ?? '' }
+  if (existing.resultRef === undefined) {
+    throw new IdempotencyKeyInputError('COMPLETED idempotency record requires resultRef')
+  }
+  return { kind: 'REPLAY', resultRef: existing.resultRef }
 }

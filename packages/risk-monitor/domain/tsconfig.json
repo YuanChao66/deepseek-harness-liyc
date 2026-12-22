@@ -10,6 +10,6 @@
   "references": [
     { "path": "../../../vendor/cosmokit" },
     { "path": "../../../vendor/cordis" },
-    { "path": "../contracts" }
+    { "path": "../../util/values" }
   ]
 }

@@ -21,18 +21,18 @@ describe('rule outcome aggregation', () => {
 
 describe('scoring', () => {
   it('computes max hit score plus multi-hit bonus capped at 100', () => {
-    expect(computeScore([])).toBeNull()
-    expect(computeScore([40])).toBe(40)
-    expect(computeScore([40, 50, 30])).toBe(70)
-    expect(computeScore([95, 90])).toBe(100)
+    expect(computeScore([], 10)).toBeNull()
+    expect(computeScore([40], 10)).toBe(40)
+    expect(computeScore([40, 50, 30], 10)).toBe(70)
+    expect(computeScore([95, 90], 10)).toBe(100)
     expect(computeScore([40, 50], 0)).toBe(50)
     expect(computeScore([40, 50], 20)).toBe(70)
   })
 
   it('rejects out-of-range scores and bonuses', () => {
-    expect(() => computeScore([0])).toThrow(RangeError)
-    expect(() => computeScore([101])).toThrow(RangeError)
-    expect(() => computeScore([40.5])).toThrow(RangeError)
+    expect(() => computeScore([0], 10)).toThrow(RangeError)
+    expect(() => computeScore([101], 10)).toThrow(RangeError)
+    expect(() => computeScore([40.5], 10)).toThrow(RangeError)
     expect(() => computeScore([40, 50], 21)).toThrow(RangeError)
     expect(() => computeScore([40, 50], -1)).toThrow(RangeError)
     expect(() => computeScore([40, 50], 1.5)).toThrow(RangeError)
@@ -40,16 +40,16 @@ describe('scoring', () => {
 
   it('maps scores to the default severity bands', () => {
     expect(DEFAULT_SEVERITY_BANDS.map(band => band.minScore)).toEqual([0, 20, 40, 60, 80])
-    expect(scoreToSeverity(0)).toBe('INFO')
-    expect(scoreToSeverity(19)).toBe('INFO')
-    expect(scoreToSeverity(20)).toBe('LOW')
-    expect(scoreToSeverity(39)).toBe('LOW')
-    expect(scoreToSeverity(40)).toBe('MEDIUM')
-    expect(scoreToSeverity(59)).toBe('MEDIUM')
-    expect(scoreToSeverity(60)).toBe('HIGH')
-    expect(scoreToSeverity(79)).toBe('HIGH')
-    expect(scoreToSeverity(80)).toBe('CRITICAL')
-    expect(scoreToSeverity(100)).toBe('CRITICAL')
+    expect(scoreToSeverity(0, DEFAULT_SEVERITY_BANDS)).toBe('INFO')
+    expect(scoreToSeverity(19, DEFAULT_SEVERITY_BANDS)).toBe('INFO')
+    expect(scoreToSeverity(20, DEFAULT_SEVERITY_BANDS)).toBe('LOW')
+    expect(scoreToSeverity(39, DEFAULT_SEVERITY_BANDS)).toBe('LOW')
+    expect(scoreToSeverity(40, DEFAULT_SEVERITY_BANDS)).toBe('MEDIUM')
+    expect(scoreToSeverity(59, DEFAULT_SEVERITY_BANDS)).toBe('MEDIUM')
+    expect(scoreToSeverity(60, DEFAULT_SEVERITY_BANDS)).toBe('HIGH')
+    expect(scoreToSeverity(79, DEFAULT_SEVERITY_BANDS)).toBe('HIGH')
+    expect(scoreToSeverity(80, DEFAULT_SEVERITY_BANDS)).toBe('CRITICAL')
+    expect(scoreToSeverity(100, DEFAULT_SEVERITY_BANDS)).toBe('CRITICAL')
   })
 
   it('maps scores with custom bands in ascending order', () => {

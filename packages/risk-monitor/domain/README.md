@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-domain` implements the deterministic risk-monitor domain logic over the frozen contracts: the state-machine transition tables and their lookup helpers, three-valued rule evaluation over the rule DSL AST, score and severity computation, proposal selection, and recovery-streak tracking. It is a pure library of functions and constants; it performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-domain` implements the deterministic risk-monitor domain layer: the domain objects, enums, error codes, and rule DSL schemas, the state-machine transition tables and their lookup helpers, three-valued rule evaluation over the rule DSL AST, score and severity computation, proposal selection, and recovery-streak tracking. It is a pure library of Zod schemas, functions, and constants; it performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -36,7 +36,7 @@ Every transition and evaluation is a pure function. Callers read state from thei
 
 ### Scoring and recovery
 
-`computeScore(hitRuleScores, multiHitBonus)` returns `min(100, max(score) + bonus * (count - 1))`, or `null` for no hit. `scoreToSeverity(score, bands)` maps a score to a severity, defaulting to the frozen bands. `selectProposalRule(hitRules)` picks the highest-priority hit rule with a proposal type, breaking ties by ascending rule id. `updateRecoveryStreak` advances or resets the consecutive no-hit streak and reports whether the cycle recovered.
+`computeScore(hitRuleScores, multiHitBonus)` returns `min(100, max(score) + bonus * (count - 1))`, or `null` for no hit. `scoreToSeverity(score, bands)` maps a score to a severity using the supplied bands (`DEFAULT_SEVERITY_BANDS` holds the frozen bands). `selectProposalRule(hitRules)` picks the highest-priority hit rule with a proposal type, breaking ties by ascending rule id. `updateRecoveryStreak` advances or resets the consecutive no-hit streak and reports whether the cycle recovered.
 
 -----
 
@@ -48,6 +48,11 @@ Every transition and evaluation is a pure function. Callers read state from thei
 
 | File | Responsibility |
 |---|---|
+| `src/common.ts` | Shared primitives: ids, instants, decimal strings, windows, data quality, collection status, source references, entity scopes |
+| `src/enums.ts` | Closed enum value lists for every object, state, and query vocabulary |
+| `src/errors.ts` | Tool error codes with retry flags and task failure reasons |
+| `src/rules.ts` | Rule DSL AST schemas, literal and duration primitives, rule-set validation |
+| `src/objects.ts` | Domain objects, state enums, and category-to-proposal-type mapping |
 | `src/state-machines.ts` | Transition row type, lookup helpers, all transition tables, AttackEvent derivation, task-to-collection mapping |
 | `src/scoring.ts` | Three-valued result type, severity bands, score and severity computation, proposal selection, recovery streak |
 | `src/rule-evaluation.ts` | Metric observation and evaluation context, AST evaluation over the rule DSL |
@@ -62,7 +67,7 @@ Transition tables are data, not branching code, so the contract table and its im
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Contracts package](../contracts/README.md) — schemas, enums, rule DSL AST, and error codes the domain consumes.
+- [Contracts package](../contracts/README.md) — tool schemas, event DTOs, admin commands, configuration schemas, and SQLite schema.
 - [Package group map](../README.md) — the risk-monitor group and its package roles.
 - [Package group overview](../../README.md) — the repository's package groups and release classification.
 
@@ -74,7 +79,7 @@ Transition tables are data, not branching code, so the contract table and its im
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The domain package depends only on the contracts package. Changing a transition or evaluation rule requires updating the matching contract fixture and the domain tests in the same change.
+The domain package depends on `@deepseek-ai/dsh-util-values` for `assertNever`; the contracts package depends on the domain package and re-exports it. Changing a transition or evaluation rule requires updating the matching contract fixture and the domain tests in the same change.
 
 </details>
 
