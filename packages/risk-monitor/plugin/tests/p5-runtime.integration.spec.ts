@@ -254,11 +254,11 @@ describe('risk-monitor P5 runtime integration', () => {
         objectRefs: [{ type: 'admin_command', id: 'cmd-audit-1' }],
         resultStatus: 'REJECTED',
         traceId: 'cmd-audit-1',
-        requestId: 'cmd-audit-1',
         configSnapshotId,
         piiLevel: 'NONE',
         afterState: { result: 'REJECTED', code: 'VALIDATION_ERROR' },
       })
+      expect(adminAudit[0]?.requestId).toBe(`cmd-audit-1:rejected:${adminAudit[0]?.auditId}`)
       expect(adminAudit[0]?.beforeState).toMatchObject({ configSnapshotId, version: 1, status: 'ACTIVE' })
 
       const systemAudit = await persistence!.queryAuditRecords({ actorType: 'SYSTEM' })

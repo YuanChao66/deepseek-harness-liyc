@@ -14,6 +14,8 @@ import {
   type Inbox,
   type InspectionCycle,
   type Outbox,
+  type Proposal,
+  type ProposalReviewRecord,
   type RiskCycle,
   type RiskEvent,
   type Task,
@@ -127,6 +129,8 @@ export interface PersistenceWriteTransaction {
   getRiskCycle(riskCycleId: string): RiskCycle | null
   /** Insert or update a risk cycle. */
   putRiskCycle(riskCycle: RiskCycle): void
+  /** Read the stored row version of a risk cycle, or null when absent. */
+  getRiskCycleVersion(riskCycleId: string): number | null
   /** Insert a risk-cycle transition. */
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void
   /** Append an evidence version. */
@@ -149,10 +153,22 @@ export interface PersistenceWriteTransaction {
   getTask(taskId: string): Task | null
   /** Insert or update a task. */
   putTask(task: Task): void
+  /** Delete any lease row held for a task. */
+  deleteTaskLease(taskId: string): void
   /** Read an inspection cycle inside the transaction. */
   getInspectionCycle(cycleId: string): InspectionCycle | null
   /** Insert or update an inspection cycle. */
   putInspectionCycle(cycle: InspectionCycle): void
+  /** Read an inspection cycle by idempotency key hash inside the transaction. */
+  getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): InspectionCycle | null
+  /** Read a proposal inside the transaction. */
+  getProposal(proposalId: string): Proposal | null
+  /** Insert or update a proposal. */
+  putProposal(proposal: Proposal): void
+  /** Append a proposal review record. */
+  insertProposalReview(review: ProposalReviewRecord): void
+  /** List review records for a proposal in recording order. */
+  listProposalReviews(proposalId: string): ProposalReviewRecord[]
 }
 
 /** Read-only snapshot view pinned to a consistent SQLite read transaction. */
@@ -324,6 +340,8 @@ export interface PersistencePort extends StoragePort {
   getRiskEvent(riskEventId: string): Promise<RiskEvent | null>
   /** Read a risk cycle. */
   getRiskCycle(riskCycleId: string): Promise<RiskCycle | null>
+  /** Read the stored row version of a risk cycle. */
+  getRiskCycleVersion(riskCycleId: string): Promise<number | null>
   /** List evidence for a risk event, optionally narrowed to a cycle. */
   listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]>
   /** List transitions for a risk cycle in occurrence order. */
@@ -332,6 +350,10 @@ export interface PersistencePort extends StoragePort {
   getTask(taskId: string): Promise<Task | null>
   /** Insert or update a task. */
   putTask(task: Task): Promise<void>
+  /** Read a proposal. */
+  getProposal(proposalId: string): Promise<Proposal | null>
+  /** List review records for a proposal in recording order. */
+  listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]>
   /** Read an inspection cycle. */
   getInspectionCycle(cycleId: string): Promise<InspectionCycle | null>
   /** Insert or update an inspection cycle. */

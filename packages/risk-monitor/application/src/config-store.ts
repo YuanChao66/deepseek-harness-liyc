@@ -103,7 +103,12 @@ export interface ConfigStorePort {
    */
   getAdminCommand(commandId: string): Promise<AdminCommand | null>
   /**
-   * Read a persisted administrator nonce.
+   * List every persisted administrator command in creation order.
+   * @returns all administrator commands.
+   */
+  listAdminCommands(): Promise<AdminCommand[]>
+  /**
+  * Read a persisted administrator nonce.
    * @param operator - command operator.
    * @param nonce - command nonce.
    * @returns the nonce row or null.
@@ -115,6 +120,24 @@ export interface ConfigStorePort {
    * @returns the stored command.
    */
   saveAdminCommand(command: AdminCommand): Promise<AdminCommand>
+  /**
+   * Atomically persist a rejected administrator command and its rejection audit.
+   * Existing command rows are never overwritten; the audit record is still appended.
+   * @param command - rejected command row to insert when absent.
+   * @param audit - rejection audit record written in the same transaction.
+   * @returns stored command and whether this call inserted it.
+   */
+  recordRejectedAdminCommand(
+    command: AdminCommand,
+    audit: AuditRecord,
+  ): Promise<{ readonly stored: AdminCommand; readonly inserted: boolean }>
+  /**
+   * Atomically finalize an interrupted administrator command and append its recovery audit.
+   * @param update - terminal state update.
+   * @param audit - recovery audit record written in the same transaction.
+   * @returns finalized command.
+   */
+  recoverAdminCommand(update: AdminCommandFinalize, audit: AuditRecord): Promise<AdminCommand>
   /**
    * Atomically claim a command id and its nonce; existing command ids are returned unchanged.
    * @param command - PROCESSING command row.
@@ -223,6 +246,11 @@ export class InMemoryConfigStore implements ConfigStorePort {
     return found === undefined ? null : clone(found)
   }
 
+  /** @returns every stored administrator command in insertion order. */
+  async listAdminCommands(): Promise<AdminCommand[]> {
+    return [...this.commands.values()].map(clone)
+  }
+
   /** @param operator - operator id. @param nonce - nonce. @returns nonce row or null. */
   async getAdminNonce(operator: string, nonce: string): Promise<AdminNonce | null> {
     const found = this.nonces.get(`${operator}\u0000${nonce}`)
@@ -235,6 +263,45 @@ export class InMemoryConfigStore implements ConfigStorePort {
     if (existing !== undefined) return clone(existing)
     const stored = adminCommandSchema.parse(command)
     this.commands.set(stored.commandId, clone(stored))
+    return clone(stored)
+  }
+
+  /**
+   * Persist a rejected command and its audit atomically; existing command rows are kept.
+   * @param command - rejected command row.
+   * @param audit - rejection audit record.
+   * @returns stored command and whether this call inserted it.
+   */
+  async recordRejectedAdminCommand(
+    command: AdminCommand,
+    audit: AuditRecord,
+  ): Promise<{ readonly stored: AdminCommand; readonly inserted: boolean }> {
+    const existing = this.commands.get(command.commandId)
+    this.audits.push(clone(audit))
+    if (existing !== undefined) return { stored: clone(existing), inserted: false }
+    const stored = adminCommandSchema.parse(command)
+    this.commands.set(stored.commandId, clone(stored))
+    return { stored: clone(stored), inserted: true }
+  }
+
+  /**
+   * Finalize an interrupted command and append its recovery audit atomically.
+   * @param update - terminal state update.
+   * @param audit - recovery audit record.
+   * @returns finalized command.
+   */
+  async recoverAdminCommand(update: AdminCommandFinalize, audit: AuditRecord): Promise<AdminCommand> {
+    const existing = this.commands.get(update.commandId)
+    if (existing === undefined) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+    const stored = adminCommandSchema.parse({
+      ...existing,
+      status: update.status,
+      result: update.result,
+      error: update.error,
+      completedAt: update.completedAt,
+    })
+    this.commands.set(stored.commandId, clone(stored))
+    this.audits.push(clone(audit))
     return clone(stored)
   }
 

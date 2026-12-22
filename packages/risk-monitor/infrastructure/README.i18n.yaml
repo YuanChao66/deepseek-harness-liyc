@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/infrastructure/README.md
 /:
-  en: 75bc9533efecf933
-  zh: a818c560daf768d9
+  en: 9fd4a0c218114243
+  zh: bf4512f76911e49b
 /deepseek-ai-dsh-risk-monitor-infrastructure:
   en: bd69f920ea3c637f
   zh: 7d07bd18083c9ab0
 /deepseek-ai-dsh-risk-monitor-infrastructure/summary:
-  en: 077a45cd94b6aaa1
-  zh: 9a6862d0e75ce911
+  en: 5c4cd18cb21b531b
+  zh: 7804f8762added40
 /deepseek-ai-dsh-risk-monitor-infrastructure/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -24,14 +24,14 @@
   en: d4ce100e98c04270
   zh: 9aa8a1a35a3e3537
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/sqlite-persistence:
-  en: 04a802678cf327e5
-  zh: f96323ed952352a8
+  en: 07be630c1e09fd8c
+  zh: e10c72e5eee2ed27
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/export-and-recovery-drill:
   en: 475dca0e13a4060c
   zh: f173a9aae0ddb7d7
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/scheduler-administrator-and-system-adapters:
-  en: 139f076e21c91752
-  zh: 0263fc87777d95dc
+  en: 697aba524e240748
+  zh: 7747b2a95d61125d
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/structured-jsonl-logs:
   en: 1436bd48f4c1c26c
   zh: a21b7a57d94fd77d
@@ -42,14 +42,14 @@
   en: b44d2d498ab4e69f
   zh: cc341fcc1a8f9c41
 /deepseek-ai-dsh-risk-monitor-infrastructure/understand-the-implementation:
-  en: 3b549542efe9c93d
-  zh: b0d905a3319e78da
+  en: 739e786bccdd78c8
+  zh: b34e6e2cf28503d9
 /deepseek-ai-dsh-risk-monitor-infrastructure/further-exploration:
   en: 4a245876db397542
   zh: a19cf04f61fc7797
 /deepseek-ai-dsh-risk-monitor-infrastructure/dev-note:
-  en: 3a4f1df6bd8c9555
-  zh: fa044960aa87723c
+  en: 58951a764e9fd179
+  zh: 5b41d5e838aca828
 /deepseek-ai-dsh-risk-monitor-infrastructure/known-limitations-and-deferred-work:
-  en: 4bdec6f260199be0
-  zh: 19cb3f327539dd3b
+  en: 41eacd03699b0571
+  zh: b74189f2c886203f

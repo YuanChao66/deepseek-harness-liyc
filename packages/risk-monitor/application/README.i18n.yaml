@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/application/README.md
 /:
-  en: e31edf1e7a153954
-  zh: f0704cd2c41469a1
+  en: 7cbfec6aa5ef7ebc
+  zh: 79fe876bdbb7edf4
 /deepseek-ai-dsh-risk-monitor-application:
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: 2e99669e23f152ab
-  zh: 9512e4b18ba7072b
+  en: d986c0f1eaec73c5
+  zh: b4a54f9ff9e0845e
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -21,8 +21,8 @@
   en: 66041ef5aba40598
   zh: 5d29c8703caf0485
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/ports:
-  en: dabda8912ce254c3
-  zh: 69246207902b547f
+  en: edae6586e43b27b2
+  zh: 8a681887b1ae1b37
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/persistence-transaction-coordinator:
   en: 2c1ce82c2576e604
   zh: 911130295d271d1d
@@ -30,8 +30,8 @@
   en: 9ff8561e669d556b
   zh: d119204a7c40c578
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/administrator-commands:
-  en: 6ede69e8512ab3d7
-  zh: ba63ff01a1b0691b
+  en: 3777cf3eae886d79
+  zh: 5745d3d0603fed53
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/inspection-cycle-snapshot-binding:
   en: 74a3944137364846
   zh: c279be0752de41f3
@@ -42,14 +42,14 @@
   en: ce2c84d03078553d
   zh: 5378229e061e3b16
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 62aff2c6cf34bbc3
-  zh: 130c08c1f13f92e9
+  en: cf46a1acd316bf48
+  zh: 52f9573104ba23cd
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
 /deepseek-ai-dsh-risk-monitor-application/dev-note:
-  en: 4ee06c11d1d0e410
-  zh: c180900432f168a1
+  en: 02187fa5c32e98d1
+  zh: 14b29ddcadf336c4
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: daf1a2fab332c411
-  zh: cb048b4ced8eb27d
+  en: 971a0657ad4b2560
+  zh: e2051e1f7b977e71

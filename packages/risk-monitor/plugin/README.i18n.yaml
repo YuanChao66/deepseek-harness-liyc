@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/plugin/README.md
 /:
-  en: db77e8c1cf52af4e
-  zh: 6b19b36850325ce3
+  en: 1eeb850f74d77453
+  zh: 79495bfd7fd98059
 /deepseek-ai-dsh-risk-monitor-plugin:
   en: 2fca4f63e5fec805
   zh: 6d67c56c15c7b62f
 /deepseek-ai-dsh-risk-monitor-plugin/summary:
-  en: 38b75a62709de442
-  zh: 5d74177e71142ef0
+  en: 91feac2df8a0a2c8
+  zh: 1c3dfc7105f8e1b1
 /deepseek-ai-dsh-risk-monitor-plugin/table-of-contents:
   en: 07f3642294ee905d
   zh: 7b63a592fc032c27
@@ -24,8 +24,8 @@
   en: 1fbbf22bbe0ebd06
   zh: 80ae3c03f311b3a1
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/configuration-snapshots-and-administrator-commands:
-  en: 7cb9346cef63604d
-  zh: f7f0b7a7ce0fe87a
+  en: d767ad763f7cac87
+  zh: a0da873753502311
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/audit-pii-and-structured-logs:
   en: 31c710fa278797ac
   zh: 5ff26f7967e619d1
@@ -33,14 +33,14 @@
   en: 014b02a133528704
   zh: ace1f472463a7db1
 /deepseek-ai-dsh-risk-monitor-plugin/understand-the-implementation:
-  en: 328d36299b82fded
-  zh: e131f37c3efe64bf
+  en: a8cfc9232362e4ae
+  zh: b34ca1d7d49e33d8
 /deepseek-ai-dsh-risk-monitor-plugin/further-exploration:
   en: 96082feea01b4894
   zh: 9bcdbff140b1c222
 /deepseek-ai-dsh-risk-monitor-plugin/dev-note:
-  en: d98308224cf6c35a
-  zh: c367e696137f7d42
+  en: 7af6caed0828eba1
+  zh: beb852d440306ddc
 /deepseek-ai-dsh-risk-monitor-plugin/model-experience:
   en: 0328c9d7f17a68c3
   zh: 0328c9d7f17a68c3
@@ -48,5 +48,5 @@
   en: 4f912e6f343086de
   zh: e8722697ed916fd0
 /deepseek-ai-dsh-risk-monitor-plugin/known-limitations-and-deferred-work:
-  en: 20f989f3379f54dc
-  zh: 1739abf599516ddc
+  en: 1ff8946f7cd41a8c
+  zh: a96e1d3bbe4c7d73

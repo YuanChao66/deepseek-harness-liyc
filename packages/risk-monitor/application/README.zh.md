@@ -1,5 +1,5 @@
 ---
-description: "risk-monitor Host 生命周期编排、服务与持久化端口、配置快照与重载服务、管理员命令服务、风险聚合事务协调器、工具调用服务、审计记录构造器与结构化生命周期错误。"
+description: "risk-monitor Host 生命周期编排、服务与持久化端口、配置快照与重载服务、管理员命令服务与用例、风险聚合事务协调器、工具调用服务、审计记录构造器与结构化生命周期错误。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行生命周期编排、由 Host 插件与基础设施适配器实现的端口、配置快照、重载、回滚与管理员命令服务、把单个风险聚合与逻辑 Journal 记录一起提交的持久化协调器、校验输入输出、脱敏 PII 并写审计记录的工具调用服务、归档并删除到期 Evidence 且记录审计并清理到期 PII 令牌的保留服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行生命周期编排、由 Host 插件与基础设施适配器实现的端口、配置快照、重载、回滚与管理员命令服务及其分派的用例、把单个风险聚合与逻辑 Journal 记录一起提交的持久化协调器、校验输入输出、脱敏 PII 并写审计记录的工具调用服务、归档并删除到期 Evidence 且记录审计并清理到期 PII 令牌的保留服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -30,7 +30,7 @@ kind: "package-reference"
 
 ### 端口
 
-`LifecyclePorts` 汇集 `RuntimeConfigPort`、`BusinessConfigPort`、`DirectoryLockPort`、`StoragePort`、`SchedulerPort`、`ToolRegistrarPort`、`AdminWatcherPort`、`ReadinessPort`、`AuditPort`、`ClockPort`、`IdGeneratorPort` 与 `LoggerPort`。`StoragePort.restore` 返回 `RecoverySummary`，列出待处理任务、Outbox 与 Inbox 行、周期以及过期租约，但不改变数据库状态；`StoragePort.rebuildIndexes` 重建索引，`StoragePort.coordinateRecovery` 根据该摘要协调被中断的工作。`PersistencePort` 扩展 `StoragePort`，提供串行写事务、固定快照读、风险事件与风险周期读取、任务与巡检周期写入、Journal 重放、任务租约与取消操作、Outbox 与 Inbox 转换、索引重建、导出、仅追加审计写入与查询，以及保留清理所需的 Evidence 列举与带审计删除。`PiiRedactorPort` 定义字段策略、掩码、加盐哈希、令牌化、递归值与文本脱敏及明文拒绝；`PiiVaultPort` 增加令牌解析、删除与到期令牌列举；`EvidenceArchivePort` 与 `RetentionPort` 定义先归档后删除及保留运行。`releaseTaskLease` 只在调用方给出当前持有者时释放租约。每个端口都是后续里程碑注入权威适配器的接缝。
+`LifecyclePorts` 汇集 `RuntimeConfigPort`、`BusinessConfigPort`、`DirectoryLockPort`、`StoragePort`、`SchedulerPort`、`ToolRegistrarPort`、`AdminWatcherPort`、`ReadinessPort`、`AuditPort`、`ClockPort`、`IdGeneratorPort` 与 `LoggerPort`。`StoragePort.restore` 返回 `RecoverySummary`，列出待处理任务、Outbox 与 Inbox 行、周期以及过期租约，但不改变数据库状态；`StoragePort.rebuildIndexes` 重建索引，`StoragePort.coordinateRecovery` 根据该摘要协调被中断的工作。`PersistencePort` 扩展 `StoragePort`，提供串行写事务、固定快照读、风险事件、风险周期、提案与提案评审读写、风险周期版本读取、任务与巡检周期写入、Journal 重放、任务租约与取消操作、Outbox 与 Inbox 转换、索引重建、导出、仅追加审计写入与查询，以及保留清理所需的 Evidence 列举与带审计删除。`PiiRedactorPort` 定义字段策略、掩码、加盐哈希、令牌化、递归值与文本脱敏及明文拒绝；`PiiVaultPort` 增加令牌解析、删除与到期令牌列举；`EvidenceArchivePort` 与 `RetentionPort` 定义先归档后删除及保留运行。`releaseTaskLease` 只在调用方给出当前持有者时释放租约。每个端口都是后续里程碑注入权威适配器的接缝。
 
 ### 持久化事务协调器
 
@@ -42,7 +42,7 @@ kind: "package-reference"
 
 ### 管理员命令
 
-`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，把 `CONFIG_RELOAD` 或 `CONFIG_ROLLBACK` 分派给 `ConfigService`，并最终写入命令状态、结果、错误与审计引用。管理员运行时配置不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。签名校验与 ACL 执行属于 P6 管理员传输层。
+`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，并通过 `src/admin-use-cases.ts` 中的 `ADMIN_COMMAND_HANDLERS` 注册表分派操作。`CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 委托给 `ConfigService`；其余七个操作（`PROPOSAL_REVIEW_RECORD`、`RISK_CYCLE_CLOSE`、`RISK_CYCLE_REOPEN`、`RISK_CYCLE_OBSERVE_START`、`UNKNOWN_RESOLVE`、`CYCLE_CATCHUP` 与 `TASK_CANCEL`）在单个 `PersistencePort.runWriteTransaction` 中作为应用用例运行：校验 `expectedVersion`、应用领域状态机转换、写入聚合，并追加 `ADMIN` 审计记录。被拒绝的命令行与其 `REJECTED` 审计记录以原子方式持久化，结果为 `NOT_FOUND`、`CONFLICT` 或 `VALIDATION_ERROR`；已存在 `commandId` 的冲突载荷会写入 `admin.command.idempotency_conflict`，但不替换已存命令或其结果。`TASK_CANCEL` 对 `QUEUED` 或 `RUNNING` 任务写入协作取消请求（`cancelRequestedAt`、`cancelReason` 与递增版本），把最终 `CANCELLED` 转换留给 Worker 检查点。意外失败会回滚事务、只记录失败码，并以 `admin.command.failed` 审计记录把命令最终置为 `UNKNOWN`。管理员运行时配置或持久化不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。签名校验与目录 ACL 执行由基础设施 `AdminCommandAdapter` 实现。
 
 ### 巡检周期快照绑定
 
@@ -69,7 +69,8 @@ kind: "package-reference"
 | `src/ports.ts` | 生命周期步骤常量与全部 Host 端口接口 |
 | `src/config-service.ts` | `ConfigService`：业务配置校验、不可变快照、原子重载、回滚与快照绑定 |
 | `src/config-store.ts` | `ConfigStorePort` 与内存配置、管理员命令及周期存储 |
-| `src/admin-commands.ts` | 处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 的 `AdminCommandService` |
+| `src/admin-commands.ts` | 校验信封、领取命令与 nonce 并分派全部九个管理员操作的 `AdminCommandService` |
+| `src/admin-use-cases.ts` | 九个管理员命令的应用用例，包含事务、`expectedVersion` 与审计语义 |
 | `src/inspection-cycle-binding.ts` | 按周期窗口幂等键固定快照的 `InspectionCycleBindingService` |
 | `src/persistence.ts` | `PersistencePort`、Journal 与租约类型，以及 `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` 启动、关闭、回滚与状态机 |
@@ -101,7 +102,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。P3 加入配置快照、管理员命令与周期绑定服务，不增加生命周期步骤；Host 插件在存储打开后调用 `activateInitialSnapshot`。P5 在不增加生命周期步骤的前提下加入 PII 脱敏与 vault 端口、保留服务、带审计的 Evidence 删除与结构化工具日志。
+启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。P3 加入配置快照、管理员命令与周期绑定服务，不增加生命周期步骤；Host 插件在存储打开后调用 `activateInitialSnapshot`。P5 在不增加生命周期步骤的前提下加入 PII 脱敏与 vault 端口、保留服务、带审计的 Evidence 删除与结构化工具日志。P6 在不增加生命周期步骤的前提下加入管理员命令分派注册表与七个非配置用例；基础设施 `AdminCommandAdapter` 提供签名校验、目录 ACL 检查、命令与结果文件以及崩溃恢复。
 
 </details>
 
@@ -111,6 +112,6 @@ kind: "package-reference"
 ## 已知限制与后续工作
 
 - 工具服务仍把业务用例委托给 `ToolUseCasePort`，在业务工作流票实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
-- 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
-- 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
+- 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计。管理员签名校验与命令 watcher 传输由基础设施 `AdminCommandAdapter` 实现。
+- 规则求值属于 R3，定时周期执行属于 C9；本包提供命令分派与用例，基础设施包提供本地命令文件传输、签名校验与 ACL 执行。
 - 权威持久化由基础设施包实现；P5 提供 PII 脱敏与 vault 端口、SQLite 审计持久化与保留服务。保留通过 `RetentionPort.run` 显式调用；定时调度触发、外部日志投递与完整的 TBD-012 PII 字段分类仍待后续处理。

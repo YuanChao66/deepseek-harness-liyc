@@ -50,6 +50,8 @@ import {
   type Inbox,
   type InspectionCycle,
   type Outbox,
+  type Proposal,
+  type ProposalReviewRecord,
   type RiskCycle,
   type RiskEvent,
   type SchemaMigration,
@@ -469,6 +471,58 @@ function mapAdminNonce(row: Row): AdminNonce {
   }
 }
 
+/** Map a proposal row to the domain object. */
+function mapProposal(row: Row): Proposal {
+  const createdAt = text(row, 'created_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt,
+    updatedAt: createdAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'proposal_id'),
+    proposalId: text(row, 'proposal_id'),
+    riskEventId: text(row, 'risk_event_id'),
+    riskCycleId: text(row, 'risk_cycle_id'),
+    category: text(row, 'category') as Proposal['category'],
+    proposalType: text(row, 'proposal_type') as Proposal['proposalType'],
+    title: text(row, 'title'),
+    summary: text(row, 'summary'),
+    recommendation: text(row, 'recommendation'),
+    reason: text(row, 'reason'),
+    applicableTargets: parseJson<Proposal['applicableTargets']>(row.applicable_targets_json),
+    ruleRefs: parseJson<Proposal['ruleRefs']>(row.rule_refs_json),
+    evidenceRefs: parseJson<Proposal['evidenceRefs']>(row.evidence_refs_json),
+    status: text(row, 'status') as Proposal['status'],
+    version: num(row, 'version'),
+    createdBy: text(row, 'created_by'),
+    ...(textOrNull(row, 'submitted_at') === null ? {} : { submittedAt: textOrNull(row, 'submitted_at') }),
+    ...(textOrNull(row, 'withdrawn_at') === null ? {} : { withdrawnAt: textOrNull(row, 'withdrawn_at') }),
+    ...(textOrNull(row, 'superseded_by') === null ? {} : { supersededBy: textOrNull(row, 'superseded_by') }),
+    ...(textOrNull(row, 'expires_at') === null ? {} : { expiresAt: textOrNull(row, 'expires_at') }),
+    idempotencyKeyHash: text(row, 'idempotency_key_hash'),
+  }
+}
+
+/** Map a proposal_review row to the domain object. */
+function mapProposalReview(row: Row): ProposalReviewRecord {
+  const recordedAt = text(row, 'recorded_at')
+  const note = textOrNull(row, 'note')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: recordedAt,
+    updatedAt: recordedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'audit_ref'),
+    reviewId: text(row, 'review_id'),
+    proposalId: text(row, 'proposal_id'),
+    proposalVersion: num(row, 'proposal_version'),
+    reviewer: text(row, 'reviewer'),
+    outcome: text(row, 'outcome') as ProposalReviewRecord['outcome'],
+    ...(note === null ? {} : { note }),
+    recordedAt,
+  }
+}
+
 /** Insert a config_snapshot row. */
 function insertConfigSnapshotRow(db: DatabaseSync, snapshot: ConfigSnapshot): void {
   db.prepare(
@@ -557,6 +611,30 @@ function readAdminNonce(db: DatabaseSync, operator: string, nonce: string): Admi
 function readInspectionCycleByIdempotencyKey(db: DatabaseSync, idempotencyKeyHash: string): InspectionCycle | null {
   const row = db.prepare('SELECT * FROM inspection_cycle WHERE idempotency_key_hash = ?').get(idempotencyKeyHash)
   return row === undefined ? null : mapInspectionCycle(toRow(row))
+}
+
+/** Read the stored row version of a risk cycle. */
+function readRiskCycleVersion(db: DatabaseSync, riskCycleId: string): number | null {
+  const row = db.prepare('SELECT version FROM risk_cycle WHERE risk_cycle_id = ?').get(riskCycleId)
+  return row === undefined ? null : num(toRow(row), 'version')
+}
+
+/** Read a proposal row from a database handle. */
+function readProposal(db: DatabaseSync, proposalId: string): Proposal | null {
+  const row = db.prepare('SELECT * FROM proposal WHERE proposal_id = ?').get(proposalId)
+  return row === undefined ? null : mapProposal(toRow(row))
+}
+
+/** List proposal review rows for one proposal. */
+function readProposalReviews(db: DatabaseSync, proposalId: string): ProposalReviewRecord[] {
+  const rows = db.prepare('SELECT * FROM proposal_review WHERE proposal_id = ? ORDER BY recorded_at, rowid').all(proposalId)
+  return rows.map(row => mapProposalReview(toRow(row)))
+}
+
+/** List every admin_command row in creation order. */
+function readAllAdminCommands(db: DatabaseSync): AdminCommand[] {
+  const rows = db.prepare('SELECT * FROM admin_command ORDER BY created_at, rowid').all()
+  return rows.map(row => mapAdminCommand(toRow(row)))
 }
 
 /** Map a Journal audit row to its logical record. */
@@ -810,6 +888,52 @@ function upsertInspectionCycleRow(db: DatabaseSync, cycle: InspectionCycle): voi
   )
 }
 
+/** Insert or update a proposal row. */
+function upsertProposalRow(db: DatabaseSync, proposal: Proposal): void {
+  db.prepare(
+    'INSERT INTO proposal (proposal_id, risk_event_id, risk_cycle_id, category, proposal_type, title, summary, recommendation, reason, applicable_targets_json, rule_refs_json, evidence_refs_json, status, version, created_by, created_at, submitted_at, withdrawn_at, superseded_by, expires_at, idempotency_key_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(proposal_id) DO UPDATE SET risk_event_id = excluded.risk_event_id, risk_cycle_id = excluded.risk_cycle_id, category = excluded.category, proposal_type = excluded.proposal_type, title = excluded.title, summary = excluded.summary, recommendation = excluded.recommendation, reason = excluded.reason, applicable_targets_json = excluded.applicable_targets_json, rule_refs_json = excluded.rule_refs_json, evidence_refs_json = excluded.evidence_refs_json, status = excluded.status, version = excluded.version, created_by = excluded.created_by, created_at = excluded.created_at, submitted_at = excluded.submitted_at, withdrawn_at = excluded.withdrawn_at, superseded_by = excluded.superseded_by, expires_at = excluded.expires_at, idempotency_key_hash = excluded.idempotency_key_hash',
+  ).run(
+    proposal.proposalId,
+    proposal.riskEventId,
+    proposal.riskCycleId,
+    proposal.category,
+    proposal.proposalType,
+    proposal.title,
+    proposal.summary,
+    proposal.recommendation,
+    proposal.reason,
+    JSON.stringify(proposal.applicableTargets),
+    JSON.stringify(proposal.ruleRefs),
+    JSON.stringify(proposal.evidenceRefs),
+    proposal.status,
+    proposal.version,
+    proposal.createdBy,
+    proposal.createdAt,
+    nullable(proposal.submittedAt),
+    nullable(proposal.withdrawnAt),
+    nullable(proposal.supersededBy),
+    nullable(proposal.expiresAt),
+    proposal.idempotencyKeyHash,
+  )
+}
+
+/** Insert one proposal_review row. */
+function insertProposalReviewRow(db: DatabaseSync, review: ProposalReviewRecord): void {
+  db.prepare(
+    'INSERT INTO proposal_review (review_id, proposal_id, proposal_version, reviewer, outcome, note, recorded_at, audit_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    review.reviewId,
+    review.proposalId,
+    review.proposalVersion,
+    review.reviewer,
+    review.outcome,
+    review.note ?? null,
+    review.recordedAt,
+    review.auditRef,
+  )
+}
+
 /** Read a risk event from a database handle. */
 function readRiskEvent(db: DatabaseSync, riskEventId: string): RiskEvent | null {
   const row = db.prepare('SELECT * FROM risk_event WHERE risk_event_id = ?').get(riskEventId)
@@ -982,6 +1106,10 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     upsertRiskCycle(this.db, riskCycle)
   }
 
+  getRiskCycleVersion(riskCycleId: string): number | null {
+    return readRiskCycleVersion(this.db, riskCycleId)
+  }
+
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void {
     insertTransition(this.db, transition)
   }
@@ -1027,12 +1155,36 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     upsertTaskRow(this.db, task)
   }
 
+  deleteTaskLease(taskId: string): void {
+    this.db.prepare('DELETE FROM task_lease WHERE task_id = ?').run(taskId)
+  }
+
   getInspectionCycle(cycleId: string): InspectionCycle | null {
     return readInspectionCycle(this.db, cycleId)
   }
 
   putInspectionCycle(cycle: InspectionCycle): void {
     upsertInspectionCycleRow(this.db, cycle)
+  }
+
+  getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): InspectionCycle | null {
+    return readInspectionCycleByIdempotencyKey(this.db, idempotencyKeyHash)
+  }
+
+  getProposal(proposalId: string): Proposal | null {
+    return readProposal(this.db, proposalId)
+  }
+
+  putProposal(proposal: Proposal): void {
+    upsertProposalRow(this.db, proposal)
+  }
+
+  insertProposalReview(review: ProposalReviewRecord): void {
+    insertProposalReviewRow(this.db, review)
+  }
+
+  listProposalReviews(proposalId: string): ProposalReviewRecord[] {
+    return readProposalReviews(this.db, proposalId)
   }
 }
 
@@ -1315,6 +1467,10 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     return readRiskCycle(this.requireReader(), riskCycleId)
   }
 
+  async getRiskCycleVersion(riskCycleId: string): Promise<number | null> {
+    return readRiskCycleVersion(this.requireReader(), riskCycleId)
+  }
+
   async listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
     return readEvidence(this.requireReader(), riskEventId, riskCycleId)
   }
@@ -1333,6 +1489,14 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
       const db = this.requireDb()
       this.withSyncTransaction(db, () => upsertTaskRow(db, task))
     })
+  }
+
+  async getProposal(proposalId: string): Promise<Proposal | null> {
+    return readProposal(this.requireReader(), proposalId)
+  }
+
+  async listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
+    return readProposalReviews(this.requireReader(), proposalId)
   }
 
   async getInspectionCycle(cycleId: string): Promise<InspectionCycle | null> {
@@ -1860,6 +2024,10 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     return readAdminNonce(this.requireReader(), operator, nonce)
   }
 
+  async listAdminCommands(): Promise<AdminCommand[]> {
+    return readAllAdminCommands(this.requireReader())
+  }
+
   async saveAdminCommand(command: AdminCommand): Promise<AdminCommand> {
     return this.enqueueWrite(() => {
       const db = this.requireDb()
@@ -1903,6 +2071,45 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
           update.completedAt,
           update.commandId,
         )
+        const updated = readAdminCommand(db, update.commandId)
+        if (updated === null) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+        return updated
+      })
+    })
+  }
+
+  async recordRejectedAdminCommand(
+    command: AdminCommand,
+    audit: AuditRecord,
+  ): Promise<{ readonly stored: AdminCommand; readonly inserted: boolean }> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readAdminCommand(db, command.commandId)
+        insertAuditRowIdempotent(db, audit)
+        if (existing !== null) return { stored: existing, inserted: false }
+        insertAdminCommandRow(db, command)
+        return { stored: command, inserted: true }
+      })
+    })
+  }
+
+  async recoverAdminCommand(update: AdminCommandFinalize, audit: AuditRecord): Promise<AdminCommand> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = readAdminCommand(db, update.commandId)
+        if (existing === null) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+        db.prepare(
+          'UPDATE admin_command SET status = ?, result_json = ?, error_json = ?, completed_at = ? WHERE command_id = ?',
+        ).run(
+          update.status,
+          update.result === null ? null : JSON.stringify(update.result),
+          update.error === null || update.error === undefined ? null : JSON.stringify(update.error),
+          update.completedAt,
+          update.commandId,
+        )
+        insertAuditRowIdempotent(db, audit)
         const updated = readAdminCommand(db, update.commandId)
         if (updated === null) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
         return updated

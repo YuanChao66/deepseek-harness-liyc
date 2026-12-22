@@ -37,11 +37,11 @@ import {
   type ToolUseCasePort,
 } from '@deepseek-ai/dsh-risk-monitor-application'
 import {
+  AdminCommandAdapter,
   FileConfigSnapshotContentAdapter,
   DeterministicSchedulerAdapter,
   DirectoryLockAdapter,
   EvidenceArchiveAdapter,
-  NoopAdminWatcherAdapter,
   PiiVaultAdapter,
   SqliteAuditAdapter,
   SqlitePersistenceAdapter,
@@ -51,6 +51,8 @@ import {
   SystemClockAdapter,
   UnavailableToolUseCaseAdapter,
   YamlBusinessConfigAdapter,
+  type AdminAclPort,
+  type AdminIdentityPort,
 } from '@deepseek-ai/dsh-risk-monitor-infrastructure'
 import { CordisLoggerAdapter } from './logger.ts'
 import { createCredentialProviderResolver } from './credentials.ts'
@@ -94,6 +96,12 @@ export interface RiskMonitorRuntimeOverrides {
   readonly readiness?: ReadinessPort
   /** Credential provider override; null simulates an unavailable credentials service. */
   readonly credentialProvider?: CredentialProviderPort | null
+  /** Administrator directory ACL validation override; defaults to the platform ACL adapter. */
+  readonly adminAcl?: AdminAclPort
+  /** OS identity override for OS_ACL administrator commands; defaults to the current OS account. */
+  readonly adminIdentity?: AdminIdentityPort
+  /** Administrator command polling cadence override in milliseconds; defaults to ADMIN_POLL_INTERVAL_MS. */
+  readonly adminPollIntervalMs?: number
 }
 
 /** Runtime construction options. */
@@ -321,10 +329,13 @@ export function createRiskMonitorRuntime(
     getAdminCommand: commandId => resolveStore().getAdminCommand(commandId),
     getAdminNonce: (operator, nonce) => resolveStore().getAdminNonce(operator, nonce),
     saveAdminCommand: command => resolveStore().saveAdminCommand(command),
+    recordRejectedAdminCommand: (command, audit) => resolveStore().recordRejectedAdminCommand(command, audit),
+    recoverAdminCommand: (update, audit) => resolveStore().recoverAdminCommand(update, audit),
     claimAdminCommand: (command, nonce) => resolveStore().claimAdminCommand(command, nonce),
     finalizeAdminCommand: update => resolveStore().finalizeAdminCommand(update),
     getInspectionCycleByIdempotencyKey: hash => resolveStore().getInspectionCycleByIdempotencyKey(hash),
     createInspectionCycleIfAbsent: cycle => resolveStore().createInspectionCycleIfAbsent(cycle),
+    listAdminCommands: () => resolveStore().listAdminCommands(),
   }
   const memoryContent = new InMemoryConfigSnapshotContentPort()
   let fileContent: FileConfigSnapshotContentAdapter | null = null
@@ -375,6 +386,7 @@ export function createRiskMonitorRuntime(
     idGenerator,
     logger,
     runtimeConfig: () => resolvedConfig,
+    persistence: () => persistenceHandle.current,
   })
   const retention: RetentionPort = overrides.retention ?? new RetentionService({
     persistence: {
@@ -443,7 +455,19 @@ export function createRiskMonitorRuntime(
     stopClaimingTasks: () => schedulerEnabled() ? baseScheduler.stopClaimingTasks() : Promise.resolve(),
     drainInFlightOrReleaseLeases: () => schedulerEnabled() ? baseScheduler.drainInFlightOrReleaseLeases() : Promise.resolve(),
   }
-  const admin: AdminWatcherPort = overrides.admin ?? new NoopAdminWatcherAdapter()
+  const admin: AdminWatcherPort = overrides.admin ?? new AdminCommandAdapter({
+    adminCommands,
+    store: dynamicStore,
+    verifier: credentialAdapter,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    runtimeConfig: () => resolvedConfig,
+    ...(overrides.adminAcl === undefined ? {} : { acl: overrides.adminAcl }),
+    ...(overrides.adminIdentity === undefined ? {} : { identity: overrides.adminIdentity }),
+    ...(overrides.adminPollIntervalMs === undefined ? {} : { pollIntervalMs: overrides.adminPollIntervalMs }),
+  })
 
   let toolRegistrar: ToolRegistrarPort | null = overrides.tools ?? null
   const toolsPort: ToolRegistrarPort = {

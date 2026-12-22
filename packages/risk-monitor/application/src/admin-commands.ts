@@ -1,4 +1,4 @@
-/** Administrator command handler for CONFIG_RELOAD and CONFIG_ROLLBACK. */
+/** Administrator command handler dispatching all nine operations to application-layer use cases. */
 import { createHash } from 'node:crypto'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import {
@@ -10,16 +10,28 @@ import {
   checkAdminReplay,
   configReloadPayloadSchema,
   configRollbackPayloadSchema,
+  cycleCatchupPayloadSchema,
+  proposalReviewRecordPayloadSchema,
+  riskCycleObserveStartPayloadSchema,
+  riskCycleReasonPayloadSchema,
+  taskCancelPayloadSchema,
   taskErrorSchema,
+  unknownResolvePayloadSchema,
   validateAdminCommandPayload,
   type AdminCommand,
+  type AdminCommandFile,
   type AdminCommandResult,
   type AdminNonce,
   type DshRuntimeConfig,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import {
+  resolveAdminCommandHandler,
+  type AdminUseCaseOutcome,
+} from './admin-use-cases.ts'
 import { buildAuditRecord } from './audit.ts'
-import type { ConfigChangeResult, ConfigService } from './config-service.ts'
+import type { ConfigService } from './config-service.ts'
 import type { ConfigStorePort } from './config-store.ts'
+import type { PersistencePort } from './persistence.ts'
 import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort } from './ports.ts'
 
 /** Dependencies of the administrator command handler. */
@@ -38,6 +50,8 @@ export interface AdminCommandServiceDeps {
   readonly logger: LoggerPort
   /** Current DSH runtime configuration, when resolved. */
   readonly runtimeConfig?: () => DshRuntimeConfig | null
+  /** Authoritative persistence port for non-configuration use cases; absent in memory-only wiring. */
+  readonly persistence?: () => PersistencePort | null
 }
 
 function sha256Json(value: unknown): string {
@@ -58,8 +72,72 @@ function commandOperator(raw: unknown): string {
   return typeof operator === 'string' && operator.length > 0 ? operator : 'unknown'
 }
 
+function validateEnvelopeConsistency(command: AdminCommandFile): string | null {
+  switch (command.operationType) {
+    case 'CONFIG_RELOAD': {
+      const payload = configReloadPayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion || payload.reason !== command.reason) {
+        return 'Command envelope does not match the CONFIG_RELOAD payload'
+      }
+      return null
+    }
+    case 'CONFIG_ROLLBACK': {
+      const payload = configRollbackPayloadSchema.parse(command.payload)
+      if (payload.reason !== command.reason) return 'Command envelope does not match the CONFIG_ROLLBACK payload'
+      return null
+    }
+    case 'PROPOSAL_REVIEW_RECORD': {
+      const payload = proposalReviewRecordPayloadSchema.parse(command.payload)
+      if (payload.proposalVersion !== command.expectedVersion) {
+        return 'Command envelope expectedVersion does not match the PROPOSAL_REVIEW_RECORD proposalVersion'
+      }
+      return null
+    }
+    case 'RISK_CYCLE_CLOSE':
+    case 'RISK_CYCLE_REOPEN': {
+      const payload = riskCycleReasonPayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion) {
+        return `Command envelope expectedVersion does not match the ${command.operationType} payload`
+      }
+      if (payload.reason !== command.reason) return `Command envelope reason does not match the ${command.operationType} payload`
+      return null
+    }
+    case 'RISK_CYCLE_OBSERVE_START': {
+      const payload = riskCycleObserveStartPayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion) {
+        return 'Command envelope expectedVersion does not match the RISK_CYCLE_OBSERVE_START payload'
+      }
+      if (payload.reason !== command.reason) return 'Command envelope reason does not match the RISK_CYCLE_OBSERVE_START payload'
+      return null
+    }
+    case 'UNKNOWN_RESOLVE': {
+      const payload = unknownResolvePayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion) {
+        return 'Command envelope expectedVersion does not match the UNKNOWN_RESOLVE payload'
+      }
+      return null
+    }
+    case 'CYCLE_CATCHUP': {
+      const payload = cycleCatchupPayloadSchema.parse(command.payload)
+      if (payload.reason !== command.reason) return 'Command envelope reason does not match the CYCLE_CATCHUP payload'
+      return null
+    }
+    case 'TASK_CANCEL': {
+      const payload = taskCancelPayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion) {
+        return 'Command envelope expectedVersion does not match the TASK_CANCEL payload'
+      }
+      if (payload.reason !== command.reason) return 'Command envelope reason does not match the TASK_CANCEL payload'
+      return null
+    }
+    default:
+      return `Unsupported administrator operation: ${String(command.operationType)}`
+  }
+}
+
 /**
- * Administrator command handler. Transport authentication, ACL checks, and signature verification are owned by P6.
+ * Administrator command handler. Transport authentication, ACL checks, and
+ * signature verification are owned by the Host administrator adapter.
  */
 export class AdminCommandService {
   private readonly configService: ConfigService
@@ -69,6 +147,7 @@ export class AdminCommandService {
   private readonly idGenerator: IdGeneratorPort
   private readonly logger: LoggerPort
   private readonly runtimeConfig: () => DshRuntimeConfig | null
+  private readonly persistence: () => PersistencePort | null
 
   /**
    * Create an administrator command handler.
@@ -82,6 +161,7 @@ export class AdminCommandService {
     this.idGenerator = deps.idGenerator
     this.logger = deps.logger
     this.runtimeConfig = deps.runtimeConfig ?? (() => null)
+    this.persistence = deps.persistence ?? (() => null)
   }
 
   /**
@@ -96,17 +176,13 @@ export class AdminCommandService {
       throw new HarnessError(`Invalid administrator command: ${schemaMessage(parsed.error)}`, 'RISK_MONITOR_ADMIN_COMMAND_INVALID')
     }
     const command = parsed.data
-    const computedHash = sha256Json(command.payload)
-    if (computedHash !== command.payloadHash) {
-      return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'payloadHash does not match the canonical payload')
-    }
     const existing = await this.store.getAdminCommand(command.commandId)
     if (existing !== null) {
       if (existing.payloadHash !== command.payloadHash) {
         const at = this.clock.now()
         const auditId = this.idGenerator.nextId('audit')
         const active = await this.store.getActiveConfigSnapshot()
-        await this.audit.write(buildAuditRecord({
+        const conflictAudit = buildAuditRecord({
           auditId,
           actorType: 'ADMIN',
           actorId: command.operator,
@@ -119,7 +195,9 @@ export class AdminCommandService {
           requestId: `${command.commandId}:idempotency`,
           configSnapshotId: active?.configSnapshotId ?? null,
           afterState: { result: 'REJECTED', code: 'IDEMPOTENCY_CONFLICT' },
-        }))
+        })
+        await this.store.recordConfigAudit(conflictAudit)
+        await this.mirrorAudit(conflictAudit, { commandId: command.commandId })
         return adminCommandResultSchema.parse({
           commandId: command.commandId,
           status: 'REJECTED',
@@ -131,6 +209,10 @@ export class AdminCommandService {
       }
       return this.resultForExisting(existing)
     }
+    const computedHash = sha256Json(command.payload)
+    if (computedHash !== command.payloadHash) {
+      return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'payloadHash does not match the canonical payload')
+    }
     const runtime = this.runtimeConfig()
     if (runtime === null) {
       return this.rejectAndPersist(command, 'AUTHORIZATION_ERROR', 'Administrator configuration is unavailable; failing closed')
@@ -141,9 +223,6 @@ export class AdminCommandService {
     if (runtime.admin.authMode !== command.authMode) {
       return this.rejectAndPersist(command, 'AUTHORIZATION_ERROR', 'Command authMode does not match the configured administrator authMode')
     }
-    if (command.operationType !== 'CONFIG_RELOAD' && command.operationType !== 'CONFIG_ROLLBACK') {
-      return this.rejectAndPersist(command, 'VALIDATION_ERROR', `Unsupported administrator operation: ${command.operationType}`)
-    }
     const payloadValidation = validateAdminCommandPayload(command.operationType, command.payload)
     if (!payloadValidation.ok) {
       return this.rejectAndPersist(
@@ -152,16 +231,14 @@ export class AdminCommandService {
         `Invalid administrator command payload: ${payloadValidation.issues.map(issue => `${issue.path}: ${issue.message}`).join('; ')}`,
       )
     }
-    if (command.operationType === 'CONFIG_RELOAD') {
-      const payload = configReloadPayloadSchema.parse(command.payload)
-      if (payload.expectedVersion !== command.expectedVersion || payload.reason !== command.reason) {
-        return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the CONFIG_RELOAD payload')
-      }
-    } else {
-      const payload = configRollbackPayloadSchema.parse(command.payload)
-      if (payload.reason !== command.reason) {
-        return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the CONFIG_ROLLBACK payload')
-      }
+    const consistencyError = validateEnvelopeConsistency(command)
+    if (consistencyError !== null) {
+      return this.rejectAndPersist(command, 'VALIDATION_ERROR', consistencyError)
+    }
+    const isConfigOperation = command.operationType === 'CONFIG_RELOAD' || command.operationType === 'CONFIG_ROLLBACK'
+    const persistence = isConfigOperation ? null : this.persistence()
+    if (!isConfigOperation && persistence === null) {
+      return this.rejectAndPersist(command, 'AUTHORIZATION_ERROR', 'Risk-monitor persistence is unavailable; failing closed')
     }
     const existingNonce = await this.store.getAdminNonce(command.operator, command.nonce)
     const replay = checkAdminReplay({
@@ -214,26 +291,18 @@ export class AdminCommandService {
       }
       throw error
     }
-    let outcome: ConfigChangeResult
+    const handler = resolveAdminCommandHandler(command.operationType)
+    let outcome: AdminUseCaseOutcome
     try {
-      if (command.operationType === 'CONFIG_RELOAD') {
-        const payload = configReloadPayloadSchema.parse(command.payload)
-        outcome = await this.configService.reload({
-          expectedVersion: payload.expectedVersion,
-          reason: payload.reason,
-          operator: command.operator,
-          commandId: command.commandId,
-        })
-      } else {
-        const payload = configRollbackPayloadSchema.parse(command.payload)
-        outcome = await this.configService.rollback({
-          expectedVersion: command.expectedVersion,
-          targetVersion: payload.targetVersion,
-          reason: payload.reason,
-          operator: command.operator,
-          commandId: command.commandId,
-        })
-      }
+      outcome = await handler({
+        command,
+        persistence,
+        store: this.store,
+        configService: this.configService,
+        clock: this.clock,
+        idGenerator: this.idGenerator,
+        logger: this.logger,
+      })
     } catch (error) {
       const failureCode = error instanceof HarnessError ? error.code : 'INTERNAL_ERROR'
       this.logger.error('risk-monitor administrator command failed', {
@@ -244,7 +313,7 @@ export class AdminCommandService {
       const completedAt = this.clock.now()
       const auditId = this.idGenerator.nextId('audit')
       const active = await this.store.getActiveConfigSnapshot()
-      await this.audit.write(buildAuditRecord({
+      const failureAudit = buildAuditRecord({
         auditId,
         actorType: 'ADMIN',
         actorId: command.operator,
@@ -257,7 +326,9 @@ export class AdminCommandService {
         requestId: command.commandId,
         configSnapshotId: active?.configSnapshotId ?? null,
         afterState: { result: 'UNKNOWN', code: failureCode },
-      }))
+      })
+      await this.store.recordConfigAudit(failureAudit)
+      await this.mirrorAudit(failureAudit, { commandId: command.commandId })
       const failure = toolError(failureCode, 'Administrator command failed')
       await this.store.finalizeAdminCommand({
         commandId: command.commandId,
@@ -276,13 +347,9 @@ export class AdminCommandService {
       })
     }
     const completedAt = this.clock.now()
-    const status: AdminCommand['status'] = outcome.error === null ? 'COMPLETED' : 'REJECTED'
-    const result = outcome.snapshot === null
-      ? null
-      : { configSnapshotId: outcome.snapshot.configSnapshotId, version: outcome.snapshot.version }
-    const error = outcome.error === null
-      ? null
-      : toolError(outcome.error.code, outcome.error.message)
+    const status: AdminCommand['status'] = outcome.status
+    const result = outcome.result
+    const error = outcome.error
     await this.store.finalizeAdminCommand({
       commandId: command.commandId,
       status,
@@ -298,6 +365,23 @@ export class AdminCommandService {
       completedAt,
       auditRef: outcome.auditRef,
     })
+  }
+
+  /**
+   * Reject a command that failed transport authentication (signature or OS ACL identity).
+   * The parsed command is persisted as REJECTED with a rejection audit record.
+   * @param raw - raw command object from the command directory.
+   * @param code - structured rejection code.
+   * @param message - secret-free rejection message.
+   * @returns rejected command result with its audit reference.
+   */
+  async rejectTransport(raw: unknown, code: string, message: string): Promise<AdminCommandResult> {
+    const parsed = adminCommandFileSchema.safeParse(raw)
+    if (!parsed.success) {
+      await this.recordInvalidEnvelope(raw)
+      throw new HarnessError(`Invalid administrator command: ${schemaMessage(parsed.error)}`, 'RISK_MONITOR_ADMIN_COMMAND_INVALID')
+    }
+    return this.rejectAndPersist(parsed.data, code, message)
   }
 
   private async recordInvalidEnvelope(raw: unknown): Promise<void> {
@@ -318,18 +402,14 @@ export class AdminCommandService {
       configSnapshotId: active?.configSnapshotId ?? null,
       afterState: { result: 'REJECTED', code: 'RISK_MONITOR_ADMIN_COMMAND_INVALID' },
     })
-    try {
-      await this.audit.write(audit)
-    } catch (error) {
-      this.logger.error('Failed to emit risk-monitor administrator audit record', {
-        auditId,
-        error: errorMessage(error),
-      })
-    }
+    await this.store.recordConfigAudit(audit)
+    await this.mirrorAudit(audit, { auditId })
   }
 
   private async resultForExisting(command: AdminCommand): Promise<AdminCommandResult> {
-    const auditRef = await this.store.findAuditRefByRequestId(command.commandId) ?? `audit-${command.commandId}`
+    const auditRef = command.auditRef !== command.commandId
+      ? command.auditRef
+      : await this.store.findAuditRefByRequestId(command.commandId) ?? `audit-${command.commandId}`
     return adminCommandResultSchema.parse({
       commandId: command.commandId,
       status: command.status,
@@ -341,7 +421,7 @@ export class AdminCommandService {
   }
 
   private async rejectAndPersist(
-    command: ReturnType<typeof adminCommandFileSchema.parse>,
+    command: AdminCommandFile,
     code: string,
     message: string,
   ): Promise<AdminCommandResult> {
@@ -359,20 +439,11 @@ export class AdminCommandService {
       resultStatus: 'REJECTED',
       at,
       traceId: command.commandId,
-      requestId: command.commandId,
+      requestId: `${command.commandId}:rejected:${auditId}`,
       configSnapshotId: active?.configSnapshotId ?? null,
       beforeState: active === null ? null : { configSnapshotId: active.configSnapshotId, version: active.version, status: active.status },
       afterState: { result: 'REJECTED', code },
     })
-    try {
-      await this.audit.write(audit)
-    } catch (error) {
-      this.logger.error('Failed to emit risk-monitor administrator audit record', {
-        commandId: command.commandId,
-        auditId,
-        error: errorMessage(error),
-      })
-    }
     const rejected = adminCommandSchema.parse({
       ...command,
       schemaVersion: CONTRACT_SCHEMA_VERSION,
@@ -385,7 +456,21 @@ export class AdminCommandService {
       error,
       completedAt: at,
     })
-    const stored = await this.store.saveAdminCommand(rejected)
+    const { stored, inserted } = await this.store.recordRejectedAdminCommand(rejected, audit)
+    await this.mirrorAudit(audit, { commandId: command.commandId, auditId })
+    if (!inserted) {
+      if (stored.payloadHash !== command.payloadHash) {
+        return adminCommandResultSchema.parse({
+          commandId: command.commandId,
+          status: 'REJECTED',
+          result: null,
+          error: toolError('IDEMPOTENCY_CONFLICT', 'Command id was already used with a different payloadHash'),
+          completedAt: at,
+          auditRef: auditId,
+        })
+      }
+      return this.resultForExisting(stored)
+    }
     return adminCommandResultSchema.parse({
       commandId: stored.commandId,
       status: stored.status,
@@ -394,5 +479,16 @@ export class AdminCommandService {
       completedAt: stored.completedAt ?? null,
       auditRef: auditId,
     })
+  }
+
+  private async mirrorAudit(record: Parameters<AuditPort['write']>[0], context: Record<string, unknown>): Promise<void> {
+    try {
+      await this.audit.write(record)
+    } catch (error) {
+      this.logger.error('Failed to emit risk-monitor administrator audit record', {
+        ...context,
+        error: errorMessage(error),
+      })
+    }
   }
 }
