@@ -27,6 +27,14 @@ import {
 } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
+import {
+  cidrOverlapsBlockedAddress,
+  isHostnameBlocked,
+  isSafeHttpParameterValue,
+  normalizeHttpHostname,
+  parseCidrBlock,
+  type HttpProvenance,
+} from './http-policy.ts'
 
 /** A config validation issue. */
 export interface ConfigValidationIssue {
@@ -431,6 +439,70 @@ export const sshConfigSchema = z.strictObject({
 /** SSH transport config. */
 export type SshConfig = z.infer<typeof sshConfigSchema>
 
+/** TLS verification settings for a controlled HTTPS endpoint (§6.4). */
+export const httpTlsConfigSchema = z.strictObject({
+  caCertPath: z.string().min(1).optional(),
+  serverName: z.string().min(1).optional(),
+  minVersion: z.enum(['TLSv1.2', 'TLSv1.3']).default('TLSv1.2'),
+})
+/** TLS verification settings for an HTTPS endpoint. */
+export type HttpTlsConfig = z.infer<typeof httpTlsConfigSchema>
+
+/** Controlled HTTPS endpoint with host and CIDR allowlists (§6.4). */
+export const httpEndpointConfigSchema = z.strictObject({
+  endpointRef: z.string().min(1),
+  baseUrl: z.string().min(1),
+  allowedHosts: z.array(z.string().min(1)).min(1),
+  allowedCidrs: z.array(z.string().min(1)).min(1),
+  tls: httpTlsConfigSchema.default({ minVersion: 'TLSv1.2' }),
+  timeoutMs: z.number().int().positive().default(5000),
+  maxBytes: z.number().int().positive().default(65536),
+  maxRequestsPerMinute: z.number().int().positive().default(60),
+})
+/** Controlled HTTPS endpoint configuration. */
+export type HttpEndpointConfig = z.infer<typeof httpEndpointConfigSchema>
+
+/** HTTP transport limits and controlled endpoints (§6.4). */
+export const httpConfigSchema = z.strictObject({
+  endpoints: z.array(httpEndpointConfigSchema).min(1),
+  maxConcurrentRequests: z.number().int().positive().default(4),
+  maxAttempts: z.number().int().min(1).max(10).default(2),
+  retryBackoffMs: z.number().int().nonnegative().default(200),
+})
+/** HTTP transport config. */
+export type HttpConfig = z.infer<typeof httpConfigSchema>
+
+/** Static query parameter of a predefined HTTP GET template. */
+export const httpQueryParameterConfigSchema = z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9_]*$/u, 'Expected a lowercase query parameter name'),
+  value: z.string().min(1),
+})
+/** Static query parameter of an HTTP template. */
+export type HttpQueryParameterConfig = z.infer<typeof httpQueryParameterConfigSchema>
+
+/**
+ * Predefined read-only HTTP GET template (§6.4). `path` and query `value`
+ * entries may contain declared `{param}` placeholders bound at collection
+ * time. Write methods and request bodies are not part of V1.
+ */
+export const httpTemplateConfigSchema = z.strictObject({
+  httpTemplateId: idSchema,
+  version: schemaVersionSchema,
+  description: z.string().min(1).optional(),
+  method: z.literal('GET'),
+  readOnly: z.literal(true),
+  path: z.string().min(1),
+  query: z.array(httpQueryParameterConfigSchema).default([]),
+  params: z.array(commandTemplateParameterSchema).default([]),
+  parserId: idSchema,
+  parserVersion: schemaVersionSchema,
+  timeoutMs: z.number().int().positive(),
+  maxBytes: z.number().int().positive(),
+  maxRequestsPerMinute: z.number().int().positive().optional(),
+})
+/** Predefined read-only HTTP template. */
+export type HttpTemplateConfig = z.infer<typeof httpTemplateConfigSchema>
+
 /**
  * Five task concurrency budgets (§8.5): global and one budget per task type.
  * Values are positive integers and are read by TaskManager on every claim.
@@ -468,6 +540,8 @@ export const businessConfigSchema = z.strictObject({
   queries: queriesConfigSchema,
   commandTemplates: z.array(commandTemplateConfigSchema).default([]),
   ssh: sshConfigSchema.optional(),
+  httpTemplates: z.array(httpTemplateConfigSchema).default([]),
+  http: httpConfigSchema.optional(),
 })
 /** Business risk config. */
 export type BusinessConfig = z.infer<typeof businessConfigSchema>
@@ -674,6 +748,188 @@ export function validateSshConfig(ssh: SshConfig): ConfigValidationIssue[] {
   return issues
 }
 
+const HTTP_TEMPLATE_PLACEHOLDER_PATTERN = /\{([a-z][A-Za-z0-9_]*)\}/gu
+const HTTP_TEMPLATE_QUERY_STATIC_PATTERN = /^[A-Za-z0-9._~-]*$/u
+
+function httpTemplatePlaceholders(text: string): string[] {
+  return [...text.matchAll(HTTP_TEMPLATE_PLACEHOLDER_PATTERN)].map(match => match[1] ?? '')
+}
+
+/** Reject a template that is not a read-only GET request. */
+function validateHttpTemplateAccess(template: { method: string; readOnly: boolean }, issues: ConfigValidationIssue[]): void {
+  if (template.method !== 'GET') {
+    issues.push({ code: 'HTTP_TEMPLATE_METHOD_NOT_READ_ONLY', path: 'method', message: 'HTTP templates must use GET' })
+  }
+  if (!template.readOnly) {
+    issues.push({ code: 'HTTP_TEMPLATE_READ_ONLY_REQUIRED', path: 'readOnly', message: 'HTTP templates must be read-only' })
+  }
+}
+
+/**
+ * Validate a predefined HTTP template: GET only, read-only, safe static path
+ * and query text without traversal or absolute URLs, and declared parameters
+ * bound to safe values (§6.4).
+ * @param template - HTTP template configuration.
+ * @returns validation issues; empty when valid.
+ */
+export function validateHttpTemplateConfig(template: HttpTemplateConfig): ConfigValidationIssue[] {
+  const issues: ConfigValidationIssue[] = []
+  validateHttpTemplateAccess(template, issues)
+  const params = Array.isArray(template.params) ? template.params : []
+  const parameterNames = new Set<string>()
+  for (const [index, param] of params.entries()) {
+    const path = `params[${index}]`
+    if (parameterNames.has(param.name)) {
+      issues.push({ code: 'DUPLICATE_HTTP_TEMPLATE_PARAM', path: `${path}.name`, message: `Duplicate parameter ${param.name}` })
+    }
+    parameterNames.add(param.name)
+    if (param.type === 'ENUM') {
+      if (param.allowedValues === undefined || param.allowedValues.length === 0) {
+        issues.push({ code: 'HTTP_TEMPLATE_ENUM_VALUES_MISSING', path: `${path}.allowedValues`, message: `ENUM parameter ${param.name} requires allowedValues` })
+      } else {
+        for (const value of param.allowedValues) {
+          if (!isSafeHttpParameterValue(value)) {
+            issues.push({ code: 'HTTP_TEMPLATE_PARAM_VALUE_UNSAFE', path: `${path}.allowedValues`, message: `ENUM parameter ${param.name} contains an unsafe value` })
+          }
+        }
+      }
+    } else if (param.allowedValues !== undefined) {
+      issues.push({ code: 'HTTP_TEMPLATE_ENUM_VALUES_UNEXPECTED', path: `${path}.allowedValues`, message: 'Only ENUM parameters may declare allowedValues' })
+    }
+    if (param.type === 'INTEGER' && param.pattern !== undefined) {
+      issues.push({ code: 'HTTP_TEMPLATE_PATTERN_UNEXPECTED', path: `${path}.pattern`, message: 'INTEGER parameters cannot declare a string pattern' })
+    }
+    if (param.pattern !== undefined) {
+      try {
+        new RegExp(param.pattern, 'u')
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          issues.push({ code: 'HTTP_TEMPLATE_PATTERN_INVALID', path: `${path}.pattern`, message: `Parameter ${param.name} has an invalid pattern` })
+        } else {
+          throw error
+        }
+      }
+    }
+  }
+  const usedParameters = new Set<string>()
+  const collectPlaceholders = (text: string, path: string): string => {
+    for (const name of httpTemplatePlaceholders(text)) {
+      usedParameters.add(name)
+      if (!parameterNames.has(name)) {
+        issues.push({ code: 'HTTP_TEMPLATE_PARAM_UNDECLARED', path, message: `HTTP template references undeclared parameter ${name}` })
+      }
+    }
+    const staticText = text.replace(/\{[a-z][A-Za-z0-9_]*\}/gu, '')
+    if (/[{}]/u.test(staticText)) {
+      issues.push({ code: 'HTTP_TEMPLATE_PLACEHOLDER_INVALID', path, message: 'HTTP template contains a malformed parameter placeholder' })
+    }
+    return staticText
+  }
+  const pathStatic = collectPlaceholders(template.path, 'path')
+  const pathSegments = pathStatic.split('/')
+  if (!template.path.startsWith('/') || template.path.startsWith('//') || /[\x00-\x20\x7f?#\\]/u.test(pathStatic)
+    || pathStatic.includes('//') || pathStatic.includes('..') || /%2e|%2f|%5c/iu.test(pathStatic)
+    || pathSegments.some(segment => segment === '.' || segment === '..')) {
+    issues.push({ code: 'HTTP_TEMPLATE_PATH_INVALID', path: 'path', message: 'HTTP template path must be a safe relative path beginning with /' })
+  }
+  const queryNames = new Set<string>()
+  for (const [index, entry] of template.query.entries()) {
+    const path = `query[${index}]`
+    if (queryNames.has(entry.name)) {
+      issues.push({ code: 'HTTP_TEMPLATE_QUERY_DUPLICATE', path: `${path}.name`, message: `Duplicate query parameter ${entry.name}` })
+    }
+    queryNames.add(entry.name)
+    const staticValue = collectPlaceholders(entry.value, `${path}.value`)
+    if (!HTTP_TEMPLATE_QUERY_STATIC_PATTERN.test(staticValue)) {
+      issues.push({ code: 'HTTP_TEMPLATE_QUERY_INVALID', path: `${path}.value`, message: 'HTTP template query value contains unsafe static characters' })
+    }
+  }
+  for (const param of params) {
+    if (!usedParameters.has(param.name)) {
+      issues.push({ code: 'HTTP_TEMPLATE_PARAM_UNUSED', path: `params.${param.name}`, message: `Parameter ${param.name} is not referenced by the HTTP template` })
+    }
+  }
+  return issues
+}
+
+/**
+ * Validate HTTP endpoint configuration: unique endpoint references, HTTPS
+ * base URLs without embedded credentials, host/CIDR allowlists aligned with
+ * the base URL, and policy checks that reject private, loopback, link-local,
+ * and metadata addresses (unless provenance is TEST_FIXTURE for loopback and
+ * private ranges).
+ * @param http - HTTP transport configuration.
+ * @param provenance - configuration provenance.
+ * @returns validation issues; empty when valid.
+ */
+export function validateHttpConfig(http: HttpConfig, provenance: HttpProvenance): ConfigValidationIssue[] {
+  const issues: ConfigValidationIssue[] = []
+  const seen = new Set<string>()
+  for (const [index, endpoint] of http.endpoints.entries()) {
+    const path = `endpoints[${index}]`
+    if (seen.has(endpoint.endpointRef)) {
+      issues.push({ code: 'DUPLICATE_HTTP_ENDPOINT', path: `${path}.endpointRef`, message: `Duplicate HTTP endpoint ${endpoint.endpointRef}` })
+    }
+    seen.add(endpoint.endpointRef)
+    let parsed: URL | undefined
+    try {
+      parsed = new URL(endpoint.baseUrl)
+    } catch (error) {
+      if (error instanceof TypeError) {
+        issues.push({ code: 'INVALID_HTTP_ENDPOINT', path: `${path}.baseUrl`, message: `HTTP endpoint ${endpoint.baseUrl} is not a valid URL` })
+      } else {
+        throw error
+      }
+    }
+    const normalizedAllowedHosts: string[] = []
+    for (const [hostIndex, allowedHost] of endpoint.allowedHosts.entries()) {
+      const normalized = normalizeHttpHostname(allowedHost)
+      if (normalized === undefined) {
+        issues.push({ code: 'HTTP_ALLOWED_HOST_INVALID', path: `${path}.allowedHosts[${hostIndex}]`, message: `Allowed host ${allowedHost} is not a valid hostname or IP address` })
+        continue
+      }
+      normalizedAllowedHosts.push(normalized)
+      if (isHostnameBlocked(normalized, provenance)) {
+        issues.push({ code: 'HTTP_ALLOWED_HOST_BLOCKED', path: `${path}.allowedHosts[${hostIndex}]`, message: `Allowed host ${allowedHost} is blocked by endpoint policy` })
+      }
+    }
+    if (parsed !== undefined) {
+      if (parsed.protocol !== 'https:') {
+        issues.push({ code: 'HTTP_ENDPOINT_REQUIRES_TLS', path: `${path}.baseUrl`, message: 'HTTP collection endpoint must use HTTPS' })
+      }
+      if (parsed.username.length > 0 || parsed.password.length > 0) {
+        issues.push({ code: 'HTTP_ENDPOINT_EMBEDDED_CREDENTIALS', path: `${path}.baseUrl`, message: 'HTTP endpoint must not embed credentials; use credentialRef' })
+      }
+      if (parsed.search.length > 0 || parsed.hash.length > 0) {
+        issues.push({ code: 'INVALID_HTTP_ENDPOINT', path: `${path}.baseUrl`, message: 'HTTP endpoint baseUrl must not include a query string or fragment' })
+      }
+      const host = normalizeHttpHostname(parsed.hostname)
+      if (host === undefined) {
+        issues.push({ code: 'INVALID_HTTP_ENDPOINT', path: `${path}.baseUrl`, message: 'HTTP endpoint baseUrl hostname is invalid' })
+      } else {
+        if (!normalizedAllowedHosts.includes(host)) {
+          issues.push({ code: 'HTTP_ENDPOINT_HOST_NOT_ALLOWED', path: `${path}.baseUrl`, message: `HTTP endpoint host ${host} is not in allowedHosts` })
+        }
+        if (isHostnameBlocked(host, provenance)) {
+          issues.push({ code: 'HTTP_ENDPOINT_ADDRESS_BLOCKED', path: `${path}.baseUrl`, message: `HTTP endpoint host ${host} is blocked by endpoint policy` })
+        }
+      }
+    }
+    for (const [cidrIndex, cidrText] of endpoint.allowedCidrs.entries()) {
+      const cidr = parseCidrBlock(cidrText)
+      if (cidr === undefined) {
+        issues.push({ code: 'HTTP_ALLOWED_CIDR_INVALID', path: `${path}.allowedCidrs[${cidrIndex}]`, message: `Allowed CIDR ${cidrText} is not a valid CIDR block` })
+      } else if (cidrOverlapsBlockedAddress(cidr, provenance)) {
+        issues.push({ code: 'HTTP_ALLOWED_CIDR_BLOCKED', path: `${path}.allowedCidrs[${cidrIndex}]`, message: `Allowed CIDR ${cidrText} overlaps a blocked address range` })
+      }
+    }
+    if (endpoint.tls.serverName !== undefined && normalizeHttpHostname(endpoint.tls.serverName) === undefined) {
+      issues.push({ code: 'HTTP_TLS_SERVER_NAME_INVALID', path: `${path}.tls.serverName`, message: 'TLS serverName must be a valid hostname' })
+    }
+  }
+  return issues
+}
+
 /**
  * Validate cross-references inside a parsed business config: unique IDs,
  * source/target/template/mapping references, PII fields, metric and rule AST
@@ -723,6 +979,18 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
       issues.push({ ...issue, path: `${basePath}.${issue.path}` })
     }
   }
+  const httpTemplateById = new Map<string, HttpTemplateConfig>()
+  const httpTemplates = Array.isArray(config.httpTemplates) ? config.httpTemplates : []
+  for (const [index, template] of httpTemplates.entries()) {
+    const basePath = `httpTemplates[${index}]`
+    if (httpTemplateById.has(template.httpTemplateId)) {
+      issues.push({ code: 'DUPLICATE_HTTP_TEMPLATE', path: `${basePath}.httpTemplateId`, message: `Duplicate HTTP template ID ${template.httpTemplateId}` })
+    }
+    httpTemplateById.set(template.httpTemplateId, template)
+    for (const issue of validateHttpTemplateConfig(template)) {
+      issues.push({ ...issue, path: `${basePath}.${issue.path}` })
+    }
+  }
   const sshEndpointById = new Map<string, SshEndpointConfig>()
   if (config.ssh !== undefined) {
     for (const issue of validateSshConfig(config.ssh)) {
@@ -730,6 +998,15 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     }
     for (const endpoint of config.ssh.endpoints) {
       if (!sshEndpointById.has(endpoint.endpointRef)) sshEndpointById.set(endpoint.endpointRef, endpoint)
+    }
+  }
+  const httpEndpointById = new Map<string, HttpEndpointConfig>()
+  if (config.http !== undefined) {
+    for (const issue of validateHttpConfig(config.http, config.provenance)) {
+      issues.push({ ...issue, path: `http.${issue.path}` })
+    }
+    for (const endpoint of config.http.endpoints) {
+      if (!httpEndpointById.has(endpoint.endpointRef)) httpEndpointById.set(endpoint.endpointRef, endpoint)
     }
   }
   const mappingIds = new Set<string>()
@@ -797,6 +1074,25 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
         }
         if (!sshEndpointById.has(manifest.endpointRef)) {
           issues.push({ code: 'UNKNOWN_SSH_ENDPOINT', path: `${basePath}.mapping[${index}].endpointRef`, message: `Mapping ${manifest.mappingId} references an unregistered SSH endpoint` })
+        }
+      }
+      if (manifest.collectionMode === 'HTTP') {
+        const httpTemplate = manifest.httpTemplateId === undefined || manifest.httpTemplateId === null
+          ? undefined
+          : httpTemplateById.get(manifest.httpTemplateId)
+        if (httpTemplate === undefined) {
+          issues.push({ code: 'UNKNOWN_HTTP_TEMPLATE', path: `${basePath}.mapping[${index}].httpTemplateId`, message: `Mapping ${manifest.mappingId} references an unregistered HTTP template` })
+        } else {
+          if (typeof manifest.sourceReference !== 'string' && manifest.sourceReference.version !== undefined
+            && manifest.sourceReference.version !== httpTemplate.version) {
+            issues.push({ code: 'HTTP_TEMPLATE_VERSION_MISMATCH', path: `${basePath}.mapping[${index}].sourceReference.version`, message: `Mapping ${manifest.mappingId} pins HTTP template version ${manifest.sourceReference.version}, but ${httpTemplate.httpTemplateId} is version ${httpTemplate.version}` })
+          }
+          if (manifest.parserId !== httpTemplate.parserId || manifest.parserVersion !== httpTemplate.parserVersion) {
+            issues.push({ code: 'HTTP_PARSER_MISMATCH', path: `${basePath}.mapping[${index}].parserId`, message: `Mapping ${manifest.mappingId} parser ${manifest.parserId}@${manifest.parserVersion} does not match HTTP template parser ${httpTemplate.parserId}@${httpTemplate.parserVersion}` })
+          }
+        }
+        if (!httpEndpointById.has(manifest.endpointRef)) {
+          issues.push({ code: 'UNKNOWN_HTTP_ENDPOINT', path: `${basePath}.mapping[${index}].endpointRef`, message: `Mapping ${manifest.mappingId} references an unregistered HTTP endpoint` })
         }
       }
       if (manifest.targetId !== target.targetId) {

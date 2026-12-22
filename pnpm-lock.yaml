@@ -19668,6 +19668,9 @@ importers:
       '@types/ssh2':
         specifier: ^1.15.6
         version: 1.15.6
+      selfsigned:
+        specifier: ^4.0.1
+        version: 4.0.1
 
   packages/risk-monitor/plugin:
     dependencies:

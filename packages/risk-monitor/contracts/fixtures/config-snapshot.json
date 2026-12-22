@@ -369,7 +369,7 @@
             "component": "TOMCAT",
             "targetId": "target-app-1",
             "collectionMode": "HTTP",
-            "endpointRef": "https://app-1:8443/metrics",
+            "endpointRef": "endpoint-ref/http-app-1",
             "credentialRef": "RISK_MONITOR_HTTP_RO",
             "commandTemplateId": null,
             "httpTemplateId": "tpl-tomcat-metrics",
@@ -421,7 +421,11 @@
             "sampleInterval": "60s",
             "timeoutMs": 5000,
             "maxBytes": 65536,
-            "sourceReference": "https://app-1:8443/metrics",
+            "sourceReference": {
+              "type": "HTTP_TEMPLATE",
+              "id": "tpl-tomcat-metrics",
+              "version": "1"
+            },
             "configSnapshotId": null
           },
           {
@@ -1039,6 +1043,46 @@
       ],
       "connectTimeoutMs": 5000,
       "maxConcurrentConnections": 4,
+      "maxAttempts": 2,
+      "retryBackoffMs": 200
+    },
+    "httpTemplates": [
+      {
+        "httpTemplateId": "tpl-tomcat-metrics",
+        "version": "1",
+        "description": "Read Tomcat metrics fixture over HTTPS GET",
+        "method": "GET",
+        "readOnly": true,
+        "path": "/metrics/tomcat",
+        "query": [],
+        "params": [],
+        "parserId": "parser-tomcat",
+        "parserVersion": "1",
+        "timeoutMs": 5000,
+        "maxBytes": 65536,
+        "maxRequestsPerMinute": 60
+      }
+    ],
+    "http": {
+      "endpoints": [
+        {
+          "endpointRef": "endpoint-ref/http-app-1",
+          "baseUrl": "https://127.0.0.1:8443",
+          "allowedHosts": [
+            "127.0.0.1"
+          ],
+          "allowedCidrs": [
+            "127.0.0.1/32"
+          ],
+          "tls": {
+            "minVersion": "TLSv1.2"
+          },
+          "timeoutMs": 5000,
+          "maxBytes": 65536,
+          "maxRequestsPerMinute": 60
+        }
+      ],
+      "maxConcurrentRequests": 4,
       "maxAttempts": 2,
       "retryBackoffMs": 200
     }
