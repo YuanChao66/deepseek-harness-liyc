@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供基础设施适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照内容存储、带事务迁移、迁移前备份、回滚、单写者串行化、快照读、风险聚合 Journal 记录、任务租约、协作取消、Outbox/Inbox 幂等、启动恢复协调、导出与恢复演练的权威 SQLite 持久化适配器、只读 MySQL 数据源适配器、确定性调度器外壳、空操作管理员 watcher、日志审计输出、系统时钟与标识符生成器，以及未实现用例适配器。
+`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供基础设施适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照内容存储、带事务迁移、迁移前备份、回滚、单写者串行化、快照读、风险聚合 Journal 记录、任务租约、协作取消、Outbox/Inbox 幂等、启动恢复协调、导出与恢复演练的权威 SQLite 持久化适配器、只读 MySQL 与 SSH 数据源适配器、确定性调度器外壳、空操作管理员 watcher、日志审计输出、系统时钟与标识符生成器，以及未实现用例适配器。
 
 ## 目录
 
@@ -37,6 +37,10 @@ kind: "package-reference"
 `SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。它通过 `putEvent` 与 `putEventLifecycle` 保存 `Event` 与 `EventLifecycle` 行：事件写入拒绝原地修改不可变字段，只允许合法状态转换，检测幂等键冲突，并在读回冻结的 schema v1 行时推导 `piiLevel` 与 `auditRef` 等仅契约字段。作为 `ConfigStorePort`，它持久化不可变配置快照，在同一事务中执行带审计记录的比较并交换激活与回滚状态转换，拒绝 `previousActiveStatus` 与观察到的活动快照不一致或版本已存在的提交，存储带幂等与重放检查的管理员命令与 nonce，并按幂等键查询或插入巡检周期。
 
 任务写事务为应用层任务管理器提供按幂等键查找任务、按状态列出任务，以及租约行的读取、写入与删除。
+
+### SSH 采集源
+
+`Ssh2SourceClientFactory` 用 `ssh2` 实现应用层 `SshSourceClientFactory` 端口。它在连接时从 `username:password`、与端点用户名配对的裸密码，或包含密码或私钥及可选口令的 JSON 对象解析凭证材料。`hostVerifier` 回调把服务器主机密钥与配置的固定 SHA-256 指纹比对，从不跳过校验；不匹配时以 `HOST_KEY_MISMATCH` 失败，错误从不包含凭证或主机地址。共享信号量执行 `maxConcurrentConnections`，等待空闲槽位并在 `close` 时释放。可重试的连接与命令失败（含超时）按 `retryBackoffMs` 重试至多 `maxAttempts` 次。命令从已校验模板渲染为单引号 argv 词元，通过 `exec` 执行，并受 `timeoutMs` 与 `maxBytes` 限制；超过 `maxBytes` 的输出被截断并以 `truncated: true` 报告，使服务把它当作 `PARTIAL`，而超时与非零退出映射为结构化 `TIMEOUT` 或 `EXEC_FAILED` 错误。
 
 ### MySQL 数据源采集
 
@@ -71,6 +75,7 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 | `src/config-snapshot-content.ts` | 保存不可变配置快照旁路文件的 `FileConfigSnapshotContentAdapter` |
 | `src/persistence.ts` | `SqlitePersistenceAdapter`：迁移、备份与回滚、事务、租约、Outbox/Inbox、恢复协调、导出、配置快照与管理员命令 |
 | `src/mysql-source.ts` | `MySql2SourceClientFactory`：只读 MySQL 连接、参数化单语句查询、截断与脱敏错误映射 |
+| `src/ssh-source.ts` | `Ssh2SourceClientFactory`：固定主机密钥校验、凭证解析、并发与重试上限、只读命令执行、输出截断与脱敏错误映射 |
 | `src/storage.ts` | 以 `SqliteBootstrapStorageAdapter` 兼容再导出持久化适配器 |
 | `src/export.ts` | 带确定性哈希的 JSON/JSONL 导出与 `VACUUM INTO` 备份 |
 | `src/recovery-drill.ts` | 备份恢复与迁移后完整性演练 |
@@ -117,3 +122,4 @@ P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StorageP
 - 归档或删除到期记录的保留任务暂缓；保留周期由业务 YAML 承载，Host 配置不引入额外阈值。
 - `DeterministicSchedulerAdapter` 不执行定时采集，`UnavailableToolUseCaseAdapter` 在业务用例实现前对每个业务工具返回结构化 `INTERNAL_ERROR`。
 - `tests/mysql-source.integration.spec.ts` 中的真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未设置变量时跳过；其余单元与集成测试使用注入的假源客户端。生产表与列映射依赖 TBD-001 与 G1，仓库只附带 `TEST_FIXTURE` 样例。
+- `tests/ssh-source.integration.spec.ts` 中的 SSH 集成测试用临时 RSA 主机密钥启动进程内 `ssh2` 服务器；生产端点与命令模板依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例，组件解析器属于 C7。

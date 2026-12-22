@@ -34,13 +34,15 @@
     "@deepseek-ai/dsh-risk-monitor-application": "workspace:*",
     "@deepseek-ai/dsh-risk-monitor-contracts": "workspace:*",
     "js-yaml": "^4.3.2",
-    "mysql2": "^3.27.0"
+    "mysql2": "^3.27.0",
+    "ssh2": "^2.0.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@types/js-yaml": "^4.0.9"
+    "@types/js-yaml": "^4.0.9",
+    "@types/ssh2": "^1.15.6"
   }
 }

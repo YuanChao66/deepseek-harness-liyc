@@ -938,6 +938,109 @@
         "otherSyncMs": 5000,
         "asyncCreateMs": 5000
       }
+    },
+    "commandTemplates": [
+      {
+        "commandTemplateId": "tpl-java-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/java.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-redis-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/redis.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-mysql-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/mysql.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-nginx-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/nginx.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-docker-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/docker.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-zookeeper-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/zookeeper.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-apache-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/apache.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      }
+    ],
+    "ssh": {
+      "endpoints": [
+        {
+          "endpointRef": "endpoint-ref/ssh-app-1",
+          "host": "127.0.0.1",
+          "port": 22,
+          "username": "risk-monitor",
+          "hostKeyFingerprints": [
+            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          ]
+        }
+      ],
+      "connectTimeoutMs": 5000,
+      "maxConcurrentConnections": 4,
+      "maxAttempts": 2,
+      "retryBackoffMs": 200
     }
   }
 }

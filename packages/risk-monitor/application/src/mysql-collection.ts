@@ -25,9 +25,14 @@ export type RiskMonitorCollectionErrorCode =
   | 'SOURCE_NOT_FOUND'
   | 'SOURCE_NOT_MYSQL'
   | 'SOURCE_MAPPING_MISSING'
+  | 'TARGET_NOT_FOUND'
+  | 'TARGET_DISABLED'
+  | 'TARGET_MAPPING_MISSING'
+  | 'TARGET_NOT_SSH'
   | 'MAPPING_INVALID'
   | 'QUERY_REJECTED'
   | 'READ_ONLY_REQUIRED'
+  | 'HOST_KEY_MISMATCH'
   | 'TABLE_NOT_AUTHORIZED'
   | 'COLUMN_NOT_AUTHORIZED'
   | 'CREDENTIAL_UNAVAILABLE'
@@ -216,9 +221,6 @@ export function planMySqlCollectionQuery(input: CollectionQueryPlanInput): Colle
   if (source.sourceType !== 'MYSQL') {
     throw new RiskMonitorCollectionError(`Source ${source.sourceId} is not a MYSQL source`, 'SOURCE_NOT_MYSQL')
   }
-  if (source.readOnly !== true) {
-    throw new RiskMonitorCollectionError('Collection requires a read-only source', 'READ_ONLY_REQUIRED')
-  }
   const mapping = source.mapping
   if (!mapping) {
     throw new RiskMonitorCollectionError(`Source ${source.sourceId} has no mapping manifest`, 'SOURCE_MAPPING_MISSING')
@@ -296,7 +298,7 @@ export function planMySqlCollectionQuery(input: CollectionQueryPlanInput): Colle
   }
   const orderBy = [`\`${watermark.column}\``, ...mapping.primaryKey.map(column => `\`${column}\``)].join(', ')
   const cursor = input.cursor ?? null
-  if (cursor === null || cursor.watermarkValue === null || cursor.watermarkValue === undefined) {
+  if (cursor === null) {
     return {
       mode,
       sourceId: source.sourceId,

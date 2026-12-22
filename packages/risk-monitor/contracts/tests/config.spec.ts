@@ -214,6 +214,42 @@ const businessConfig: BusinessConfig = {
       mapping: [componentManifest('JAVA'), componentManifest('TOMCAT')],
     },
   ],
+  commandTemplates: [
+    {
+      commandTemplateId: 'template-java',
+      version: '1',
+      command: ['cat', '/opt/risk-monitor/metrics/java.json'],
+      readOnly: true,
+      timeoutMs: 5000,
+      maxBytes: 65536,
+    },
+    {
+      commandTemplateId: 'template-tomcat',
+      version: '1',
+      command: ['cat', '/opt/risk-monitor/metrics/tomcat.json'],
+      readOnly: true,
+      timeoutMs: 5000,
+      maxBytes: 65536,
+    },
+  ],
+  ssh: {
+    endpoints: [
+      {
+        endpointRef: 'host:java',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'risk-monitor',
+        hostKeyFingerprints: ['SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'],
+      },
+      {
+        endpointRef: 'host:tomcat',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'risk-monitor',
+        hostKeyFingerprints: ['SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'],
+      },
+    ],
+  },
   metricProfiles: [
     {
       metricProfileId: 'default-metrics',

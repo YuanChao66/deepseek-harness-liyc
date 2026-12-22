@@ -258,6 +258,24 @@ export function makeTestBusinessConfig(): BusinessConfig {
         asyncCreateMs: 5000,
       },
     },
+    commandTemplates: [{
+      commandTemplateId: 'cmd-java',
+      version: '1',
+      description: 'Read JVM metrics fixture for the Java component',
+      command: ['cat', '/opt/risk-monitor/metrics/java.json'],
+      readOnly: true,
+      timeoutMs: 5000,
+      maxBytes: 65536,
+    }],
+    ssh: {
+      endpoints: [{
+        endpointRef: 'endpoint-ref/ssh',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'risk-monitor',
+        hostKeyFingerprints: ['SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'],
+      }],
+    },
   })
 }
 

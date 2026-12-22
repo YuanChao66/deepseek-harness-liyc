@@ -14,7 +14,6 @@ import {
   SOURCE_TYPES,
   type Component,
   type ProposalCategory,
-  type ProposalType,
   type Severity,
 } from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
@@ -28,7 +27,6 @@ import {
 } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
-import type { RuleAst } from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /** A config validation issue. */
 export interface ConfigValidationIssue {
@@ -249,7 +247,7 @@ export type ScoringConfig = z.infer<typeof scoringConfigSchema>
 /** Proposal catalog entry: closed category and its allowed proposal types. */
 export const proposalCatalogEntrySchema = z.strictObject({
   category: z.enum(PROPOSAL_CATEGORIES),
-  proposalTypes: z.array(z.enum(Object.values(PROPOSAL_TYPES_BY_CATEGORY).flat() as ProposalType[])).min(1),
+  proposalTypes: z.array(z.enum(Object.values(PROPOSAL_TYPES_BY_CATEGORY).flat())).min(1),
 })
 /** Proposal catalog entry. */
 export type ProposalCatalogEntry = z.infer<typeof proposalCatalogEntrySchema>
@@ -347,6 +345,92 @@ export const queriesConfigSchema = z.strictObject({
 /** Queries config. */
 export type QueriesConfig = z.infer<typeof queriesConfigSchema>
 
+/** Parameter value types supported by SSH command templates (§6.3). */
+export const COMMAND_TEMPLATE_PARAMETER_TYPES = ['STRING', 'INTEGER', 'ENUM'] as const
+
+/** Declared parameter of a predefined SSH command template. */
+export const commandTemplateParameterSchema = z.strictObject({
+  name: z.string().regex(/^[a-z][A-Za-z0-9_]*$/u, 'Expected a lowercase parameter name'),
+  type: z.enum(COMMAND_TEMPLATE_PARAMETER_TYPES),
+  required: z.boolean().default(true),
+  pattern: z.string().min(1).optional(),
+  allowedValues: z.array(z.string().min(1)).min(1).optional(),
+  maxLength: z.number().int().positive().optional(),
+})
+/** Declared parameter of a predefined SSH command template. */
+export type CommandTemplateParameter = z.infer<typeof commandTemplateParameterSchema>
+
+/**
+ * Predefined read-only SSH command template (§6.3). `command` is an argv list:
+ * the executable is fixed and only declared `{param}` placeholders are bound
+ * to values at collection time. The version is part of the config snapshot.
+ */
+export const commandTemplateConfigSchema = z.strictObject({
+  commandTemplateId: idSchema,
+  version: schemaVersionSchema,
+  description: z.string().min(1).optional(),
+  command: z.array(z.string().min(1)).min(1),
+  params: z.array(commandTemplateParameterSchema).default([]),
+  readOnly: z.literal(true),
+  timeoutMs: z.number().int().positive(),
+  maxBytes: z.number().int().positive(),
+})
+/** Predefined read-only SSH command template. */
+export type CommandTemplateConfig = z.infer<typeof commandTemplateConfigSchema>
+
+/** Read-only executables allowed as the first token of an SSH command template. */
+export const SSH_READ_ONLY_COMMANDS = [
+  'cat',
+  'head',
+  'tail',
+  'grep',
+  'wc',
+  'cut',
+  'sort',
+  'uniq',
+  'tr',
+  'stat',
+  'ps',
+  'free',
+  'uptime',
+  'df',
+  'vmstat',
+  'mpstat',
+  'iostat',
+  'pidstat',
+  'ss',
+  'netstat',
+  'hostname',
+  'uname',
+] as const
+
+/** OpenSSH-style SHA-256 host key fingerprint (`SHA256:<base64>`). */
+export const SSH_HOST_KEY_FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}=?$/u
+
+/** Controlled SSH endpoint configuration with pinned host key fingerprints. */
+export const sshEndpointConfigSchema = z.strictObject({
+  endpointRef: z.string().min(1),
+  host: z.string().regex(/^[A-Za-z0-9._:-]+$/u, 'Expected a hostname or IP address'),
+  port: z.number().int().min(1).max(65535).default(22),
+  username: z.string().regex(/^[A-Za-z0-9_.-]+$/u, 'Expected a POSIX user name').optional(),
+  hostKeyFingerprints: z
+    .array(z.string().regex(SSH_HOST_KEY_FINGERPRINT_PATTERN, 'Expected a SHA256 host key fingerprint'))
+    .min(1),
+})
+/** Controlled SSH endpoint configuration. */
+export type SshEndpointConfig = z.infer<typeof sshEndpointConfigSchema>
+
+/** SSH transport limits and pinned endpoints (§6.3). */
+export const sshConfigSchema = z.strictObject({
+  endpoints: z.array(sshEndpointConfigSchema).min(1),
+  connectTimeoutMs: z.number().int().positive().default(5000),
+  maxConcurrentConnections: z.number().int().positive().default(4),
+  maxAttempts: z.number().int().min(1).max(10).default(2),
+  retryBackoffMs: z.number().int().nonnegative().default(200),
+})
+/** SSH transport config. */
+export type SshConfig = z.infer<typeof sshConfigSchema>
+
 /**
  * Five task concurrency budgets (§8.5): global and one budget per task type.
  * Values are positive integers and are read by TaskManager on every claim.
@@ -382,6 +466,8 @@ export const businessConfigSchema = z.strictObject({
   lateData: lateDataConfigSchema.optional(),
   pii: piiConfigSchema,
   queries: queriesConfigSchema,
+  commandTemplates: z.array(commandTemplateConfigSchema).default([]),
+  ssh: sshConfigSchema.optional(),
 })
 /** Business risk config. */
 export type BusinessConfig = z.infer<typeof businessConfigSchema>
@@ -451,6 +537,143 @@ export function validateProposalCatalog(catalog: readonly ProposalCatalogEntry[]
   return issues
 }
 
+const UNSAFE_COMMAND_TEXT_PATTERN = /[\x00-\x1f\x7f;&|<>$`()\[\]*?~!#\\"']/u
+const UNSAFE_PARAMETER_VALUE_PATTERN = /[\x00-\x20\x7f/\\;&|<>$`()\[\]*?~!#{}"']/u
+const COMMAND_PLACEHOLDER_PATTERN = /\{([a-z][A-Za-z0-9_]*)\}/gu
+
+/**
+ * Check whether a template parameter value is safe for shell argument binding:
+ * no whitespace, control characters, path separators, traversal, option prefix,
+ * or shell metacharacters (§6.3).
+ * @param value - parameter value supplied for a command template.
+ * @returns true when the value is safe to bind into a command argument.
+ */
+export function isSafeSshParameterValue(value: string): boolean {
+  if (value.length === 0 || value.startsWith('-') || value.includes('..')) return false
+  return !UNSAFE_PARAMETER_VALUE_PATTERN.test(value)
+}
+
+/**
+ * Validate a predefined SSH command template: fixed read-only executable,
+ * declared placeholders only, no shell control characters, redirects, pipes,
+ * command substitution, or path traversal (§6.3).
+ * @param template - command template configuration.
+ * @returns validation issues; empty when valid.
+ */
+export function validateCommandTemplateConfig(template: CommandTemplateConfig): ConfigValidationIssue[] {
+  const issues: ConfigValidationIssue[] = []
+  const params = Array.isArray(template.params) ? template.params : []
+  const executable = template.command[0]
+  if (executable === undefined) {
+    issues.push({ code: 'COMMAND_TEMPLATE_EMPTY', path: 'command', message: 'Command template requires an executable' })
+    return issues
+  }
+  if (/\{[a-z][A-Za-z0-9_]*\}/u.test(executable)) {
+    issues.push({ code: 'COMMAND_TEMPLATE_EXECUTABLE_PARAMETER', path: 'command[0]', message: 'Command executable cannot contain parameter placeholders' })
+  }
+  const segments = executable.split('/')
+  if (executable.startsWith('/')) segments.shift()
+  if (executable.length === 0 || segments.length === 0 || segments.some(segment => segment === '' || segment === '.' || segment === '..')
+    || !/^[A-Za-z0-9._/-]+$/u.test(executable)) {
+    issues.push({ code: 'COMMAND_TEMPLATE_EXECUTABLE_INVALID', path: 'command[0]', message: 'Command executable must be a bare name or absolute path without traversal' })
+  } else {
+    const basename = segments[segments.length - 1] ?? ''
+    if (!(SSH_READ_ONLY_COMMANDS as readonly string[]).includes(basename)) {
+      issues.push({ code: 'COMMAND_TEMPLATE_NOT_READ_ONLY', path: 'command[0]', message: `Executable ${basename} is not in the read-only command allowlist` })
+    }
+  }
+  const parameterNames = new Set<string>()
+  for (const [index, param] of params.entries()) {
+    const path = `params[${index}]`
+    if (parameterNames.has(param.name)) {
+      issues.push({ code: 'DUPLICATE_COMMAND_TEMPLATE_PARAM', path: `${path}.name`, message: `Duplicate parameter ${param.name}` })
+    }
+    parameterNames.add(param.name)
+    if (param.type === 'ENUM') {
+      if (param.allowedValues === undefined || param.allowedValues.length === 0) {
+        issues.push({ code: 'COMMAND_TEMPLATE_ENUM_VALUES_MISSING', path: `${path}.allowedValues`, message: `ENUM parameter ${param.name} requires allowedValues` })
+      } else {
+        for (const value of param.allowedValues) {
+          if (!isSafeSshParameterValue(value)) {
+            issues.push({ code: 'COMMAND_TEMPLATE_PARAM_VALUE_UNSAFE', path: `${path}.allowedValues`, message: `ENUM parameter ${param.name} contains an unsafe value` })
+          }
+        }
+      }
+    } else if (param.allowedValues !== undefined) {
+      issues.push({ code: 'COMMAND_TEMPLATE_ENUM_VALUES_UNEXPECTED', path: `${path}.allowedValues`, message: 'Only ENUM parameters may declare allowedValues' })
+    }
+    if (param.type === 'INTEGER' && param.pattern !== undefined) {
+      issues.push({ code: 'COMMAND_TEMPLATE_PATTERN_UNEXPECTED', path: `${path}.pattern`, message: 'INTEGER parameters cannot declare a string pattern' })
+    }
+    if (param.pattern !== undefined) {
+      try {
+        new RegExp(param.pattern, 'u')
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          issues.push({ code: 'COMMAND_TEMPLATE_PATTERN_INVALID', path: `${path}.pattern`, message: `Parameter ${param.name} has an invalid pattern` })
+        } else {
+          throw error
+        }
+      }
+    }
+  }
+  const usedParameters = new Set<string>()
+  for (let index = 1; index < template.command.length; index += 1) {
+    const arg = template.command[index]
+    if (arg === undefined) continue
+    const placeholders = [...arg.matchAll(COMMAND_PLACEHOLDER_PATTERN)].map(match => match[1] ?? '')
+    for (const name of placeholders) {
+      usedParameters.add(name)
+      if (!parameterNames.has(name)) {
+        issues.push({ code: 'COMMAND_TEMPLATE_PARAM_UNDECLARED', path: `command[${index}]`, message: `Command references undeclared parameter ${name}` })
+      }
+    }
+    const staticText = arg.replace(/\{[a-z][A-Za-z0-9_]*\}/gu, '')
+    if (/[{}]/u.test(staticText)) {
+      issues.push({ code: 'COMMAND_TEMPLATE_PLACEHOLDER_INVALID', path: `command[${index}]`, message: 'Command contains a malformed parameter placeholder' })
+    }
+    if (UNSAFE_COMMAND_TEXT_PATTERN.test(staticText)) {
+      issues.push({ code: 'COMMAND_TEMPLATE_SHELL_METACHARACTER', path: `command[${index}]`, message: 'Command argument contains a forbidden shell control character or metacharacter' })
+    }
+    if (staticText.includes('..')) {
+      issues.push({ code: 'COMMAND_TEMPLATE_PATH_TRAVERSAL', path: `command[${index}]`, message: 'Command argument contains path traversal' })
+    }
+  }
+  for (const param of params) {
+    if (!usedParameters.has(param.name)) {
+      issues.push({ code: 'COMMAND_TEMPLATE_PARAM_UNUSED', path: `params.${param.name}`, message: `Parameter ${param.name} is not referenced by the command` })
+    }
+  }
+  return issues
+}
+
+/**
+ * Validate SSH endpoint configuration: unique endpoint references, host names
+ * without embedded credentials or traversal, and pinned host key fingerprints.
+ * @param ssh - SSH transport configuration.
+ * @returns validation issues; empty when valid.
+ */
+export function validateSshConfig(ssh: SshConfig): ConfigValidationIssue[] {
+  const issues: ConfigValidationIssue[] = []
+  const seen = new Set<string>()
+  for (const [index, endpoint] of ssh.endpoints.entries()) {
+    const path = `ssh.endpoints[${index}]`
+    if (seen.has(endpoint.endpointRef)) {
+      issues.push({ code: 'DUPLICATE_SSH_ENDPOINT', path: `${path}.endpointRef`, message: `Duplicate SSH endpoint ${endpoint.endpointRef}` })
+    }
+    seen.add(endpoint.endpointRef)
+    if (endpoint.host.includes('..')) {
+      issues.push({ code: 'SSH_ENDPOINT_HOST_INVALID', path: `${path}.host`, message: 'SSH endpoint host must not contain traversal segments' })
+    }
+    for (const fingerprint of endpoint.hostKeyFingerprints) {
+      if (!SSH_HOST_KEY_FINGERPRINT_PATTERN.test(fingerprint)) {
+        issues.push({ code: 'SSH_HOST_KEY_FINGERPRINT_INVALID', path: `${path}.hostKeyFingerprints`, message: 'Host key fingerprint must use the SHA256:<base64> form' })
+      }
+    }
+  }
+  return issues
+}
+
 /**
  * Validate cross-references inside a parsed business config: unique IDs,
  * source/target/template/mapping references, PII fields, metric and rule AST
@@ -486,6 +709,27 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
   for (const source of config.sources) {
     if (source.queryTemplateId && !templateById.has(source.queryTemplateId)) {
       issues.push({ code: 'UNKNOWN_QUERY_TEMPLATE', path: `sources.${source.sourceId}.queryTemplateId`, message: `Source references unknown query template ${source.queryTemplateId}` })
+    }
+  }
+  const commandTemplateById = new Map<string, CommandTemplateConfig>()
+  const commandTemplates = Array.isArray(config.commandTemplates) ? config.commandTemplates : []
+  for (const [index, template] of commandTemplates.entries()) {
+    const basePath = `commandTemplates[${index}]`
+    if (commandTemplateById.has(template.commandTemplateId)) {
+      issues.push({ code: 'DUPLICATE_COMMAND_TEMPLATE', path: `${basePath}.commandTemplateId`, message: `Duplicate command template ID ${template.commandTemplateId}` })
+    }
+    commandTemplateById.set(template.commandTemplateId, template)
+    for (const issue of validateCommandTemplateConfig(template)) {
+      issues.push({ ...issue, path: `${basePath}.${issue.path}` })
+    }
+  }
+  const sshEndpointById = new Map<string, SshEndpointConfig>()
+  if (config.ssh !== undefined) {
+    for (const issue of validateSshConfig(config.ssh)) {
+      issues.push({ ...issue, path: `ssh.${issue.path}` })
+    }
+    for (const endpoint of config.ssh.endpoints) {
+      if (!sshEndpointById.has(endpoint.endpointRef)) sshEndpointById.set(endpoint.endpointRef, endpoint)
     }
   }
   const mappingIds = new Set<string>()
@@ -541,6 +785,20 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
       for (const issue of validateComponentMappingManifest(manifest)) {
         issues.push({ ...issue, path: `${basePath}.mapping[${index}].${issue.path}` })
       }
+      if (manifest.collectionMode === 'SSH') {
+        const commandTemplate = manifest.commandTemplateId === undefined || manifest.commandTemplateId === null
+          ? undefined
+          : commandTemplateById.get(manifest.commandTemplateId)
+        if (commandTemplate === undefined) {
+          issues.push({ code: 'UNKNOWN_COMMAND_TEMPLATE', path: `${basePath}.mapping[${index}].commandTemplateId`, message: `Mapping ${manifest.mappingId} references an unregistered SSH command template` })
+        } else if (typeof manifest.sourceReference !== 'string' && manifest.sourceReference.version !== undefined
+          && manifest.sourceReference.version !== commandTemplate.version) {
+          issues.push({ code: 'COMMAND_TEMPLATE_VERSION_MISMATCH', path: `${basePath}.mapping[${index}].sourceReference.version`, message: `Mapping ${manifest.mappingId} pins command template version ${manifest.sourceReference.version}, but ${commandTemplate.commandTemplateId} is version ${commandTemplate.version}` })
+        }
+        if (!sshEndpointById.has(manifest.endpointRef)) {
+          issues.push({ code: 'UNKNOWN_SSH_ENDPOINT', path: `${basePath}.mapping[${index}].endpointRef`, message: `Mapping ${manifest.mappingId} references an unregistered SSH endpoint` })
+        }
+      }
       if (manifest.targetId !== target.targetId) {
         issues.push({ code: 'MAPPING_TARGET_MISMATCH', path: `${basePath}.mapping[${index}].targetId`, message: `Mapping ${manifest.mappingId} targets ${manifest.targetId}, not ${target.targetId}` })
       }
@@ -594,7 +852,7 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     }
     ruleProfileIds.add(profile.ruleProfileId)
     const ruleIssues = validateRuleSet(
-      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when as RuleAst })),
+      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when })),
       { metricDefinitions },
     )
     for (const issue of ruleIssues) {
@@ -923,6 +1181,7 @@ export const COMPONENT_FAILURE_OUTCOMES = ['TASK_ERROR', 'DATA_QUALITY'] as cons
 export const componentSourceReferenceObjectSchema = z.strictObject({
   type: z.enum(['SSH_TEMPLATE', 'HTTP_TEMPLATE']),
   id: z.string().min(1),
+  version: z.string().min(1).optional(),
 })
 /** Component mapping source reference: logical reference string or versioned template object. */
 export const componentSourceReferenceSchema = z.union([z.string().min(1), componentSourceReferenceObjectSchema])
