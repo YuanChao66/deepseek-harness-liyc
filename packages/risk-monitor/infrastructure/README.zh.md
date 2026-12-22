@@ -34,7 +34,7 @@ kind: "package-reference"
 
 ### SQLite 持久化
 
-`SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。
+`SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。它通过 `putEvent` 与 `putEventLifecycle` 保存 `Event` 与 `EventLifecycle` 行：事件写入拒绝原地修改不可变字段，只允许合法状态转换，检测幂等键冲突，并在读回冻结的 schema v1 行时推导 `piiLevel` 与 `auditRef` 等仅契约字段。
 
 任务写事务为应用层任务管理器提供按幂等键查找任务、按状态列出任务，以及租约行的读取、写入与删除。
 

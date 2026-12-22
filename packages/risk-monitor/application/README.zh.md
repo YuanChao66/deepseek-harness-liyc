@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把任务持久化为异步任务并处理幂等、租约、取消、截止时间与并发预算的任务管理器、无副作用的查询任务状态服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务、把任务持久化为异步任务并处理幂等、租约、取消、截止时间与并发预算的任务管理器、无副作用的查询任务状态服务、把采集事件标准化并持久化、版本化与处置的事件标准化辅助函数与事件生命周期服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -44,6 +44,10 @@ kind: "package-reference"
 
 `TaskManager` 在写事务中把每个任务持久化为 `QUEUED`，推导周期与非周期任务的幂等键，并对键相同且输入哈希相同的请求返回已有任务；周期任务键相同但输入哈希不同时抛出 `IDEMPOTENCY_CONFLICT`。`claimTask` 只在业务配置的全局与分类型并发预算内接纳任务，把过期租约标记为 `UNKNOWN`，并记录租约、尝试次数与审计；`heartbeatTask`、`updateProgress`、`completeTask` 与 `releaseTask` 要求当前租约持有者。`requestCancel` 记录协作取消，`checkpointCancellation` 完成取消任务，超过 `deadlineAt` 的完成请求得到 `TIMED_OUT`。`QueryTaskStatusService` 无副作用地读取任务或巡检周期，返回分离的 `taskStatus` 与 `collectionStatus`（含 `PARTIAL` 覆盖原因）；`QueryTaskStatusUseCase` 路由 `query_task_status` 并委托其他工具名。
 
+### 事件标准化与生命周期
+
+`events.ts` 把墙钟与带偏移时间戳规范化为 UTC，按半开窗口计算业务时段，构造五类事件 DTO 载荷，在不改写原始时间戳的前提下标记时间顺序偏差，按数据源、表、主键与源版本生成幂等键，并把映射后的源数据行与系统指标样本标准化为 `Event` 记录，其 `DataQuality` 独立于采集状态与事件状态。`EventLifecycleService` 在单个持久化事务内接收 Event：拒绝原地修改，把完全相同的重放作为 `DUPLICATE` 返回且不新增行，在源版本变化时创建新 Event 版本并把此前已接受的版本标记为 `SUPERSEDED`，保留 `QUARANTINED` 事件等待 `ACCEPT` 或 `REJECT` 处置，并执行迟到数据策略：阈值内记录递增的重算版本并保留配置的历史数量，超过阈值则丢弃事件、写审计记录并调用告警接收器。`PersistencePort`、`PersistenceWriteTransaction` 与 `PersistenceSnapshotReader` 提供 Event、EventLifecycle 与审计记录的读写；`RiskMonitorEventError` 携带事件错误码。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -62,6 +66,8 @@ kind: "package-reference"
 | `src/query-task-status.ts` | 无副作用状态查询的 `QueryTaskStatusService` 与 `QueryTaskStatusUseCase` |
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类与锁持有者元数据 |
+| `src/events.ts` | 时间戳规范化、事件 DTO 构造、映射行与指标标准化、幂等、状态与生命周期转换、迟到数据判定 |
+| `src/event-lifecycle.ts` | `EventLifecycleService` 接收、版本化、替代、隔离处置、迟到重算与丢弃告警以及审计记录 |
 | `src/index.ts` | 公共再导出 |
 
 编排器只认识端口，从不导入基础设施代码。协调器负责原子的风险聚合写入与 Journal 记录，但把 SQLite 细节留给持久化端口。工具处理只做参数校验、就绪判断、幂等哈希记录、审计与单个用例调用；业务规则留在领域层。
@@ -99,3 +105,4 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 
 - 默认用例适配器把 `query_task_status` 路由到 `QueryTaskStatusService`；其余十个业务工具在业务工作流票实现之前仍返回结构化 `INTERNAL_ERROR`。
 - 权威持久化由基础设施包实现；配置快照与热更新、凭证解析、审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
+- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。迟到重算记录为带版本的审计请求；实际指标重算版本属于 R1。

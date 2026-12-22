@@ -44,7 +44,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 ### Configuration
 
-`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`).
+`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`). The optional `lateData` policy sets the lateness `threshold` and the `recalcVersionRetention` count (default 2).
 
 `businessConfigSchema` requires a `concurrency` block with positive integer `global`, `collection`, `evaluation`, `notification`, and `report` budgets; the sample YAML and configuration fixture use 8/3/2/1/1.
 

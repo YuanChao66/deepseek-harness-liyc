@@ -222,6 +222,19 @@ export const retentionConfigSchema = z.strictObject({
 /** Retention config. */
 export type RetentionConfig = z.infer<typeof retentionConfigSchema>
 
+/**
+ * Late-data policy (§4.1.5): events whose ingestion lateness exceeds
+ * `threshold` are dropped and alerted; events within the threshold trigger a
+ * versioned historical-window recalculation. `recalcVersionRetention` keeps
+ * the current calculation version plus that many historical versions.
+ */
+export const lateDataConfigSchema = z.strictObject({
+  threshold: durationSchema,
+  recalcVersionRetention: z.number().int().min(1).default(2),
+})
+/** Late-data policy config. */
+export type LateDataConfig = z.infer<typeof lateDataConfigSchema>
+
 /** PII classification config: class, fields, redaction, retention. */
 export const piiConfigSchema = z.strictObject({
   classes: z
@@ -304,6 +317,7 @@ export const businessConfigSchema = z.strictObject({
   proposalCatalog: z.array(proposalCatalogEntrySchema).min(1),
   notification: notificationConfigSchema,
   retention: retentionConfigSchema,
+  lateData: lateDataConfigSchema.optional(),
   pii: piiConfigSchema,
   queries: queriesConfigSchema,
 })

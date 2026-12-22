@@ -134,6 +134,9 @@ retention:
   proposalDays: 180
   reportDays: 365
   auditDays: 730
+lateData:
+  threshold: 1h
+  recalcVersionRetention: 2
 pii:
   classes:
     - piiClass: CUSTOMER_ID
