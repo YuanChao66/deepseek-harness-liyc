@@ -1,5 +1,5 @@
 ---
-description: "risk-monitor Host 生命周期编排、服务端口、工具调用服务、审计记录构造器与结构化生命周期错误。"
+description: "risk-monitor Host 生命周期编排、服务与持久化端口、风险聚合事务协调器、工具调用服务、审计记录构造器与结构化生命周期错误。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、按冻结契约校验输入输出并写审计记录的工具调用服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口接口、把单个风险聚合与逻辑 Journal 记录一起提交的持久化事务协调器、按冻结契约校验输入输出并写审计记录的工具调用服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -26,11 +26,15 @@ kind: "package-reference"
 
 ### 生命周期编排
 
-`LifecycleOrchestrator` 按顺序执行 `LIFECYCLE_START_STEPS`：`config.resolve`、`businessConfig.loadAndValidate`、`lock.acquire`、`storage.openAndMigrate`、`storage.restore`、`scheduler.start`、`tools.registerAll`、`admin.start`、`readiness.markReady`。关闭时先标记运行时未就绪，再按顺序执行 `LIFECYCLE_STOP_STEPS`：`scheduler.stopAcceptingSchedules`、`scheduler.stopClaimingTasks`、`scheduler.drainInFlightOrReleaseLeases`、`storage.flushOutbox`、`tools.unregisterAll`、`admin.stop`、`storage.close`、`lock.release`。启动失败会停止接收工作并按逆序释放资源；锁冲突在抛出 `RiskMonitorLockConflictError` 之前写入一条 `SYSTEM` 审计记录。
+`LifecycleOrchestrator` 按顺序执行 `LIFECYCLE_START_STEPS`：`config.resolve`、`businessConfig.loadAndValidate`、`lock.acquire`、`storage.openAndMigrate`、`storage.restore`、`storage.rebuildIndexes`、`storage.coordinateRecovery`、`scheduler.start`、`tools.registerAll`、`admin.start`、`readiness.markReady`。关闭时先标记运行时未就绪，再按顺序执行 `LIFECYCLE_STOP_STEPS`：`scheduler.stopAcceptingSchedules`、`scheduler.stopClaimingTasks`、`scheduler.drainInFlightOrReleaseLeases`、`storage.flushOutbox`、`tools.unregisterAll`、`admin.stop`、`storage.close`、`lock.release`。启动失败会停止接收工作并按逆序释放资源；锁冲突在抛出 `RiskMonitorLockConflictError` 之前写入一条 `SYSTEM` 审计记录。
 
 ### 端口
 
-`LifecyclePorts` 汇集 `RuntimeConfigPort`、`BusinessConfigPort`、`DirectoryLockPort`、`StoragePort`、`SchedulerPort`、`ToolRegistrarPort`、`AdminWatcherPort`、`ReadinessPort`、`AuditPort`、`ClockPort`、`IdGeneratorPort` 与 `LoggerPort`。`StoragePort.restore` 返回 `RecoverySummary`，列出待处理任务、Outbox 与 Inbox 行、周期以及过期租约。每个端口都是后续里程碑注入权威适配器的接缝。
+`LifecyclePorts` 汇集 `RuntimeConfigPort`、`BusinessConfigPort`、`DirectoryLockPort`、`StoragePort`、`SchedulerPort`、`ToolRegistrarPort`、`AdminWatcherPort`、`ReadinessPort`、`AuditPort`、`ClockPort`、`IdGeneratorPort` 与 `LoggerPort`。`StoragePort.restore` 返回 `RecoverySummary`，列出待处理任务、Outbox 与 Inbox 行、周期以及过期租约，但不改变数据库状态；`StoragePort.rebuildIndexes` 重建索引，`StoragePort.coordinateRecovery` 根据该摘要协调被中断的工作。`PersistencePort` 扩展 `StoragePort`，提供串行写事务、固定快照读、风险事件与风险周期读取、任务与巡检周期写入、Journal 重放、任务租约与取消操作、Outbox 与 Inbox 转换、索引重建与导出。`releaseTaskLease` 只在调用方给出当前持有者时释放租约。每个端口都是后续里程碑注入权威适配器的接缝。
+
+### 持久化事务协调器
+
+`PersistenceTransactionCoordinator.commitRiskAggregate` 在单个 SQLite 事务中写入一个 `RiskEvent`、其 `RiskCycle`、状态转换、Evidence 版本、攻击事件与关联、Outbox 行，以及存储为保留 `audit_log` 行的 Journal 逻辑记录。协调器在写入前校验聚合归属，并把此前已提交的相同聚合作为重放返回而不重复写行；`verifyJournal` 检查 Journal 版本唯一、连续且有持久化风险事件支撑。
 
 ### 工具服务
 
@@ -47,13 +51,14 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | `src/ports.ts` | 生命周期步骤常量与全部 Host 端口接口 |
+| `src/persistence.ts` | `PersistencePort`、Journal 与租约类型，以及 `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` 启动、关闭、回滚与状态机 |
 | `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、审计与用例委托 |
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类与锁持有者元数据 |
 | `src/index.ts` | 公共再导出 |
 
-编排器只认识端口，从不导入基础设施代码。工具处理只做参数校验、就绪判断、幂等哈希记录、审计与单个用例调用；业务规则留在领域层。
+编排器只认识端口，从不导入基础设施代码。协调器负责原子的风险聚合写入与 Journal 记录，但把 SQLite 细节留给持久化端口。工具处理只做参数校验、就绪判断、幂等哈希记录、审计与单个用例调用；业务规则留在领域层。
 
 </details>
 
@@ -63,7 +68,7 @@ kind: "package-reference"
 ## 进一步阅读
 
 - [Contracts 包](../contracts/README.zh.md) — 工具模式、信封、错误码、审计对象与配置模式。
-- [Infrastructure 包](../infrastructure/README.zh.md) — 端口的 P1 基线适配器。
+- [Infrastructure 包](../infrastructure/README.zh.md) — 端口的默认适配器。
 - [Host 插件包](../plugin/README.zh.md) — 组合本层的 `risk-monitor-host` 入口。
 - [包分组地图](../README.zh.md) — risk-monitor 分组及其包职责。
 
@@ -75,7 +80,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。
+启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。
 
 </details>
 
@@ -84,5 +89,5 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 工具服务只交付 P1 基线：业务用例委托给 `ToolUseCasePort`，在 P2–P6 实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
-- 权威持久化、配置快照与热更新、凭证解析、审计与 PII 处理以及管理员命令通道属于后续票，通过端口注入。
+- 工具服务仍把业务用例委托给 `ToolUseCasePort`，在业务工作流票实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
+- 权威持久化由基础设施包实现；配置快照与热更新、凭证解析、审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。

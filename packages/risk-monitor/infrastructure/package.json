@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-risk-monitor-infrastructure",
-  "description": "Risk-monitor filesystem, SQLite bootstrap, YAML, clock, logging, and scheduler adapters",
+  "description": "Risk-monitor filesystem, SQLite persistence, YAML, clock, logging, and scheduler adapters",
   "version": "0.3.0-rc.3",
   "publishConfig": {
     "access": "public"

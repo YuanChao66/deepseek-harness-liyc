@@ -4,6 +4,7 @@ import { errorMessage } from '@deepseek-ai/dsh-error'
 import type { DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   LifecycleOrchestrator,
+  PersistenceTransactionCoordinator,
   RiskMonitorConfigError,
   ToolService,
   type AdminWatcherPort,
@@ -15,6 +16,7 @@ import {
   type LifecycleState,
   type LifecycleStep,
   type LoggerPort,
+  type PersistencePort,
   type ReadinessPort,
   type RuntimeConfigPort,
   type SchedulerPort,
@@ -27,9 +29,9 @@ import {
   DirectoryLockAdapter,
   LoggingAuditAdapter,
   NoopAdminWatcherAdapter,
+  SqlitePersistenceAdapter,
   RandomIdGeneratorAdapter,
   RuntimeConfigAdapter,
-  SqliteBootstrapStorageAdapter,
   SystemClockAdapter,
   UnavailableToolUseCaseAdapter,
   YamlBusinessConfigAdapter,
@@ -49,6 +51,8 @@ export interface RiskMonitorRuntimeOverrides {
   readonly lock?: DirectoryLockPort
   /** SQLite storage adapter. */
   readonly storage?: StoragePort
+  /** Authoritative persistence adapter exposed through the runtime handle. */
+  readonly persistence?: PersistencePort
   /** Deterministic scheduler adapter. */
   readonly scheduler?: SchedulerPort
   /** Administrator watcher adapter. */
@@ -83,17 +87,25 @@ export class RiskMonitorRuntime {
   readonly toolService: ToolService
   /** Lifecycle orchestrator driving ordered startup and shutdown. */
   readonly orchestrator: LifecycleOrchestrator
+  private readonly persistenceHandle: { current: PersistencePort | null }
 
   /**
    * Create a runtime from constructed parts.
    * @param readiness - readiness gate.
    * @param toolService - tool invocation service.
    * @param orchestrator - lifecycle orchestrator.
+   * @param persistenceHandle - mutable holder for the lazily constructed persistence adapter.
    */
-  constructor(readiness: ReadinessPort, toolService: ToolService, orchestrator: LifecycleOrchestrator) {
+  constructor(
+    readiness: ReadinessPort,
+    toolService: ToolService,
+    orchestrator: LifecycleOrchestrator,
+    persistenceHandle: { current: PersistencePort | null } = { current: null },
+  ) {
     this.readiness = readiness
     this.toolService = toolService
     this.orchestrator = orchestrator
+    this.persistenceHandle = persistenceHandle
   }
 
   /** Current lifecycle state. */
@@ -104,6 +116,17 @@ export class RiskMonitorRuntime {
   /** Resolved runtime configuration after configuration validation. */
   get config(): DshRuntimeConfig | null {
     return this.orchestrator.config
+  }
+
+  /** Authoritative persistence adapter after storage initialization, if available. */
+  get persistence(): PersistencePort | null {
+    return this.persistenceHandle.current
+  }
+
+  /** Transaction coordinator bound to the live persistence adapter, if available. */
+  get transactions(): PersistenceTransactionCoordinator | null {
+    const persistence = this.persistence
+    return persistence === null ? null : new PersistenceTransactionCoordinator(persistence)
   }
 
   /**
@@ -187,11 +210,16 @@ export function createRiskMonitorRuntime(
     },
   }
 
-  let storageAdapter: StoragePort | null = overrides.storage ?? null
+  let storageAdapter: StoragePort | null = overrides.storage ?? overrides.persistence ?? null
+  const persistenceHandle: { current: PersistencePort | null } = {
+    current: overrides.persistence ?? (storageAdapter instanceof SqlitePersistenceAdapter ? storageAdapter : null),
+  }
   const storagePort: StoragePort = {
     async openAndMigrate() {
       if (storageAdapter === null) {
-        storageAdapter = new SqliteBootstrapStorageAdapter(requireConfig().sqlitePath, () => clock.now())
+        const adapter = new SqlitePersistenceAdapter(requireConfig().sqlitePath, () => clock.now())
+        storageAdapter = adapter
+        persistenceHandle.current = adapter
       }
       await storageAdapter.openAndMigrate()
     },
@@ -200,6 +228,18 @@ export function createRiskMonitorRuntime(
         throw new RiskMonitorConfigError(['Storage was not opened before restore'])
       }
       return storageAdapter.restore()
+    },
+    async rebuildIndexes() {
+      if (storageAdapter === null) {
+        throw new RiskMonitorConfigError(['Storage was not opened before index rebuild'])
+      }
+      await storageAdapter.rebuildIndexes()
+    },
+    async coordinateRecovery(summary) {
+      if (storageAdapter === null) {
+        throw new RiskMonitorConfigError(['Storage was not opened before recovery coordination'])
+      }
+      await storageAdapter.coordinateRecovery(summary)
     },
     async flushOutbox() {
       if (storageAdapter === null) return
@@ -251,7 +291,7 @@ export function createRiskMonitorRuntime(
     idGenerator,
   }, options.onStep === undefined ? {} : { onStep: options.onStep })
 
-  return new RiskMonitorRuntime(readiness, toolService, orchestrator)
+  return new RiskMonitorRuntime(readiness, toolService, orchestrator, persistenceHandle)
 }
 
 /**

@@ -287,6 +287,14 @@ export class RecordingLifecyclePorts implements LifecyclePorts {
       this.calls.push('storage.restore')
       return Promise.resolve(this.recovery)
     },
+    rebuildIndexes: (): Promise<void> => {
+      this.calls.push('storage.rebuildIndexes')
+      return Promise.resolve()
+    },
+    coordinateRecovery: (): Promise<void> => {
+      this.calls.push('storage.coordinateRecovery')
+      return Promise.resolve()
+    },
     flushOutbox: (): Promise<void> => {
       this.calls.push('storage.flushOutbox')
       return Promise.resolve()

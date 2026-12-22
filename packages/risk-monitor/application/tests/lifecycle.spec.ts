@@ -114,6 +114,8 @@ class RecordingPorts implements LifecyclePorts {
   readonly storage: StoragePort = {
     openAndMigrate: async (): Promise<void> => { this.calls.push('storage.openAndMigrate') },
     restore: async (): Promise<RecoverySummary> => { this.calls.push('storage.restore'); return this.recovery },
+    rebuildIndexes: async (): Promise<void> => { this.calls.push('storage.rebuildIndexes') },
+    coordinateRecovery: async (): Promise<void> => { this.calls.push('storage.coordinateRecovery') },
     flushOutbox: async (): Promise<void> => { this.calls.push('storage.flushOutbox') },
     close: async (): Promise<void> => { this.calls.push('storage.close') },
   }
@@ -147,6 +149,8 @@ describe('LifecycleOrchestrator', () => {
       'lock.acquire',
       'storage.openAndMigrate',
       'storage.restore',
+      'storage.rebuildIndexes',
+      'storage.coordinateRecovery',
       'scheduler.start',
       'tools.registerAll',
       'admin.start',
@@ -157,6 +161,8 @@ describe('LifecycleOrchestrator', () => {
       'lock.acquire',
       'storage.open-and-migrate',
       'storage.restore',
+      'storage.rebuild-indexes',
+      'storage.coordinate-recovery',
       'scheduler.start',
       'tools.register',
       'admin.start',
@@ -257,6 +263,8 @@ describe('LifecycleOrchestrator', () => {
       'lock.acquire',
       'storage.openAndMigrate',
       'storage.restore',
+      'storage.rebuildIndexes',
+      'storage.coordinateRecovery',
       'scheduler.start',
       'tools.registerAll',
       'admin.start',
@@ -308,6 +316,33 @@ describe('LifecycleOrchestrator', () => {
     await expect(orchestrator.stop()).resolves.toBeUndefined()
   })
 
+  it('does not coordinate recovery or start the scheduler when index rebuild fails', async () => {
+    const ports = new RecordingPorts()
+    ports.storage.rebuildIndexes = async (): Promise<void> => {
+      ports.calls.push('storage.rebuildIndexes')
+      throw new Error('reindex failed')
+    }
+    const orchestrator = new LifecycleOrchestrator(ports)
+    await expect(orchestrator.start(runtimeConfig)).rejects.toMatchObject({
+      code: 'RISK_MONITOR_LIFECYCLE_FAILED',
+      step: 'storage.rebuild-indexes',
+    })
+    expect(ports.calls).toEqual([
+      'config.resolve',
+      'businessConfig.loadAndValidate',
+      'lock.acquire',
+      'storage.openAndMigrate',
+      'storage.restore',
+      'storage.rebuildIndexes',
+      'storage.flushOutbox',
+      'storage.close',
+      'lock.release',
+    ])
+    expect(orchestrator.state).toBe('failed')
+    expect(ports.lockHeld).toBe(false)
+    expect(ports.readiness.isReady()).toBe(false)
+  })
+
   it('keeps the frozen step lists in execution order', () => {
     expect(LIFECYCLE_START_STEPS).toEqual([
       'config.resolve',
@@ -315,6 +350,8 @@ describe('LifecycleOrchestrator', () => {
       'lock.acquire',
       'storage.open-and-migrate',
       'storage.restore',
+      'storage.rebuild-indexes',
+      'storage.coordinate-recovery',
       'scheduler.start',
       'tools.register',
       'admin.start',

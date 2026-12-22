@@ -7,6 +7,8 @@ export const LIFECYCLE_START_STEPS = [
   'lock.acquire',
   'storage.open-and-migrate',
   'storage.restore',
+  'storage.rebuild-indexes',
+  'storage.coordinate-recovery',
   'scheduler.start',
   'tools.register',
   'admin.start',
@@ -117,8 +119,12 @@ export interface RecoverySummary {
 export interface StoragePort {
   /** Open the database and apply pending migrations. */
   openAndMigrate(): Promise<void>
-  /** Restore unfinished work after migration. */
+  /** Read unfinished work after migration without changing its state. */
   restore(): Promise<RecoverySummary>
+  /** Rebuild indexes before interrupted work is coordinated. */
+  rebuildIndexes(): Promise<void>
+  /** Coordinate interrupted work described by the recovery summary. */
+  coordinateRecovery(summary: RecoverySummary): Promise<void>
   /** Flush pending outbox work before closing. */
   flushOutbox(): Promise<void>
   /** Close the database handle. */

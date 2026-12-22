@@ -103,6 +103,14 @@ export class LifecycleOrchestrator {
       const summary = await this.ports.storage.restore()
       this.logRecoverySummary(summary)
 
+      currentStep = 'storage.rebuild-indexes'
+      this.record(currentStep)
+      await this.ports.storage.rebuildIndexes()
+
+      currentStep = 'storage.coordinate-recovery'
+      this.record(currentStep)
+      await this.ports.storage.coordinateRecovery(summary)
+
       currentStep = 'scheduler.start'
       this.record(currentStep)
       await this.ports.scheduler.start()

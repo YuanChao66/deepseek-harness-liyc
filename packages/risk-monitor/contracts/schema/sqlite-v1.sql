@@ -290,7 +290,7 @@ CREATE TABLE evidence (
   rule_set_version TEXT NOT NULL,
   score_formula_version TEXT NOT NULL,
   appended_at TEXT NOT NULL,
-  supersedes INTEGER,
+  supersedes TEXT,
   audit_ref TEXT NOT NULL,
   PRIMARY KEY (evidence_id, version)
 );

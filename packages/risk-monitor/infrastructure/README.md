@@ -1,5 +1,5 @@
 ---
-description: "P1 baseline risk-monitor infrastructure adapters: directory lock, YAML business configuration, SQLite bootstrap storage, deterministic scheduler, audit logging, and system clock and identifiers."
+description: "Risk-monitor infrastructure adapters: directory lock, YAML business configuration, authoritative SQLite persistence with migration backup and recovery drills, deterministic scheduler, audit logging, and system clock and identifiers."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` supplies the P1 baseline adapters for the Host ports: a single-instance directory lock with PID and lease based stale-lock cleanup, the YAML business configuration loader and runtime configuration validator, a SQLite bootstrap storage that opens the database and applies the frozen schema migrations, a deterministic scheduler shell, a no-op administrator watcher, logging audit output, the system clock and identifier generator, and the unavailable-use-case adapter. Later tickets replace the individual adapters without changing the application ports.
+`@deepseek-ai/dsh-risk-monitor-infrastructure` supplies the infrastructure adapters for the Host ports: a single-instance directory lock with PID and lease based stale-lock cleanup, the YAML business configuration loader and runtime configuration validator, an authoritative SQLite persistence adapter with transactional migrations, pre-migration backup, rollback, single-writer serialization, snapshot reads, risk-aggregate Journal records, task leases, cooperative cancellation, Outbox/Inbox idempotency, startup recovery coordination, export and recovery drills, a deterministic scheduler shell, a no-op administrator watcher, logging audit output, the system clock and identifier generator, and the unavailable-use-case adapter.
 
 ## Table of Contents
 
@@ -32,9 +32,18 @@ English | [中文](README.zh.md)
 
 `RuntimeConfigAdapter` validates raw Host configuration through `dshRuntimeConfigSchema`, rejecting unknown fields such as business rules. `YamlBusinessConfigAdapter` reads the YAML file at `businessConfigPath`, parses it with `js-yaml`, validates it with `businessConfigSchema`, and runs `validateBusinessConfig`; any parse, schema, or cross-reference failure throws `RiskMonitorBusinessConfigError` during startup.
 
-### Bootstrap storage
+### SQLite persistence
 
-`SqliteBootstrapStorageAdapter` opens the SQLite file with `node:sqlite`, applies pending migrations from the contracts package inside a transaction, verifies that the schema v1 tables exist, and queries the pending tasks, outbox and inbox rows, inspection cycles, and expired leases for the recovery summary. `flushOutbox` checkpoints the write-ahead log and `close` releases the database handle.
+`SqlitePersistenceAdapter` (also exported as the compatibility alias `SqliteBootstrapStorageAdapter`) opens the SQLite file with `node:sqlite` in WAL mode and serializes every write through one connection. `openAndMigrate` checks `schema_migration` versions and checksums, creates a `VACUUM INTO` backup before applying pending migrations to an existing database, runs pending migrations in one transaction with index rebuild (`REINDEX`) and integrity and foreign-key verification, and rolls back while preserving the original database when a migration fails. `restore` reads the unfinished work summary without changing database state. `rebuildIndexes` runs `REINDEX`, and `coordinateRecovery` then coordinates the reported work in one transaction: RUNNING tasks become UNKNOWN with leases cleared, PROCESSING Outbox rows become UNKNOWN, RECEIVED Inbox rows stay available for idempotent processing, and RUNNING inspection cycles become UNKNOWN; every coordination step writes an audit record. The adapter also implements task lease claim, heartbeat, expiry, and owner-checked release; cooperative `TASK_CANCEL` requests and worker checkpoints; Outbox claim, retry, UNKNOWN, and SENT transitions; Inbox deduplication and processing; pinned snapshot reads; JSON/JSONL export from one read transaction in rowid order; and WAL checkpoint on `flushOutbox`.
+
+### Export and recovery drill
+
+`exportRiskMonitorDatabase` writes every frozen schema table as JSON or JSONL with `schemaVersion`, `generatedAt`, and a deterministic SHA-256 hash over canonicalized rows. `createDatabaseBackup` uses `VACUUM INTO`. `runRecoveryDrill` restores a pre-migration backup to a target path, migrates it through the adapter, and verifies schema version, `PRAGMA integrity_check`, foreign keys, and table counts. Run the scripts from the repository root:
+
+```sh
+pnpm exec tsx packages/risk-monitor/infrastructure/scripts/export.ts --db data/risk-monitor.sqlite --output export.json --format json
+pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --backup data/risk-monitor.sqlite.backup-<stamp>.sqlite --target data/restore-drill.sqlite
+```
 
 ### Scheduler, administrator, and system adapters
 
@@ -53,7 +62,10 @@ English | [中文](README.zh.md)
 | `src/directory-lock.ts` | `DirectoryLockAdapter` with lease heartbeat and stale-lock cleanup |
 | `src/runtime-config.ts` | `RuntimeConfigAdapter` validating Host configuration |
 | `src/business-config.ts` | `YamlBusinessConfigAdapter` loading and validating business YAML |
-| `src/storage.ts` | `SqliteBootstrapStorageAdapter` migration, recovery summary, WAL checkpoint, close |
+| `src/persistence.ts` | `SqlitePersistenceAdapter`: migrations, backup and rollback, transactions, leases, Outbox/Inbox, recovery coordination, export |
+| `src/storage.ts` | Compatibility re-export of the persistence adapter as `SqliteBootstrapStorageAdapter` |
+| `src/export.ts` | JSON/JSONL export with deterministic hash and `VACUUM INTO` backups |
+| `src/recovery-drill.ts` | Backup restore and post-migration integrity drill |
 | `src/scheduler.ts` | `DeterministicSchedulerAdapter` lifecycle shell |
 | `src/admin-watcher.ts` | `NoopAdminWatcherAdapter` lifecycle shell |
 | `src/audit.ts` | `LoggingAuditAdapter` |
@@ -61,7 +73,7 @@ English | [中文](README.zh.md)
 | `src/tool-use-cases.ts` | `UnavailableToolUseCaseAdapter` |
 | `src/index.ts` | Public re-exports |
 
-The adapters own filesystem and process work only; they import the application ports and the frozen contracts, never the reverse. Lock timing constants are protocol defaults in the infrastructure adapter and are documented for the later persistence milestone.
+The adapters own filesystem and process work only; they import the application ports and the frozen contracts, never the reverse. The single-instance lock and the single SQLite writer keep one owner per data directory; lease timing constants are protocol defaults documented in the adapter.
 
 </details>
 
@@ -70,7 +82,7 @@ The adapters own filesystem and process work only; they import the application p
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Application package](../application/README.md) — ports, lifecycle orchestrator, and tool service.
+- [Application package](../application/README.md) — ports, lifecycle orchestrator, persistence transaction coordinator, and tool service.
 - [Contracts package](../contracts/README.md) — configuration schemas, SQLite DDL, and migration helpers.
 - [Host plugin package](../plugin/README.md) — default adapter composition.
 - [Package group map](../README.md) — the risk-monitor group and its package roles.
@@ -83,7 +95,7 @@ The adapters own filesystem and process work only; they import the application p
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-P1 keeps these adapters deliberately thin so the Host plugin can start, lock, migrate, recover, and shut down with real filesystem behavior. The tests in `tests/` use temporary directories to exercise real lock files, real YAML files, and a real SQLite database.
+P2 replaces the bootstrap storage with the authoritative persistence adapter while keeping the P1 `StoragePort` lifecycle and plugin tests intact. The tests in `tests/` use temporary directories to exercise real lock files, real YAML files, real SQLite databases, crash copies, migration failures, lease expiry, Outbox/Inbox idempotency, snapshot isolation, and the export and recovery-drill helpers.
 
 </details>
 
@@ -92,6 +104,7 @@ P1 keeps these adapters deliberately thin so the Host plugin can start, lock, mi
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- `SqliteBootstrapStorageAdapter` is a bootstrap adapter, not the authoritative persistence layer: transactional persistence, backup before migration, rollback on failure, task leases, and Outbox delivery belong to P2.
+- V1 persistence provides pre-migration backups and the recovery drill only; it does not provide full backups, high availability, or point-in-time recovery.
 - Configuration snapshots, hot reload, and rollback belong to P3; credential resolution belongs to P4; PII-aware audit and logging belong to P5; the administrator command watcher belongs to P6.
-- `DeterministicSchedulerAdapter` performs no scheduled collection in P1, and `UnavailableToolUseCaseAdapter` answers every business tool with a structured `INTERNAL_ERROR` until the business use cases exist.
+- Retention jobs that archive or delete expired records are deferred; the business YAML carries the retention periods and the Host configuration introduces no additional threshold.
+- `DeterministicSchedulerAdapter` performs no scheduled collection, and `UnavailableToolUseCaseAdapter` answers every business tool with a structured `INTERNAL_ERROR` until the business use cases exist.

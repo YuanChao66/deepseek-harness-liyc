@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/application/README.md
 /:
-  en: 39a93d328a7f7ebe
-  zh: 2db5a61caffdfeac
+  en: 0ce788e86eac2c91
+  zh: 02ca219b07f8c42b
 /deepseek-ai-dsh-risk-monitor-application:
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: 590fe3698d2c2da1
-  zh: c989b31f58b622a4
+  en: 0c6c7a1866148e6b
+  zh: 01d311d492503b95
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -18,23 +18,26 @@
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/lifecycle-orchestration:
-  en: ca820ace0106a747
-  zh: 073369a5b0a5f14e
+  en: 66041ef5aba40598
+  zh: 5d29c8703caf0485
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/ports:
-  en: e37b561a994db9ba
-  zh: 767ec6dfe19ab965
+  en: 7c22b3ca9d996d56
+  zh: 961db9c5af376c08
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/persistence-transaction-coordinator:
+  en: 2c1ce82c2576e604
+  zh: 911130295d271d1d
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/tool-service:
   en: 19ea94c7c0fcfe15
   zh: 350c28bbba1f814d
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 928e5573592c8b64
-  zh: 8652b38144035791
+  en: 5bb5d427dff3134a
+  zh: 960f39139473f4f7
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
-  en: 3b36feaa114f423d
-  zh: ee2384d26a1c150f
+  en: ac03a8eeb5785580
+  zh: 6af650315e4d6633
 /deepseek-ai-dsh-risk-monitor-application/dev-note:
-  en: 6b760c2ff2e54655
-  zh: 24571cdcfbd7952c
+  en: 88527ee8ef03bb43
+  zh: 0bc1c2f772c2d500
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: f58656239b9bde2f
-  zh: f9a30c9c35858b73
+  en: 207122f6a8e096fc
+  zh: 342bdf938091a0b9

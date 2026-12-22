@@ -1,5 +1,5 @@
 ---
-description: "Risk-monitor Host lifecycle orchestration, service ports, tool invocation service, audit record builder, and structured lifecycle errors."
+description: "Risk-monitor Host lifecycle orchestration, service and persistence ports, risk-aggregate transaction coordinator, tool invocation service, audit record builder, and structured lifecycle errors."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator that runs the documented startup and shutdown sequences through explicit ports, the port interfaces implemented by the Host plugin and infrastructure adapters, the persistence transaction coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against the frozen contracts and writes audit records, and the structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -26,11 +26,15 @@ English | [中文](README.zh.md)
 
 ### Lifecycle orchestration
 
-`LifecycleOrchestrator` runs `LIFECYCLE_START_STEPS` in order: `config.resolve`, `businessConfig.loadAndValidate`, `lock.acquire`, `storage.openAndMigrate`, `storage.restore`, `scheduler.start`, `tools.registerAll`, `admin.start`, and `readiness.markReady`. Shutdown marks the runtime not ready and runs `LIFECYCLE_STOP_STEPS` in order: `scheduler.stopAcceptingSchedules`, `scheduler.stopClaimingTasks`, `scheduler.drainInFlightOrReleaseLeases`, `storage.flushOutbox`, `tools.unregisterAll`, `admin.stop`, `storage.close`, and `lock.release`. A failed start stops accepting work and releases resources in reverse order; a lock conflict writes a `SYSTEM` audit record before throwing `RiskMonitorLockConflictError`.
+`LifecycleOrchestrator` runs `LIFECYCLE_START_STEPS` in order: `config.resolve`, `businessConfig.loadAndValidate`, `lock.acquire`, `storage.openAndMigrate`, `storage.restore`, `storage.rebuildIndexes`, `storage.coordinateRecovery`, `scheduler.start`, `tools.registerAll`, `admin.start`, and `readiness.markReady`. Shutdown marks the runtime not ready and runs `LIFECYCLE_STOP_STEPS` in order: `scheduler.stopAcceptingSchedules`, `scheduler.stopClaimingTasks`, `scheduler.drainInFlightOrReleaseLeases`, `storage.flushOutbox`, `tools.unregisterAll`, `admin.stop`, `storage.close`, and `lock.release`. A failed start stops accepting work and releases resources in reverse order; a lock conflict writes a `SYSTEM` audit record before throwing `RiskMonitorLockConflictError`.
 
 ### Ports
 
-`LifecyclePorts` bundles `RuntimeConfigPort`, `BusinessConfigPort`, `DirectoryLockPort`, `StoragePort`, `SchedulerPort`, `ToolRegistrarPort`, `AdminWatcherPort`, `ReadinessPort`, `AuditPort`, `ClockPort`, `IdGeneratorPort`, and `LoggerPort`. `StoragePort.restore` returns a `RecoverySummary` naming pending tasks, outbox and inbox rows, cycles, and expired leases. Each port is the seam where a later milestone supplies its authoritative adapter.
+`LifecyclePorts` bundles `RuntimeConfigPort`, `BusinessConfigPort`, `DirectoryLockPort`, `StoragePort`, `SchedulerPort`, `ToolRegistrarPort`, `AdminWatcherPort`, `ReadinessPort`, `AuditPort`, `ClockPort`, `IdGeneratorPort`, and `LoggerPort`. `StoragePort.restore` returns a `RecoverySummary` naming pending tasks, outbox and inbox rows, cycles, and expired leases without changing database state; `StoragePort.rebuildIndexes` rebuilds indexes, and `StoragePort.coordinateRecovery` coordinates the interrupted work described by that summary. `PersistencePort` extends `StoragePort` with serialized write transactions, pinned read snapshots, risk-event and risk-cycle reads, task and inspection-cycle writes, Journal replay, task lease and cancellation operations, Outbox and Inbox transitions, index rebuild, and export. `releaseTaskLease` releases a lease only when the caller names its current owner. Each port is the seam where a later milestone supplies its authoritative adapter.
+
+### Persistence transaction coordinator
+
+`PersistenceTransactionCoordinator.commitRiskAggregate` writes one `RiskEvent`, its `RiskCycle`, transitions, Evidence versions, attack events and links, Outbox rows, and a Journal logical record stored as a reserved `audit_log` row inside one SQLite transaction. The coordinator validates aggregate ownership before writing and returns an identical previously committed aggregate as a replay without duplicating rows; `verifyJournal` checks unique, contiguous Journal versions backed by persisted risk events.
 
 ### Tool service
 
@@ -47,13 +51,14 @@ English | [中文](README.zh.md)
 | File | Responsibility |
 |---|---|
 | `src/ports.ts` | Lifecycle step constants and every Host port interface |
+| `src/persistence.ts` | `PersistencePort`, Journal and lease types, and `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` startup, shutdown, rollback, and state machine |
 | `src/tool-service.ts` | Tool envelope construction, readiness gate, input/output validation, audit and use-case delegation |
 | `src/audit.ts` | `AuditRecord` construction for tool and lifecycle events |
 | `src/errors.ts` | Structured `HarnessError` subclasses and lock-owner metadata |
 | `src/index.ts` | Public re-exports |
 
-The orchestrator knows only the ports; it never imports infrastructure code. Tool handlers do argument validation, readiness, idempotency-hash recording, audit, and a single use-case call; business rules stay in the domain layer.
+The orchestrator knows only the ports; it never imports infrastructure code. The coordinator owns the atomic risk-aggregate write and Journal record but leaves SQLite details to the persistence port. Tool handlers do argument validation, readiness, idempotency-hash recording, audit, and a single use-case call; business rules stay in the domain layer.
 
 </details>
 
@@ -63,7 +68,7 @@ The orchestrator knows only the ports; it never imports infrastructure code. Too
 ## Further Exploration
 
 - [Contracts package](../contracts/README.md) — tool schemas, envelopes, error codes, audit object, and configuration schemas.
-- [Infrastructure package](../infrastructure/README.md) — P1 baseline adapters for the ports.
+- [Infrastructure package](../infrastructure/README.md) — default adapters for the ports.
 - [Host plugin package](../plugin/README.md) — the `risk-monitor-host` entry that composes this layer.
 - [Package group map](../README.md) — the risk-monitor group and its package roles.
 
@@ -75,7 +80,7 @@ The orchestrator knows only the ports; it never imports infrastructure code. Too
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together.
+The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together. P2 adds the persistence port and coordinator without changing the lifecycle order; the infrastructure package supplies the SQLite implementation.
 
 </details>
 
@@ -84,5 +89,5 @@ The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 0
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- The tool service ships the P1 baseline only: business use cases are delegated to `ToolUseCasePort`, and the default adapter returns a structured `INTERNAL_ERROR` until P2–P6 implement them.
-- Authoritative persistence, configuration snapshots and hot reload, credential resolution, audit and PII handling, and the administrator command channel belong to later tickets and are injected through the ports.
+- The tool service still delegates business use cases to `ToolUseCasePort`, and the default adapter returns a structured `INTERNAL_ERROR` until the business workflow tickets implement them.
+- Authoritative persistence is implemented by the infrastructure package; configuration snapshots and hot reload, credential resolution, audit and PII handling, retention jobs, and the administrator command channel belong to later tickets and are injected through the ports.

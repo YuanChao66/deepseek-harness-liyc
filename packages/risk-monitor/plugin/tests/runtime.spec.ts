@@ -110,7 +110,8 @@ describe('risk-monitor runtime lifecycle', () => {
     expect(runtime.readiness.isReady()).toBe(true)
     expect(ports.calls).toEqual([
       'config.resolve', 'businessConfig.loadAndValidate', 'lock.acquire',
-      'storage.openAndMigrate', 'storage.restore', 'scheduler.start',
+      'storage.openAndMigrate', 'storage.restore', 'storage.rebuildIndexes',
+      'storage.coordinateRecovery', 'scheduler.start',
       'tools.registerAll', 'admin.start',
     ])
     const ready = toolEnvelopeSchema.parse(await runtime.toolService.invoke('get_monitor_health', {}, 'session-1'))
@@ -119,7 +120,7 @@ describe('risk-monitor runtime lifecycle', () => {
     expect(runtime.state).toBe('stopped')
     expect(runtime.readiness.isReady()).toBe(false)
     expect(steps).toEqual([...LIFECYCLE_START_STEPS, ...LIFECYCLE_STOP_STEPS])
-    expect(ports.calls.slice(8)).toEqual([
+    expect(ports.calls.slice(10)).toEqual([
       'scheduler.stopAcceptingSchedules', 'scheduler.stopClaimingTasks',
       'scheduler.drainInFlightOrReleaseLeases', 'storage.flushOutbox',
       'tools.unregisterAll', 'admin.stop', 'storage.close', 'lock.release',
