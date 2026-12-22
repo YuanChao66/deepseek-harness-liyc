@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: the lifecycle orchestrator for the documented startup and shutdown sequences through explicit ports, the ports implemented by the Host plugin and infrastructure adapters, the configuration service that validates, snapshots, switches, and rolls back business configuration, the administrator command service for `CONFIG_RELOAD` and `CONFIG_ROLLBACK`, the inspection-cycle snapshot binding service, the persistence coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs against frozen contracts and writes audit records, and structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-application` holds the risk-monitor Host application layer: lifecycle orchestration through explicit ports, the ports implemented by the Host plugin and infrastructure adapters, configuration snapshot, reload, rollback, and administrator command services, the persistence coordinator that commits one risk aggregate with a logical Journal record, the tool invocation service that validates inputs and outputs, redacts PII, and writes audit records, the retention service that archives and deletes expired Evidence with audit records and purges expired PII vault tokens, and structured lifecycle errors. It performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -30,7 +30,7 @@ English | [中文](README.zh.md)
 
 ### Ports
 
-`LifecyclePorts` bundles `RuntimeConfigPort`, `BusinessConfigPort`, `DirectoryLockPort`, `StoragePort`, `SchedulerPort`, `ToolRegistrarPort`, `AdminWatcherPort`, `ReadinessPort`, `AuditPort`, `ClockPort`, `IdGeneratorPort`, and `LoggerPort`. `StoragePort.restore` returns a `RecoverySummary` naming pending tasks, outbox and inbox rows, cycles, and expired leases without changing database state; `StoragePort.rebuildIndexes` rebuilds indexes, and `StoragePort.coordinateRecovery` coordinates the interrupted work described by that summary. `PersistencePort` extends `StoragePort` with serialized write transactions, pinned read snapshots, risk-event and risk-cycle reads, task and inspection-cycle writes, Journal replay, task lease and cancellation operations, Outbox and Inbox transitions, index rebuild, and export. `releaseTaskLease` releases a lease only when the caller names its current owner. Each port is the seam where a later milestone supplies its authoritative adapter.
+`LifecyclePorts` bundles `RuntimeConfigPort`, `BusinessConfigPort`, `DirectoryLockPort`, `StoragePort`, `SchedulerPort`, `ToolRegistrarPort`, `AdminWatcherPort`, `ReadinessPort`, `AuditPort`, `ClockPort`, `IdGeneratorPort`, and `LoggerPort`. `StoragePort.restore` returns a `RecoverySummary` naming pending tasks, outbox and inbox rows, cycles, and expired leases without changing database state; `StoragePort.rebuildIndexes` rebuilds indexes, and `StoragePort.coordinateRecovery` coordinates the interrupted work described by that summary. `PersistencePort` extends `StoragePort` with serialized write transactions, pinned read snapshots, risk-event and risk-cycle reads, task and inspection-cycle writes, Journal replay, task lease and cancellation operations, Outbox and Inbox transitions, index rebuild, export, append-only audit append and query operations, and retention listing and audited Evidence deletion. `PiiRedactorPort` defines configured field policies, masking, salted hashing, tokenization, recursive value and text redaction, and plaintext rejection; `PiiVaultPort` adds token resolution, deletion, and expired-token listing; `EvidenceArchivePort` and `RetentionPort` define archive-before-delete and retention runs. `releaseTaskLease` releases a lease only when the caller names its current owner. Each port is the seam where a later milestone supplies its authoritative adapter.
 
 ### Persistence transaction coordinator
 
@@ -50,7 +50,11 @@ English | [中文](README.zh.md)
 
 ### Tool service
 
-`ToolService.invoke` returns the unified tool envelope. Before the runtime is ready it returns a `PLUGIN_NOT_READY` error envelope and writes a `REJECTED` audit record; after readiness it validates input and output through the contracts package and delegates the single use case to `ToolUseCasePort`. `buildAuditRecord` fills the frozen `AuditRecord` fields, including optional before/after state for configuration changes, and `RiskMonitorConfigError`, `RiskMonitorBusinessConfigError`, `RiskMonitorLockConflictError`, and `RiskMonitorLifecycleError` extend `HarnessError`. The optional `configSnapshotIdProvider` records the active snapshot id on tool envelopes and audit records.
+`ToolService.invoke` returns the unified tool envelope. Before the runtime is ready it returns a `PLUGIN_NOT_READY` error envelope and writes a `REJECTED` audit record; after readiness it validates input and output through the contracts package and delegates the single use case to `ToolUseCasePort`. The optional `redactor` protects tool outputs, warnings, error messages, and log fields before they are returned or written; a value that still contains plaintext PII or credentials is rejected with `RISK_MONITOR_PII_PLAINTEXT`. Every invocation logs structured correlation fields (`traceId`, `correlationId`, `taskId`, `cycleId`, and `configSnapshotId`) and records an audit entry with `paramsHash`, actor `AGENT`, the session id as `actorId`, and the tool name as `action`. `buildAuditRecord` fills the frozen `AuditRecord` fields, including optional before/after state and PII level, and `RiskMonitorConfigError`, `RiskMonitorBusinessConfigError`, `RiskMonitorLockConflictError`, and `RiskMonitorLifecycleError` extend `HarnessError`. The optional `configSnapshotIdProvider` records the active snapshot id on tool envelopes and audit records.
+
+### Retention and PII
+
+`RetentionService.run` computes the Evidence cutoff from the active business configuration's `retention.evidenceDays`, lists expired Evidence versions oldest first, archives them before deleting each one in a transaction with a `SYSTEM` `retention.evidence.delete` audit record that carries the archive hash (not the archive filesystem path), then lists expired PII vault tokens, writes a `SYSTEM` `retention.pii_vault.purge` audit record, and deletes each listed token only after that audit write succeeds. The service reads the active parsed business configuration from `ConfigService.getActiveBusinessConfig` and performs no scheduling of its own.
 
 -----
 
@@ -69,7 +73,8 @@ English | [中文](README.zh.md)
 | `src/inspection-cycle-binding.ts` | `InspectionCycleBindingService` fixing snapshots by cycle window idempotency key |
 | `src/persistence.ts` | `PersistencePort`, Journal and lease types, and `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` startup, shutdown, rollback, and state machine |
-| `src/tool-service.ts` | Tool envelope construction, readiness gate, input/output validation, audit and use-case delegation |
+| `src/tool-service.ts` | Tool envelope construction, readiness gate, input/output validation, redaction, structured logging, audit, and use-case delegation |
+| `src/retention-service.ts` | `RetentionService`: archive and delete expired Evidence with audit records and purge expired PII vault tokens |
 | `src/audit.ts` | `AuditRecord` construction for tool and lifecycle events |
 | `src/errors.ts` | Structured `HarnessError` subclasses and lock-owner metadata |
 | `src/index.ts` | Public re-exports |
@@ -96,7 +101,7 @@ The orchestrator knows only the ports; it never imports infrastructure code. The
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together. P2 adds the persistence port and coordinator without changing the lifecycle order; the infrastructure package supplies the SQLite implementation. P3 adds the configuration snapshot, administrator command, and cycle binding services without adding lifecycle steps; the Host plugin calls `activateInitialSnapshot` after storage opens.
+The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 02 §6.1 starts the administrator watcher before tool registration, which conflicts with §2.5 and issue #9, so the orchestrator registers tools before starting the watcher. Tests in `tests/lifecycle.spec.ts` assert the exact step order with a recording port double; changing an order requires updating the tests and the specification together. P2 adds the persistence port and coordinator without changing the lifecycle order; the infrastructure package supplies the SQLite implementation. P3 adds the configuration snapshot, administrator command, and cycle binding services without adding lifecycle steps; the Host plugin calls `activateInitialSnapshot` after storage opens. P5 adds the PII redaction and vault ports, retention service, audited Evidence deletion, and structured tool logging without adding lifecycle steps.
 
 </details>
 
@@ -108,4 +113,4 @@ The startup and shutdown step lists follow requirements 02 §2.5 and issue #9; 0
 - The tool service still delegates business use cases to `ToolUseCasePort`, and the default adapter returns a structured `INTERNAL_ERROR` until the business workflow tickets implement them.
 - Credential resolution is implemented in `CredentialAdapter`: `ConfigService` validates credential references through `CredentialReferencePort`, and the Host composition wires it to the optional DSH `credentials` service. When that service is absent, startup and reload fail closed on any configured reference. Secret values are never persisted; the runtime audits `credentials/reference-updated` events for tracked references, while administrator signature verification and the command watcher transport belong to P6.
 - Rule evaluation belongs to R3, scheduled cycle execution to C9, and administrator command transport, signature verification, and ACL enforcement to P6; this package supplies the configuration and command handlers only.
-- Authoritative persistence is implemented by the infrastructure package; audit and PII handling and retention jobs belong to later tickets and are injected through the ports.
+- Authoritative persistence is implemented by the infrastructure package; P5 supplies PII redaction and vault ports, SQLite audit persistence, and the retention service. Retention is invoked explicitly through `RetentionPort.run`; a periodic scheduler trigger, external log shipping, and the full TBD-012 PII field taxonomy remain deferred.

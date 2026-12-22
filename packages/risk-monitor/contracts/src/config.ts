@@ -65,6 +65,14 @@ export const dshNotificationConfigSchema = z.strictObject({
 /** DSH runtime notification target config. */
 export type DshNotificationConfig = z.infer<typeof dshNotificationConfigSchema>
 
+/** DSH runtime structured-log rotation and quota config (§7.1 extension). */
+export const dshLoggingConfigSchema = z.strictObject({
+  maxFileBytes: z.number().int().positive(),
+  maxFiles: z.number().int().positive(),
+})
+/** DSH runtime structured-log rotation and quota config. */
+export type DshLoggingConfig = z.infer<typeof dshLoggingConfigSchema>
+
 /**
  * DSH runtime config placed in `cordis.patch.yml` and the plugin `Config`.
  * Rules, thresholds, metric formulas, SQL, and business schedule windows are
@@ -79,6 +87,7 @@ export const dshRuntimeConfigSchema = z.strictObject({
   admin: dshAdminConfigSchema,
   notification: dshNotificationConfigSchema,
   logLevel: z.enum(LOG_LEVELS),
+  logging: dshLoggingConfigSchema,
 })
 /** DSH runtime config. */
 export type DshRuntimeConfig = z.infer<typeof dshRuntimeConfigSchema>
@@ -244,7 +253,7 @@ export const piiConfigSchema = z.strictObject({
       z.strictObject({
         piiClass: idSchema,
         fields: stringListSchema,
-        redaction: z.enum(['NONE', 'MASK', 'TOKENIZE']),
+        redaction: z.enum(['NONE', 'MASK', 'HASH', 'TOKENIZE']),
         retentionDays: z.number().int().positive().nullable(),
       }),
     )

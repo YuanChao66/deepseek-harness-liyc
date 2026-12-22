@@ -4,6 +4,7 @@ import {
   adminCommandSchema,
   adminCommandResultSchema,
   attackEventLinkSchema,
+  auditRecordSchema,
   dataQualitySchema,
   eventLifecycleSchema,
   eventSchema,
@@ -109,6 +110,7 @@ describe('event DTOs', () => {
   it('rejects unknown fields and tenant subject types', () => {
     expect(eventSchema.safeParse({ ...transactionEvent, extra: true }).success).toBe(false)
     expect(eventSchema.safeParse({ ...transactionEvent, subjectType: 'tenant' }).success).toBe(false)
+    expect(eventSchema.safeParse({ ...transactionEvent, tenantId: 'tenant-1' }).success).toBe(false)
   })
 
   it('rejects a missing nullable value represented by absence where the contract requires null', () => {
@@ -258,32 +260,51 @@ describe('domain objects', () => {
       }).success,
     ).toBe(false)
 
-    expect(
-      evidenceSchema.safeParse({
-        ...common,
-        evidenceId: 'evd-1',
-        riskEventId: 're-1',
-        riskCycleId: 'rc-1',
-        evidenceType: 'RULE_HIT',
-        ruleRefs: [{ ruleId: 'r-1', ruleVersion: '1' }],
-        metricRefs: [],
-        calculationVersion: 'calc-1',
-        keyInputSnapshotRef: 'snap-1',
-        relationRefs: [],
-        sourceRefs: ['src-1'],
-        summary: 'rule hit',
-        contentRef: 'content-1',
-        contentHash: HASH,
-        piiLevel: 'NONE',
-        dataQuality: quality,
-        computedAt: NOW,
-        ruleSetVersion: '1',
-        scoreFormulaVersion: '1',
-        version: 1,
-        appendedAt: NOW,
-        auditRef: 'audit-1',
-      }).success,
-    ).toBe(true)
+    const evidence = {
+      ...common,
+      evidenceId: 'evd-1',
+      riskEventId: 're-1',
+      riskCycleId: 'rc-1',
+      evidenceType: 'RULE_HIT',
+      ruleRefs: [{ ruleId: 'r-1', ruleVersion: '1' }],
+      metricRefs: [],
+      calculationVersion: 'calc-1',
+      keyInputSnapshotRef: 'snap-1',
+      relationRefs: [],
+      sourceRefs: ['src-1'],
+      summary: 'rule hit',
+      contentRef: 'content-1',
+      contentHash: HASH,
+      piiLevel: 'NONE',
+      dataQuality: quality,
+      computedAt: NOW,
+      ruleSetVersion: '1',
+      scoreFormulaVersion: '1',
+      version: 1,
+      appendedAt: NOW,
+      auditRef: 'audit-1',
+    }
+    expect(evidenceSchema.safeParse(evidence).success).toBe(true)
+    expect(evidenceSchema.safeParse({ ...evidence, tenantId: 'tenant-1' }).success).toBe(false)
+  })
+
+  it('rejects tenantId on audit records', () => {
+    const record = {
+      ...common,
+      auditId: 'audit-1',
+      actorType: 'SYSTEM',
+      actorId: 'risk-monitor-host',
+      action: 'credential.resolve',
+      objectRefs: [],
+      paramsHash: HASH,
+      resultStatus: 'SUCCESS',
+      at: NOW,
+      traceId: 'trace-1',
+      requestId: 'request-1',
+      piiLevel: 'NONE',
+    }
+    expect(auditRecordSchema.safeParse(record).success).toBe(true)
+    expect(auditRecordSchema.safeParse({ ...record, tenantId: 'tenant-1' }).success).toBe(false)
   })
 
   it('validates proposals, review records, and narratives', () => {

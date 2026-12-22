@@ -31,3 +31,6 @@
           agentTarget:
             sessionId: session-risk-monitor-notify
         logLevel: INFO
+        logging:
+          maxFileBytes: 1048576
+          maxFiles: 5

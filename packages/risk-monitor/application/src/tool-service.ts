@@ -13,7 +13,7 @@ import {
   validateToolOutput,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { buildAuditRecord } from './audit.ts'
-import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort, ReadinessPort } from './ports.ts'
+import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort, PiiRedactorPort, ReadinessPort } from './ports.ts'
 
 /** Result returned by a business tool use case. */
 export interface ToolUseCaseResult {
@@ -63,6 +63,17 @@ export interface ToolServiceDeps {
   readonly logger: LoggerPort
   /** Resolves the active configuration snapshot identifier for envelopes and audit records. */
   readonly configSnapshotIdProvider?: () => string | null
+  /** Redactor applied to tool outputs, warnings, errors, and log fields. */
+  readonly redactor?: PiiRedactorPort
+}
+
+interface InvocationLogContext {
+  traceId: string
+  correlationId: string
+  taskId: string | null
+  cycleId: string | null
+  configSnapshotId: string | null
+  toolName: ToolName
 }
 
 /**
@@ -92,12 +103,22 @@ export class ToolService {
     const at = this.deps.clock.now()
     const paramsHash = hashParams(rawInput)
 
+    const baseLog: InvocationLogContext = {
+      traceId,
+      correlationId: requestId,
+      taskId: null,
+      cycleId: null,
+      configSnapshotId: this.currentConfigSnapshotId(),
+      toolName,
+    }
+
     if (!this.deps.readiness.isReady()) {
       const auditId = await this.writeAudit({
         toolName, sessionId, paramsHash, at, traceId, requestId,
         resultStatus: 'REJECTED',
         objectRefs: [],
       })
+      this.deps.logger.warn('risk-monitor tool invocation rejected', { ...baseLog, auditId, resultStatus: 'REJECTED', reason: 'PLUGIN_NOT_READY' })
       return this.failedEnvelope({
         toolName, requestId, auditId, at,
         code: 'PLUGIN_NOT_READY',
@@ -115,6 +136,7 @@ export class ToolService {
         objectRefs: [],
       })
       const first = inputIssues[0]
+      this.deps.logger.warn('risk-monitor tool invocation rejected', { ...baseLog, auditId, resultStatus: 'REJECTED', reason: 'VALIDATION_ERROR' })
       return this.failedEnvelope({
         toolName, requestId, auditId, at,
         code: 'VALIDATION_ERROR',
@@ -140,16 +162,24 @@ export class ToolService {
       })
     }
     const input: Record<string, unknown> = Object.fromEntries(Object.entries(parsed.data))
+    const logContext: InvocationLogContext = {
+      ...baseLog,
+      taskId: typeof input.taskId === 'string' ? input.taskId : null,
+      cycleId: typeof input.cycleId === 'string' ? input.cycleId : null,
+    }
 
     try {
       const result = await this.deps.useCases.execute({ requestId, toolName, sessionId, input })
-      const outputIssues = validateToolOutput(toolName, result.output)
+      const output = this.redactRecord(result.output)
+      const warnings = this.redactTexts(result.warnings ?? [])
+      const outputIssues = validateToolOutput(toolName, output)
       if (outputIssues.length > 0) {
         const auditId = await this.writeAudit({
           toolName, sessionId, paramsHash, at, traceId, requestId,
           resultStatus: 'FAILED',
           objectRefs: result.objectRefs ?? [],
         })
+        this.deps.logger.error('risk-monitor tool output failed validation', { ...logContext, auditId, resultStatus: 'FAILED' })
         return this.failedEnvelope({
           toolName, requestId, auditId, at,
           code: 'INTERNAL_ERROR',
@@ -163,9 +193,10 @@ export class ToolService {
         resultStatus: 'SUCCESS',
         objectRefs: result.objectRefs ?? [],
       })
+      this.deps.logger.info('risk-monitor tool invocation completed', { ...logContext, auditId, resultStatus: 'SUCCESS' })
       return toolEnvelopeSchema.parse({
         ok: true,
-        data: result.output,
+        data: output,
         error: null,
         meta: {
           requestId,
@@ -175,7 +206,7 @@ export class ToolService {
           idempotencyKeyHash: null,
           reused: false,
           configSnapshotId: this.currentConfigSnapshotId(),
-          warnings: [...(result.warnings ?? [])],
+          warnings: [...warnings],
         },
       })
     } catch (error) {
@@ -187,15 +218,17 @@ export class ToolService {
       if (error instanceof HarnessError) {
         const parsedCode = toolErrorCodeSchema.safeParse(error.code)
         const code: ToolErrorCode = parsedCode.success ? parsedCode.data : 'INTERNAL_ERROR'
+        const message = this.redactText(error.message)
+        this.deps.logger.warn('risk-monitor tool invocation failed', { ...logContext, auditId, resultStatus: 'FAILED', code })
         return this.failedEnvelope({
           toolName, requestId, auditId, at,
           code,
-          message: error.message,
+          message,
           field: null,
           details: code === 'INTERNAL_ERROR' && parsedCode.success ? null : { causeCode: error.code },
         })
       }
-      this.deps.logger.error('risk-monitor tool use case failed', { toolName, error: errorMessage(error) })
+      this.deps.logger.error('risk-monitor tool use case failed', { ...logContext, auditId, resultStatus: 'FAILED', error: this.redactText(errorMessage(error)) })
       return this.failedEnvelope({
         toolName, requestId, auditId, at,
         code: 'INTERNAL_ERROR',
@@ -279,6 +312,26 @@ export class ToolService {
 
   private currentConfigSnapshotId(): string | null {
     return this.deps.configSnapshotIdProvider?.() ?? null
+  }
+
+  private redactRecord(value: Record<string, unknown>): Record<string, unknown> {
+    const redactor = this.deps.redactor
+    if (redactor === undefined) return value
+    const redacted = redactor.redactValue(value)
+    redactor.assertSafe(redacted, 'tool output')
+    return typeof redacted === 'object' && redacted !== null && !Array.isArray(redacted) ? Object.fromEntries(Object.entries(redacted)) : value
+  }
+
+  private redactTexts(values: readonly string[]): string[] {
+    const redactor = this.deps.redactor
+    if (redactor === undefined) return [...values]
+    const redacted = values.map(value => redactor.redactText(value))
+    for (const value of redacted) redactor.assertSafe(value, 'tool output warnings')
+    return redacted
+  }
+
+  private redactText(value: string): string {
+    return this.deps.redactor === undefined ? value : this.deps.redactor.redactText(value)
   }
 }
 

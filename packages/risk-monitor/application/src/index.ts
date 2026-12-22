@@ -1,6 +1,7 @@
 export * from './errors.ts'
 export * from './ports.ts'
 export * from './audit.ts'
+export * from './retention-service.ts'
 export * from './tool-service.ts'
 export * from './lifecycle.ts'
 export * from './persistence.ts'

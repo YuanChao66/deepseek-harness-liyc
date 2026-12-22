@@ -4196,7 +4196,7 @@ export type Config = Record<never, never>
 - `source`: [`packages/risk-monitor/plugin/src/config.ts`](../packages/risk-monitor/plugin/src/config.ts)
 
 ```ts config-catalog
-/** Host plugin configuration; business rules and thresholds are rejected. */
+/** Host plugin configuration; business rules and thresholds are rejected during runtime configuration resolution. */
 export interface Config {
   /** Whether the Host plugin starts its runtime lifecycle. */
   enabled: boolean
@@ -4238,6 +4238,13 @@ export interface Config {
   }
   /** Host log level. */
   logLevel: DshRuntimeConfig['logLevel']
+  /** Structured JSONL log rotation and quota settings. */
+  logging: {
+    /** Maximum bytes per log file before rotation. */
+    maxFileBytes: number
+    /** Maximum retained rotated files including the current file. */
+    maxFiles: number
+  }
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-risk-monitor-plugin -->

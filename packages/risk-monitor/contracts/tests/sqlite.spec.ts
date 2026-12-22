@@ -10,9 +10,9 @@ import {
   getPendingMigrations,
 } from '../src/index.ts'
 
-describe('SQLite schema v1', () => {
+describe('SQLite schema', () => {
   it('freezes thirty tables and reports none missing from the DDL', () => {
-    expect(SQLITE_SCHEMA_VERSION).toBe(1)
+    expect(SQLITE_SCHEMA_VERSION).toBe(2)
     expect(SCHEMA_V1_TABLES).toHaveLength(30)
     expect(findMissingSchemaV1Tables()).toEqual([])
     expect(new Set(SCHEMA_V1_TABLES).size).toBe(30)
@@ -74,10 +74,11 @@ describe('SQLite schema v1', () => {
   })
 
   it('records migration strategy and pending migrations', () => {
-    expect(MIGRATIONS.map(migration => migration.version)).toEqual([1])
+    expect(MIGRATIONS.map(migration => migration.version)).toEqual([1, 2])
     expect(MIGRATIONS[0]!.ddl).toBe(SCHEMA_V1_DDL)
-    expect(getPendingMigrations(0).map(migration => migration.version)).toEqual([1])
-    expect(getPendingMigrations(1)).toEqual([])
+    expect(getPendingMigrations(0).map(migration => migration.version)).toEqual([1, 2])
+    expect(getPendingMigrations(1).map(migration => migration.version)).toEqual([2])
+    expect(getPendingMigrations(2)).toEqual([])
     expect(MIGRATION_STRATEGY.length).toBeGreaterThanOrEqual(5)
     expect(MIGRATION_STRATEGY.join(' ')).toContain('pre-migration')
   })

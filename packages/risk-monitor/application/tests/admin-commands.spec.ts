@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import {
   AdminCommandService,
   ConfigService,
@@ -202,6 +203,33 @@ describe('AdminCommandService CONFIG_RELOAD', () => {
     expect((await configService.getActiveSnapshot())?.version).toBe(1)
     expect(logger.entries.some(entry => entry.level === 'warn')).toBe(true)
     expect(audit.records.at(-1)).toMatchObject({ action: 'config.reload', resultStatus: 'REJECTED' })
+  })
+
+  it('records only the failure code in the audit when the config service throws during reload', async () => {
+    const { admin, configService, audit, store } = await setup()
+    configService.reload = async () => {
+      throw new HarnessError('SQL failed at /srv/secret/path with token=SECRET', 'STORAGE_FAILURE')
+    }
+    const result = await admin.handle(command('CONFIG_RELOAD', reloadPayload(1)))
+    expect(result.status).toBe('UNKNOWN')
+    expect(result.error).toMatchObject({ code: 'STORAGE_FAILURE', message: 'Administrator command failed' })
+    const stored = await store.getAdminCommand('cmd-1')
+    expect(stored?.status).toBe('UNKNOWN')
+    expect(stored?.error).toMatchObject({ code: 'STORAGE_FAILURE', message: 'Administrator command failed' })
+    expect(JSON.stringify(result)).not.toContain('/srv/secret/path')
+    expect(JSON.stringify(result)).not.toContain('SECRET')
+    expect(JSON.stringify(stored)).not.toContain('/srv/secret/path')
+    expect(JSON.stringify(stored)).not.toContain('SECRET')
+    const entry = audit.records.at(-1)
+    expect(entry).toMatchObject({
+      action: 'admin.command.failed',
+      actorType: 'ADMIN',
+      actorId: 'admin-1',
+      resultStatus: 'FAILED',
+      afterState: { result: 'UNKNOWN', code: 'STORAGE_FAILURE' },
+    })
+    expect(JSON.stringify(entry)).not.toContain('/srv/secret/path')
+    expect(JSON.stringify(entry)).not.toContain('SECRET')
   })
 })
 

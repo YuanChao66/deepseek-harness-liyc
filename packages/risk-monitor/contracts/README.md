@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-contracts` holds the frozen risk-monitor contract baseline: the eleven business tool schemas, the unified tool envelope, the five event DTOs, the idempotency key specification, admin command payloads and signing, the DSH runtime and business configuration schemas, the mapping manifests, and the SQLite schema v1 with its migration strategy. It re-exports the domain objects, enums, rule DSL, and error codes from `@deepseek-ai/dsh-risk-monitor-domain`. It is a pure library of Zod schemas, validators, and constants; it registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-contracts` holds the frozen risk-monitor contract baseline: the eleven business tool schemas, the unified tool envelope, the five event DTOs, the idempotency key specification, admin command payloads and signing, the DSH runtime and business configuration schemas, the mapping manifests, and the SQLite schema and migration strategy. It re-exports the domain objects, enums, rule DSL, and error codes from `@deepseek-ai/dsh-risk-monitor-domain`. It is a pure library of Zod schemas, validators, and constants; it registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -44,11 +44,11 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 ### Configuration
 
-`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`), the business YAML configuration (`businessConfigSchema`), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`).
+`config.ts` defines the DSH runtime configuration (`dshRuntimeConfigSchema`, including `logLevel` and the `logging.maxFileBytes`/`logging.maxFiles` rotation and quota fields), the business YAML configuration (`businessConfigSchema`, including `retention` periods and `pii.classes` with `NONE`, `MASK`, `HASH`, or `TOKENIZE` redaction), the source and component mapping manifests, and the cross-field validators (`validateBusinessConfig`, `validateScoringConfig`, `validateProposalCatalog`, `validateSourceMappingManifest`, `validateComponentMappingManifest`, `validateComponentMappingSet`).
 
 ### Persistence
 
-`sqlite.ts` exposes `SQLITE_SCHEMA_VERSION`, `SCHEMA_V1_TABLES`, `SCHEMA_V1_DDL`, `MIGRATIONS`, `getPendingMigrations`, and `findMissingSchemaV1Tables`. `schema/v1.sql` is the same DDL as a standalone file.
+`sqlite.ts` exposes `SQLITE_SCHEMA_VERSION` (currently 2), `SCHEMA_V1_TABLES`, `SCHEMA_V1_DDL`, `SCHEMA_V2_DDL`, `MIGRATIONS`, `getPendingMigrations`, and `findMissingSchemaV1Tables`. Schema v2 adds triggers that make `audit_log` append-only, reject `evidence` updates, and require a successful `retention.evidence.delete` audit record before an `evidence` row can be physically deleted. `schema/v1.sql` is the v1 DDL as a standalone file.
 
 ### Fixtures and samples
 
@@ -68,7 +68,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 | `src/idempotency.ts` | Canonical JSON, preimage construction, SHA-256 hashing, and replay/conflict resolution |
 | `src/admin.ts` | Admin payload schemas, signing bytes, Ed25519 sign/verify, clock-skew and nonce checks |
 | `src/config.ts` | Runtime and business configuration schemas, mapping manifests, cross-field validators |
-| `src/sqlite.ts` | SQLite schema v1 tables, DDL, migration entries, pending-migration and table checks |
+| `src/sqlite.ts` | SQLite schema v1 tables, v1 and v2 DDL, append-only triggers, migration entries, pending-migration and table checks |
 | `src/tools.ts` | Eleven tool input/output schemas, envelope, and validation helpers |
 | `src/index.ts` | Public re-exports |
 
@@ -102,5 +102,5 @@ The contract baseline is frozen against risk-monitor requirements 01 V1.10, 02 V
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- The package ships schemas, validators, fixtures, and samples only; runtime enforcement of permissions, audit, idempotency persistence, and the admin channel belongs to the Host plugin.
+- The package ships schemas, validators, fixtures, and samples only; runtime enforcement of permissions, audit, idempotency persistence, append-only triggers, and the admin channel belongs to the Host plugin and infrastructure adapters.
 - Production source mappings (TBD-001, TBD-002) and business configuration values (TBD-003, TBD-011, TBD-012) are not included; fixtures and samples are test data only.

@@ -1,4 +1,5 @@
 /** Runtime wiring of the Host plugin around explicit lifecycle ports. */
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { errorMessage } from '@deepseek-ai/dsh-error'
 import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
@@ -7,6 +8,7 @@ import {
   ConfigService,
   CredentialAdapter,
   InMemoryConfigSnapshotContentPort,
+  RetentionService,
   InMemoryConfigStore,
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
@@ -25,6 +27,8 @@ import {
   type LifecycleStep,
   type LoggerPort,
   type PersistencePort,
+  type PiiVaultPort,
+  type RetentionPort,
   type ReadinessPort,
   type RuntimeConfigPort,
   type SchedulerPort,
@@ -36,11 +40,14 @@ import {
   FileConfigSnapshotContentAdapter,
   DeterministicSchedulerAdapter,
   DirectoryLockAdapter,
-  LoggingAuditAdapter,
+  EvidenceArchiveAdapter,
   NoopAdminWatcherAdapter,
+  PiiVaultAdapter,
+  SqliteAuditAdapter,
   SqlitePersistenceAdapter,
   RandomIdGeneratorAdapter,
   RuntimeConfigAdapter,
+  StructuredJsonlLoggerAdapter,
   SystemClockAdapter,
   UnavailableToolUseCaseAdapter,
   YamlBusinessConfigAdapter,
@@ -77,6 +84,10 @@ export interface RiskMonitorRuntimeOverrides {
   readonly idGenerator?: IdGeneratorPort
   /** Structured logger. */
   readonly logger?: LoggerPort
+  /** PII redaction and vault adapter. */
+  readonly vault?: PiiVaultPort
+  /** Retention enforcement port. */
+  readonly retention?: RetentionPort
   /** Business tool use cases. */
   readonly toolUseCases?: ToolUseCasePort
   /** Readiness gate. */
@@ -105,6 +116,10 @@ export class RiskMonitorRuntime {
   readonly adminCommands: AdminCommandService
   /** Credential adapter used for reference validation, resolution, and rotation audit. */
   readonly credentialAdapter: CredentialAdapter
+  /** PII vault used for redaction, hashing, masking, and tokenization. */
+  readonly vault: PiiVaultPort | null
+  /** Retention enforcement port for Evidence archive/deletion and PII token purge. */
+  readonly retention: RetentionPort | null
   private readonly persistenceHandle: { current: PersistencePort | null }
   private readonly credentialUpdateDisposer: (() => void) | null
   private credentialUpdatesDisposed = false
@@ -129,6 +144,8 @@ export class RiskMonitorRuntime {
     adminCommands: AdminCommandService,
     credentialAdapter: CredentialAdapter,
     credentialUpdateDisposer: (() => void) | null = null,
+    vault: PiiVaultPort | null = null,
+    retention: RetentionPort | null = null,
   ) {
     this.readiness = readiness
     this.toolService = toolService
@@ -138,6 +155,8 @@ export class RiskMonitorRuntime {
     this.adminCommands = adminCommands
     this.credentialAdapter = credentialAdapter
     this.credentialUpdateDisposer = credentialUpdateDisposer
+    this.vault = vault
+    this.retention = retention
   }
 
   /** Current lifecycle state. */
@@ -216,12 +235,27 @@ export function createRiskMonitorRuntime(
 
   const clock: ClockPort = overrides.clock ?? new SystemClockAdapter()
   const idGenerator: IdGeneratorPort = overrides.idGenerator ?? new RandomIdGeneratorAdapter()
-  const logger: LoggerPort = overrides.logger
-    ?? new CordisLoggerAdapter(ctx, () => resolvedConfig?.logLevel ?? 'INFO')
-  const readiness: ReadinessPort = overrides.readiness ?? new ReadinessGate()
-  const audit: AuditPort = overrides.audit ?? new LoggingAuditAdapter(logger)
-  const useCases: ToolUseCasePort = overrides.toolUseCases ?? new UnavailableToolUseCaseAdapter()
   let configService: ConfigService | null = null
+  const persistenceHandle: { current: PersistencePort | null } = { current: overrides.persistence ?? null }
+  const vault: PiiVaultPort = overrides.vault ?? new PiiVaultAdapter({
+    dataDir: () => requireConfig().dataDir,
+    config: () => configService?.getActiveBusinessConfig() ?? null,
+    clock,
+  })
+  const baseLogger = new CordisLoggerAdapter(ctx, () => resolvedConfig?.logLevel ?? 'INFO')
+  const logger: LoggerPort = overrides.logger ?? new StructuredJsonlLoggerAdapter({
+    filePath: () => resolvedConfig === null ? null : join(resolvedConfig.dataDir, 'logs', 'risk-monitor.jsonl'),
+    level: () => resolvedConfig?.logLevel ?? 'INFO',
+    rotation: () => resolvedConfig?.logging ?? null,
+    redactor: () => vault,
+    mirror: baseLogger,
+  })
+  const readiness: ReadinessPort = overrides.readiness ?? new ReadinessGate()
+  const audit: AuditPort = overrides.audit ?? new SqliteAuditAdapter({
+    persistence: () => persistenceHandle.current,
+    logger,
+  })
+  const useCases: ToolUseCasePort = overrides.toolUseCases ?? new UnavailableToolUseCaseAdapter()
   const defaultCredentialResolver = createCredentialProviderResolver(ctx)
   const credentialProviderOverride = overrides.credentialProvider
   const credentialAdapter = new CredentialAdapter({
@@ -240,6 +274,7 @@ export function createRiskMonitorRuntime(
     idGenerator,
     logger,
     configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
+    redactor: vault,
   })
 
   const configPort: RuntimeConfigPort = {
@@ -267,8 +302,8 @@ export function createRiskMonitorRuntime(
   }
 
   let storageAdapter: StoragePort | null = overrides.storage ?? overrides.persistence ?? null
-  const persistenceHandle: { current: PersistencePort | null } = {
-    current: overrides.persistence ?? (storageAdapter instanceof SqlitePersistenceAdapter ? storageAdapter : null),
+  if (persistenceHandle.current === null && storageAdapter instanceof SqlitePersistenceAdapter) {
+    persistenceHandle.current = storageAdapter
   }
   const memoryStore = new InMemoryConfigStore()
   const resolveStore = (): ConfigStorePort => {
@@ -340,6 +375,27 @@ export function createRiskMonitorRuntime(
     idGenerator,
     logger,
     runtimeConfig: () => resolvedConfig,
+  })
+  const retention: RetentionPort = overrides.retention ?? new RetentionService({
+    persistence: {
+      listEvidenceOlderThan: async (cutoff, limit) => {
+        const current = persistenceHandle.current
+        if (current === null) throw new RiskMonitorConfigError(['Storage was not opened before retention'])
+        return current.listEvidenceOlderThan(cutoff, limit)
+      },
+      deleteEvidenceWithAudit: async (evidenceId, version, auditRecord) => {
+        const current = persistenceHandle.current
+        if (current === null) throw new RiskMonitorConfigError(['Storage was not opened before retention'])
+        return current.deleteEvidenceWithAudit(evidenceId, version, auditRecord)
+      },
+    },
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    archive: new EvidenceArchiveAdapter({ dataDir: () => requireConfig().dataDir }),
+    businessConfig: () => service.getActiveBusinessConfig(),
+    vault,
   })
   const storagePort: StoragePort = {
     async openAndMigrate() {
@@ -428,6 +484,8 @@ export function createRiskMonitorRuntime(
     adminCommands,
     credentialAdapter,
     disposeCredentialUpdates,
+    vault,
+    retention,
   )
 }
 

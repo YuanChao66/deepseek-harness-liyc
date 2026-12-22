@@ -27,7 +27,8 @@
       "nonceTtlSeconds": 600
     },
     "notification": { "agentTarget": { "sessionId": "session-risk-monitor-notify" } },
-    "logLevel": "INFO"
+    "logLevel": "INFO",
+    "logging": { "maxFileBytes": 1048576, "maxFiles": 5 }
   },
   "business": {
     "schemaVersion": "1.0",

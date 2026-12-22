@@ -18,13 +18,14 @@ function validRawConfig(): Record<string, unknown> {
     },
     notification: { agentTarget: { sessionId: 'session-1' } },
     logLevel: 'INFO',
+    logging: { maxFileBytes: 1048576, maxFiles: 5 },
   }
 }
 
 describe('Host Config schema', () => {
   it('declares only the documented runtime fields and fills admin timing defaults', async () => {
     expect(Object.keys(Config.dict ?? {}).sort()).toEqual([
-      'admin', 'businessConfigPath', 'dataDir', 'enabled', 'logLevel', 'notification', 'scheduler', 'sqlitePath',
+      'admin', 'businessConfigPath', 'dataDir', 'enabled', 'logLevel', 'logging', 'notification', 'scheduler', 'sqlitePath',
     ])
     expect(Object.keys(Config.dict?.admin?.dict ?? {}).sort()).toEqual([
       'acl', 'allowedCommands', 'authMode', 'clockSkewSeconds', 'commandDir', 'nonceTtlSeconds', 'signingKeyRef',
@@ -38,7 +39,7 @@ describe('Host Config schema', () => {
     expect(result).toHaveProperty('value')
     const value = (result as { value: Record<string, unknown> }).value
     expect(Object.keys(value).sort()).toEqual([
-      'admin', 'businessConfigPath', 'dataDir', 'enabled', 'logLevel', 'notification', 'scheduler', 'sqlitePath',
+      'admin', 'businessConfigPath', 'dataDir', 'enabled', 'logLevel', 'logging', 'notification', 'scheduler', 'sqlitePath',
     ])
     expect(value.admin).toMatchObject({ clockSkewSeconds: 300, nonceTtlSeconds: 600 })
   })

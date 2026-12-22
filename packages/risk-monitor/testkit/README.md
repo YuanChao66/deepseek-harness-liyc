@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-`RecordingLifecyclePorts` implements `LifecyclePorts` from the application package. Its `calls` array contains each port method name in call order, which lets lifecycle tests assert the exact startup and shutdown sequences. Pass `{ lockConflict: true, lockConflictOwner }` to make `lock.acquire` throw `RiskMonitorLockConflictError`, and set `recovery` to a `RecoverySummary` to control what `storage.restore` returns. `makeTestRuntimeConfig(overrides)` returns a schema-valid `DshRuntimeConfig`; `RecordingToolUseCases` records `ToolUseCaseContext` objects and exposes mutable `result` and `error` fields for tool service tests.
+`RecordingLifecyclePorts` implements `LifecyclePorts` from the application package. Its `calls` array contains each port method name in call order, which lets lifecycle tests assert the exact startup and shutdown sequences. Pass `{ lockConflict: true, lockConflictOwner }` to make `lock.acquire` throw `RiskMonitorLockConflictError`, and set `recovery` to a `RecoverySummary` to control what `storage.restore` returns. `makeTestRuntimeConfig(overrides)` returns a schema-valid `DshRuntimeConfig`, including default `logging` rotation limits; `RecordingToolUseCases` records `ToolUseCaseContext` objects and exposes mutable `result` and `error` fields for tool service tests.
 
 -----
 

@@ -54,6 +54,7 @@ export function makeTestRuntimeConfig(overrides: Partial<DshRuntimeConfig> = {})
     },
     notification: { agentTarget: { sessionId: 'session-1' } },
     logLevel: 'INFO',
+    logging: { maxFileBytes: 1048576, maxFiles: 5 },
   }
   return dshRuntimeConfigSchema.parse({ ...base, ...overrides })
 }
@@ -371,7 +372,7 @@ export class RecordingLifecyclePorts implements LifecyclePorts {
   readonly businessConfig: BusinessConfigPort = {
     loadAndValidate: (): Promise<BusinessConfig> => {
       this.calls.push('businessConfig.loadAndValidate')
-      return Promise.resolve({ schemaVersion: '1.0' } as BusinessConfig)
+      return Promise.resolve(makeTestBusinessConfig())
     },
   }
 

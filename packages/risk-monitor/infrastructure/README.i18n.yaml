@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/infrastructure/README.md
 /:
-  en: 85cbd1e3ce15c547
-  zh: e4de79b93012fef0
+  en: 75bc9533efecf933
+  zh: a818c560daf768d9
 /deepseek-ai-dsh-risk-monitor-infrastructure:
   en: bd69f920ea3c637f
   zh: 7d07bd18083c9ab0
 /deepseek-ai-dsh-risk-monitor-infrastructure/summary:
-  en: 6f6d7f53427b6300
-  zh: 47f9ac93d09b3b10
+  en: 077a45cd94b6aaa1
+  zh: 9a6862d0e75ce911
 /deepseek-ai-dsh-risk-monitor-infrastructure/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -24,23 +24,32 @@
   en: d4ce100e98c04270
   zh: 9aa8a1a35a3e3537
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/sqlite-persistence:
-  en: 582a33e1cb0b62d0
-  zh: 231901a459069935
+  en: 04a802678cf327e5
+  zh: f96323ed952352a8
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/export-and-recovery-drill:
   en: 475dca0e13a4060c
   zh: f173a9aae0ddb7d7
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/scheduler-administrator-and-system-adapters:
-  en: 58b4ac2bd46c9d08
-  zh: 2e8bad4d656ef07e
+  en: 139f076e21c91752
+  zh: 0263fc87777d95dc
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/structured-jsonl-logs:
+  en: 1436bd48f4c1c26c
+  zh: a21b7a57d94fd77d
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/pii-vault-and-redaction:
+  en: ad94f7eca018685f
+  zh: 7a02017df0106979
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/evidence-archive-and-audit-export:
+  en: b44d2d498ab4e69f
+  zh: cc341fcc1a8f9c41
 /deepseek-ai-dsh-risk-monitor-infrastructure/understand-the-implementation:
-  en: 467f2711d5a23174
-  zh: 8f038b2b0aada41c
+  en: 3b549542efe9c93d
+  zh: b0d905a3319e78da
 /deepseek-ai-dsh-risk-monitor-infrastructure/further-exploration:
   en: 4a245876db397542
   zh: a19cf04f61fc7797
 /deepseek-ai-dsh-risk-monitor-infrastructure/dev-note:
-  en: 58d5cc568ced2af1
-  zh: 7511a1355dc35b5c
+  en: 3a4f1df6bd8c9555
+  zh: fa044960aa87723c
 /deepseek-ai-dsh-risk-monitor-infrastructure/known-limitations-and-deferred-work:
-  en: 35af543966711b81
-  zh: a892af3f05ed10d5
+  en: 4bdec6f260199be0
+  zh: 19cb3f327539dd3b

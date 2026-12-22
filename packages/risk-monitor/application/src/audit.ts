@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { AuditRecord } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { CONTRACT_SCHEMA_VERSION, auditRecordSchema } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import type { ObjectRef } from '@deepseek-ai/dsh-risk-monitor-contracts'
@@ -30,6 +31,27 @@ export interface AuditRecordInput {
   beforeState?: Record<string, unknown> | null
   /** Structured state after the action, when known. */
   afterState?: Record<string, unknown> | null
+  /** PII level of the persisted audit payload. */
+  piiLevel?: 'NONE' | 'MASKED' | 'TOKENIZED'
+}
+
+/** Serialize a value with sorted object keys for deterministic hashing. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(item => canonicalJson(item)).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right))
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+/**
+ * Hash action parameters for audit paramsHash fields.
+ * @param value - action parameters.
+ * @returns SHA-256 hex digest of the canonical JSON.
+ */
+export function hashAuditParams(value: unknown): string {
+  return createHash('sha256').update(canonicalJson(value)).digest('hex')
 }
 
 /**
@@ -42,7 +64,7 @@ export function buildAuditRecord(input: AuditRecordInput): AuditRecord {
     schemaVersion: CONTRACT_SCHEMA_VERSION,
     createdAt: input.at,
     updatedAt: input.at,
-    piiLevel: 'NONE',
+    piiLevel: input.piiLevel ?? 'NONE',
     auditRef: input.auditId,
     auditId: input.auditId,
     actorType: input.actorType,

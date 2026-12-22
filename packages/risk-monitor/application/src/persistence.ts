@@ -131,6 +131,8 @@ export interface PersistenceWriteTransaction {
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void
   /** Append an evidence version. */
   insertEvidence(evidence: Evidence): void
+  /** Delete one evidence version; the schema requires an audit record for the deletion. */
+  deleteEvidence(evidenceId: string, version: number): void
   /** Read an attack event inside the transaction. */
   getAttackEvent(attackEventId: string): AttackEvent | null
   /** Insert or update an attack event. */
@@ -173,6 +175,8 @@ export interface PersistenceSnapshotReader {
   listJournalRecords(aggregateId?: string): RiskAggregateJournalRecord[]
   /** Read audit records, optionally filtered by action. */
   listAuditRecords(action?: string): AuditRecord[]
+  /** Read evidence versions strictly before the retention cutoff, oldest first. */
+  listEvidenceOlderThan(cutoff: string, limit?: number): Evidence[]
 }
 
 /** Lease claim request for one queued task. */
@@ -276,6 +280,22 @@ export interface ExportOptions {
   readonly generatedAt?: string
 }
 
+/** Filter for audit record queries. */
+export interface AuditQueryFilter {
+  /** Restrict to one action name. */
+  readonly action?: string
+  /** Restrict to one actor class. */
+  readonly actorType?: AuditRecord['actorType']
+  /** Restrict to one actor identifier. */
+  readonly actorId?: string
+  /** Inclusive lower bound on the audit timestamp. */
+  readonly from?: string
+  /** Exclusive upper bound on the audit timestamp. */
+  readonly to?: string
+  /** Maximum rows returned, applied after ordering by timestamp and insertion order. */
+  readonly limit?: number
+}
+
 /** Complete export document and its deterministic hash. */
 export interface ExportDocument {
   /** SQLite schema version of the exported database. */
@@ -332,6 +352,14 @@ export interface PersistencePort extends StoragePort {
   markInboxFailed(inboxId: string, processedAt?: string): Promise<Inbox>
   /** Read audit records in insertion order, optionally filtered by action. */
   listAuditRecords(action?: string): Promise<AuditRecord[]>
+  /** Append an audit record idempotently; a differing record with the same id fails. */
+  appendAuditRecord(record: AuditRecord): Promise<void>
+  /** Query audit records with optional filters. */
+  queryAuditRecords(filter?: AuditQueryFilter): Promise<AuditRecord[]>
+  /** List evidence versions appended strictly before the retention cutoff, oldest first. */
+  listEvidenceOlderThan(cutoff: string, limit?: number): Promise<Evidence[]>
+  /** Delete one evidence version atomically with its audit record; returns false when absent. */
+  deleteEvidenceWithAudit(evidenceId: string, version: number, audit: AuditRecord): Promise<boolean>
   /** Replay logical Journal records in commit order. */
   replayJournal(): Promise<RiskAggregateJournalRecord[]>
   /** Claim a queued task with a lease. */

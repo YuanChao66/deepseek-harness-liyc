@@ -219,6 +219,7 @@ export class ConfigService {
   private readonly credentialReferences: CredentialReferencePort | undefined
   private pending: LoadedConfig | null = null
   private cachedActiveSnapshotId: string | null = null
+  private activeBusinessConfig: BusinessConfig | null = null
 
   /**
    * Create a configuration service.
@@ -271,7 +272,7 @@ export class ConfigService {
       && active.scheduleSnapshotHash === loaded.scheduleSnapshotHash
       && active.dshConfigHash === dshHash
       && sameStrings(active.credentialRefs, loaded.credentialRefs)) {
-      await this.readValidatedContent(active.configSnapshotId)
+      this.activeBusinessConfig = await this.readValidatedContent(active.configSnapshotId)
       this.cachedActiveSnapshotId = active.configSnapshotId
       await this.trackActiveCredentials(active.credentialRefs)
       return active
@@ -317,6 +318,7 @@ export class ConfigService {
       audit,
     })
     this.cachedActiveSnapshotId = snapshotId
+    this.activeBusinessConfig = loaded.config
     await this.emitAudit(audit)
     await this.trackActiveCredentials(snapshot.credentialRefs)
     return snapshot
@@ -423,6 +425,7 @@ export class ConfigService {
       throw error
     }
     this.cachedActiveSnapshotId = snapshotId
+    this.activeBusinessConfig = loaded.config
     await this.emitAudit(audit)
     await this.trackActiveCredentials(snapshot.credentialRefs)
     return { snapshot, auditRef: auditId, error: null }
@@ -554,9 +557,18 @@ export class ConfigService {
       throw error
     }
     this.cachedActiveSnapshotId = snapshotId
+    this.activeBusinessConfig = targetConfig
     await this.emitAudit(audit)
     await this.trackActiveCredentials(snapshot.credentialRefs)
     return { snapshot, auditRef: auditId, error: null }
+  }
+
+  /**
+   * Read the active parsed business configuration.
+   * @returns active business configuration, or null before activation.
+   */
+  getActiveBusinessConfig(): BusinessConfig | null {
+    return this.activeBusinessConfig
   }
 
   /**

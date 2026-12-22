@@ -4,7 +4,7 @@
  */
 
 /** Current SQLite schema version. */
-export const SQLITE_SCHEMA_VERSION = 1
+export const SQLITE_SCHEMA_VERSION = 2
 
 /** Tables required by the W0 ticket and 03 §7. */
 export const SCHEMA_V1_TABLES = [
@@ -541,6 +541,44 @@ CREATE TABLE audit_log (
 CREATE INDEX idx_audit_log_at ON audit_log (at);
 `
 
+/**
+ * DDL for schema v2: append-only guards. Audit rows cannot be updated or
+ * deleted; Evidence rows cannot be updated and require a successful
+ * retention.evidence.delete audit record before physical deletion.
+ */
+export const SCHEMA_V2_DDL = `
+CREATE TRIGGER trg_audit_log_no_update
+BEFORE UPDATE ON audit_log
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+CREATE TRIGGER trg_audit_log_no_delete
+BEFORE DELETE ON audit_log
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+CREATE TRIGGER trg_evidence_no_update
+BEFORE UPDATE ON evidence
+BEGIN
+  SELECT RAISE(ABORT, 'evidence is append-only');
+END;
+
+CREATE TRIGGER trg_evidence_delete_requires_audit
+BEFORE DELETE ON evidence
+WHEN NOT EXISTS (
+  SELECT 1 FROM audit_log
+  WHERE action = 'retention.evidence.delete'
+    AND result_status = 'SUCCESS'
+    AND json_extract(after_state_json, '$.evidenceId') = OLD.evidence_id
+    AND json_extract(after_state_json, '$.version') = OLD.version
+)
+BEGIN
+  SELECT RAISE(ABORT, 'evidence physical delete requires retention audit');
+END;
+`
+
 /** One schema migration step. */
 export interface SchemaMigration {
   version: number
@@ -551,6 +589,7 @@ export interface SchemaMigration {
 /** Ordered schema migrations. Future versions append steps; applied steps are never rewritten. */
 export const MIGRATIONS: readonly SchemaMigration[] = [
   { version: 1, name: 'initial', ddl: SCHEMA_V1_DDL },
+  { version: 2, name: 'append-only-guards', ddl: SCHEMA_V2_DDL },
 ]
 
 /**

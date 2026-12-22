@@ -9,8 +9,8 @@
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: 8858734db339aa64
-  zh: 9cb7dbde71aae5ef
+  en: 2e99669e23f152ab
+  zh: 9512e4b18ba7072b
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -21,8 +21,8 @@
   en: 66041ef5aba40598
   zh: 5d29c8703caf0485
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/ports:
-  en: 7c22b3ca9d996d56
-  zh: 961db9c5af376c08
+  en: dabda8912ce254c3
+  zh: 69246207902b547f
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/persistence-transaction-coordinator:
   en: 2c1ce82c2576e604
   zh: 911130295d271d1d
@@ -36,17 +36,20 @@
   en: 74a3944137364846
   zh: c279be0752de41f3
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/tool-service:
-  en: 5a9ce392ca975548
-  zh: 45fa95a1f4fc1f7b
+  en: 3fe2bf1323af7596
+  zh: 2645a88c07ad8875
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/retention-and-pii:
+  en: ce2c84d03078553d
+  zh: 5378229e061e3b16
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 8992056d596bd0b5
-  zh: 2d361c9a3e9c57df
+  en: 62aff2c6cf34bbc3
+  zh: 130c08c1f13f92e9
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
 /deepseek-ai-dsh-risk-monitor-application/dev-note:
-  en: 390bdc1674de93ee
-  zh: 250fcc863312b581
+  en: 4ee06c11d1d0e410
+  zh: c180900432f168a1
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: dfefc4e83482273e
-  zh: 803d4e506d08f695
+  en: daf1a2fab332c411
+  zh: cb048b4ced8eb27d

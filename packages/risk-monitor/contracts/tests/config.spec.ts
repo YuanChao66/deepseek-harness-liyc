@@ -36,6 +36,7 @@ const runtimeConfig = {
   },
   notification: { agentTarget: { sessionId: 'session-1' } },
   logLevel: 'INFO',
+  logging: { maxFileBytes: 1048576, maxFiles: 5 },
 }
 
 const metricDefinitions: MetricProfileConfig['metrics'] = [
@@ -262,6 +263,7 @@ describe('DSH runtime config', () => {
   it('accepts runtime-only settings and rejects business values', () => {
     expect(dshRuntimeConfigSchema.safeParse(runtimeConfig).success).toBe(true)
     expect(dshRuntimeConfigSchema.safeParse({ ...runtimeConfig, rules: [] }).success).toBe(false)
+    expect(dshRuntimeConfigSchema.safeParse({ ...runtimeConfig, tenantId: 'tenant-1' }).success).toBe(false)
     expect(dshRuntimeConfigSchema.safeParse({ ...runtimeConfig, admin: { ...runtimeConfig.admin, authMode: 'PASSWORD' } }).success).toBe(false)
     expect(
       dshRuntimeConfigSchema.safeParse({ ...runtimeConfig, admin: { ...runtimeConfig.admin, allowedCommands: [] } }).success,
@@ -298,6 +300,7 @@ describe('business config', () => {
     const parsed = businessConfigSchema.parse(businessConfig)
     expect(validateBusinessConfig(parsed)).toEqual([])
     expect(businessConfigSchema.safeParse({ ...businessConfig, admin: {} }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({ ...businessConfig, tenantId: 'tenant-1' }).success).toBe(false)
   })
 
   it('rejects non-POSIX credential reference values', () => {

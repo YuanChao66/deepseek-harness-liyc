@@ -12,6 +12,7 @@ import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import {
   RISK_AGGREGATE_JOURNAL_ACTION,
   type AdminCommandClaimResult,
+  type AuditQueryFilter,
   type AdminCommandFinalize,
   type ConfigSnapshotCommit,
   type ConfigStorePort,
@@ -119,6 +120,23 @@ function parseJson<T>(value: unknown): T {
 function parseOptionalJson<T>(value: unknown): T | null {
   if (typeof value !== 'string' || value.length === 0) return null
   return JSON.parse(value) as T
+}
+
+/** Serialize a value with object keys sorted so equal records compare equal. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(item => canonicalJson(item)).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right))
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+/** Compare two audit records for field equality. */
+function sameAuditRecord(left: AuditRecord, right: AuditRecord): boolean {
+  return canonicalJson(left) === canonicalJson(right)
 }
 
 /** Convert an optional string to a nullable SQL value. */
@@ -812,6 +830,14 @@ function readEvidence(db: DatabaseSync, riskEventId: string, riskCycleId?: strin
   return rows.map(row => mapEvidence(toRow(row)))
 }
 
+/** Read evidence versions appended strictly before a cutoff, oldest first. */
+function readEvidenceOlderThan(db: DatabaseSync, cutoff: string, limit?: number): Evidence[] {
+  const rows = limit === undefined
+    ? db.prepare('SELECT * FROM evidence WHERE appended_at < ? ORDER BY appended_at, evidence_id, version').all(cutoff)
+    : db.prepare('SELECT * FROM evidence WHERE appended_at < ? ORDER BY appended_at, evidence_id, version LIMIT ?').all(cutoff, limit)
+  return rows.map(row => mapEvidence(toRow(row)))
+}
+
 /** Read a task from a database handle. */
 function readTask(db: DatabaseSync, taskId: string): Task | null {
   const row = db.prepare('SELECT * FROM task WHERE task_id = ?').get(taskId)
@@ -849,6 +875,54 @@ function readAuditRecords(db: DatabaseSync, action?: string): AuditRecord[] {
     ? db.prepare('SELECT * FROM audit_log ORDER BY rowid').all()
     : db.prepare('SELECT * FROM audit_log WHERE action = ? ORDER BY rowid').all(action)
   return rows.map(row => mapAuditRecord(toRow(row)))
+}
+
+/** Read audit records matching a filter from a database handle. */
+function readAuditRecordsFiltered(db: DatabaseSync, filter: AuditQueryFilter = {}): AuditRecord[] {
+  const clauses: string[] = []
+  const values: (string | number)[] = []
+  if (filter.action !== undefined) {
+    clauses.push('action = ?')
+    values.push(filter.action)
+  }
+  if (filter.actorType !== undefined) {
+    clauses.push('actor_type = ?')
+    values.push(filter.actorType)
+  }
+  if (filter.actorId !== undefined) {
+    clauses.push('actor_id = ?')
+    values.push(filter.actorId)
+  }
+  if (filter.from !== undefined) {
+    clauses.push('at >= ?')
+    values.push(filter.from)
+  }
+  if (filter.to !== undefined) {
+    clauses.push('at < ?')
+    values.push(filter.to)
+  }
+  let sql = 'SELECT * FROM audit_log'
+  if (clauses.length > 0) sql += ` WHERE ${clauses.join(' AND ')}`
+  sql += ' ORDER BY at, rowid'
+  if (filter.limit !== undefined) {
+    sql += ' LIMIT ?'
+    values.push(filter.limit)
+  }
+  const rows = db.prepare(sql).all(...values)
+  return rows.map(row => mapAuditRecord(toRow(row)))
+}
+
+/** Insert an audit row unless the same audit id already exists with identical fields. */
+function insertAuditRowIdempotent(db: DatabaseSync, record: AuditRecord): void {
+  const existing = db.prepare('SELECT * FROM audit_log WHERE audit_id = ?').get(record.auditId)
+  if (existing !== undefined) {
+    const current = mapAuditRecord(toRow(existing))
+    if (!sameAuditRecord(current, record)) {
+      throw new HarnessError(`Audit record ${record.auditId} already exists with different content`, 'RISK_MONITOR_AUDIT_CONFLICT')
+    }
+    return
+  }
+  insertAuditRow(db, record)
 }
 
 /** Build a recovery or lease audit record. */
@@ -914,6 +988,10 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
 
   insertEvidence(evidence: Evidence): void {
     insertEvidenceRow(this.db, evidence)
+  }
+
+  deleteEvidence(evidenceId: string, version: number): void {
+    this.db.prepare('DELETE FROM evidence WHERE evidence_id = ? AND version = ?').run(evidenceId, version)
   }
 
   getAttackEvent(attackEventId: string): AttackEvent | null {
@@ -1000,6 +1078,10 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   listAuditRecords(action?: string): AuditRecord[] {
     return readAuditRecords(this.db, action)
+  }
+
+  listEvidenceOlderThan(cutoff: string, limit?: number): Evidence[] {
+    return readEvidenceOlderThan(this.db, cutoff, limit)
   }
 }
 
@@ -1368,6 +1450,34 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     return readAuditRecords(this.requireReader(), action)
   }
 
+  async appendAuditRecord(record: AuditRecord): Promise<void> {
+    await this.enqueueWrite(() => {
+      const db = this.requireDb()
+      this.withSyncTransaction(db, () => insertAuditRowIdempotent(db, record))
+    })
+  }
+
+  async queryAuditRecords(filter: AuditQueryFilter = {}): Promise<AuditRecord[]> {
+    return readAuditRecordsFiltered(this.requireReader(), filter)
+  }
+
+  async listEvidenceOlderThan(cutoff: string, limit?: number): Promise<Evidence[]> {
+    return readEvidenceOlderThan(this.requireReader(), cutoff, limit)
+  }
+
+  async deleteEvidenceWithAudit(evidenceId: string, version: number, audit: AuditRecord): Promise<boolean> {
+    return this.enqueueWrite(() => {
+      const db = this.requireDb()
+      return this.withSyncTransaction(db, () => {
+        const existing = db.prepare('SELECT * FROM evidence WHERE evidence_id = ? AND version = ?').get(evidenceId, version)
+        if (existing === undefined) return false
+        insertAuditRowIdempotent(db, audit)
+        db.prepare('DELETE FROM evidence WHERE evidence_id = ? AND version = ?').run(evidenceId, version)
+        return true
+      })
+    })
+  }
+
   async replayJournal(): Promise<RiskAggregateJournalRecord[]> {
     return readJournal(this.requireReader())
   }
@@ -1732,10 +1842,7 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
   }
 
   async recordConfigAudit(record: AuditRecord): Promise<void> {
-    await this.enqueueWrite(() => {
-      const db = this.requireDb()
-      this.withSyncTransaction(db, () => insertAuditRow(db, record))
-    })
+    await this.appendAuditRecord(record)
   }
 
   async findAuditRefByRequestId(requestId: string): Promise<string | null> {

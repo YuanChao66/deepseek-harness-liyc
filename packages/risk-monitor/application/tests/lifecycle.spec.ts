@@ -41,6 +41,7 @@ const runtimeConfig: DshRuntimeConfig = dshRuntimeConfigSchema.parse({
   },
   notification: { agentTarget: { sessionId: 'session-1' } },
   logLevel: 'INFO',
+  logging: { maxFileBytes: 1048576, maxFiles: 5 },
 })
 
 class TestReadiness implements ReadinessPort {

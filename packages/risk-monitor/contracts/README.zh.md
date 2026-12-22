@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-contracts` 保存冻结的 risk-monitor 契约基线：十一个业务工具模式、统一工具信封、五个事件 DTO、幂等键规范、管理员命令载荷与签名、DSH 运行时与业务配置模式、映射清单，以及带迁移策略的 SQLite 模式 v1。它从 `@deepseek-ai/dsh-risk-monitor-domain` 再导出领域对象、枚举、规则 DSL 与错误码。它是一个只含 Zod 模式、校验函数与常量的纯库；不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-contracts` 保存冻结的 risk-monitor 契约基线：十一个业务工具模式、统一工具信封、五个事件 DTO、幂等键规范、管理员命令载荷与签名、DSH 运行时与业务配置模式、映射清单，以及带迁移策略的 SQLite 模式。它从 `@deepseek-ai/dsh-risk-monitor-domain` 再导出领域对象、枚举、规则 DSL 与错误码。它是一个只含 Zod 模式、校验函数与常量的纯库；不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -44,11 +44,11 @@ kind: "package-reference"
 
 ### 配置
 
-`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`）、业务 YAML 配置（`businessConfigSchema`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。
+`config.ts` 定义 DSH 运行时配置（`dshRuntimeConfigSchema`，含 `logLevel` 与 `logging.maxFileBytes`/`logging.maxFiles` 轮转与配额字段）、业务 YAML 配置（`businessConfigSchema`，含 `retention` 周期与支持 `NONE`、`MASK`、`HASH` 或 `TOKENIZE` 脱敏的 `pii.classes`）、源与组件映射清单，以及跨字段校验函数（`validateBusinessConfig`、`validateScoringConfig`、`validateProposalCatalog`、`validateSourceMappingManifest`、`validateComponentMappingManifest`、`validateComponentMappingSet`）。
 
 ### 持久化
 
-`sqlite.ts` 导出 `SQLITE_SCHEMA_VERSION`、`SCHEMA_V1_TABLES`、`SCHEMA_V1_DDL`、`MIGRATIONS`、`getPendingMigrations` 与 `findMissingSchemaV1Tables`。`schema/v1.sql` 是同一份 DDL 的独立文件。
+`sqlite.ts` 导出 `SQLITE_SCHEMA_VERSION`（当前为 2）、`SCHEMA_V1_TABLES`、`SCHEMA_V1_DDL`、`SCHEMA_V2_DDL`、`MIGRATIONS`、`getPendingMigrations` 与 `findMissingSchemaV1Tables`。模式 v2 添加触发器，使 `audit_log` 仅可追加、拒绝更新 `evidence`，并要求在物理删除 `evidence` 行前存在成功的 `retention.evidence.delete` 审计记录。`schema/v1.sql` 是 v1 DDL 的独立文件。
 
 ### Fixtures 与样例
 
@@ -68,7 +68,7 @@ kind: "package-reference"
 | `src/idempotency.ts` | 规范 JSON、前像构造、SHA-256 哈希、重放与冲突判定 |
 | `src/admin.ts` | 管理员载荷模式、签名字节、Ed25519 签发与校验、时钟偏移与 nonce 检查 |
 | `src/config.ts` | 运行时与业务配置模式、映射清单、跨字段校验函数 |
-| `src/sqlite.ts` | SQLite 模式 v1 表、DDL、迁移条目、待执行迁移与表检查 |
+| `src/sqlite.ts` | SQLite 模式 v1 表、v1 与 v2 DDL、仅追加触发器、迁移条目、待执行迁移与表检查 |
 | `src/tools.ts` | 十一个工具输入/输出模式、信封与校验辅助函数 |
 | `src/index.ts` | 公共再导出 |
 
@@ -102,5 +102,5 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 本包只提供模式、校验函数、fixture 与样例；权限、审计、幂等持久化与管理员通道的运行时强制执行属于 Host 插件。
+- 本包只提供模式、校验函数、fixture 与样例；权限、审计、幂等持久化、仅追加触发器与管理员通道的运行时强制执行属于 Host 插件与基础设施适配器。
 - 不包含生产源映射（TBD-001、TBD-002）与业务配置取值（TBD-003、TBD-011、TBD-012）；fixture 与样例都只是测试数据。

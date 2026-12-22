@@ -1,5 +1,5 @@
 ---
-description: "risk-monitor-host Cordis Host plugin: validated runtime configuration, lifecycle orchestration with authoritative SQLite persistence, configuration snapshots and reload handlers, and registration of the eleven risk-monitor business tools."
+description: "risk-monitor-host Cordis Host plugin: validated runtime configuration, lifecycle orchestration with authoritative SQLite persistence, configuration snapshots and reload handlers, SQLite audit, PII redaction and vault, structured JSONL logs, retention, and registration of the eleven risk-monitor business tools."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-plugin` is the profile-level `risk-monitor-host` Cordis function plugin. It validates its DSH runtime configuration, runs the lifecycle through the application layer (business configuration validation and snapshot activation, single-instance directory lock, authoritative SQLite persistence and recovery, deterministic scheduler start, tool registration, administrator watcher start, readiness), exposes the configuration service and administrator command handler, and registers the eleven risk-monitor business tools through `ctx.tools.register`. Its cleanup effect stops the runtime on unload or HMR and releases tools, lock, watcher, scheduler, and storage handles. It creates no MCP server, private tool registry, or administrator Agent tool.
+`@deepseek-ai/dsh-risk-monitor-plugin` is the profile-level `risk-monitor-host` Cordis function plugin. It validates runtime configuration, runs the application-layer lifecycle (business configuration snapshots, directory lock, authoritative SQLite persistence and recovery, deterministic scheduler, tool registration, administrator watcher, readiness), exposes the configuration service, administrator command handler, PII vault, and retention service, and registers the eleven business tools through `ctx.tools.register`. Its default composition persists audit records to SQLite, writes redacted structured JSONL logs, and redacts tool outputs and reports. Its cleanup effect stops the runtime on unload or HMR and releases all handles. It creates no MCP server, private tool registry, or administrator Agent tool.
 
 ## Table of Contents
 
@@ -27,7 +27,7 @@ English | [中文](README.zh.md)
 
 ### Configuration
 
-The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`, and `apply`. The configuration contains only Host runtime fields: `enabled`, `dataDir`, `sqlitePath`, `businessConfigPath`, `scheduler.enabled`, `admin.{authMode, commandDir, acl, allowedCommands, signingKeyRef, clockSkewSeconds, nonceTtlSeconds}`, `notification.agentTarget.sessionId`, and `logLevel`. It carries no rules, thresholds, metric formulas, source SQL, or business schedule windows; `RuntimeConfigAdapter` re-validates the raw object with the strict `dshRuntimeConfigSchema`, so any such field fails startup. Retention periods and other business policy stay in the business YAML; the Host configuration adds no business thresholds. `config/samples/cordis.patch.yml` is a sample profile patch with test-only data directories and references the sample business configuration. Credential reference fields accept only DSH POSIX names such as `RISK_MONITOR_MYSQL_RO`; values that are not valid POSIX reference names, including URLs, paths, slashed names, and PEM text, are rejected. A POSIX-shaped literal secret cannot be distinguished from a reference name by syntax alone, so secrets belong only in the credentials service.
+The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`, and `apply`. The configuration contains only Host runtime fields: `enabled`, `dataDir`, `sqlitePath`, `businessConfigPath`, `scheduler.enabled`, `admin.{authMode, commandDir, acl, allowedCommands, signingKeyRef, clockSkewSeconds, nonceTtlSeconds}`, `notification.agentTarget.sessionId`, `logLevel`, and `logging.{maxFileBytes, maxFiles}`. It carries no rules, thresholds, metric formulas, source SQL, or business schedule windows; `RuntimeConfigAdapter` re-validates the raw object with the strict `dshRuntimeConfigSchema`, so any such field fails startup. Retention periods and other business policy stay in the business YAML; the Host configuration adds no business thresholds. `config/samples/cordis.patch.yml` is a sample profile patch with test-only data directories and references the sample business configuration. Credential reference fields accept only DSH POSIX names such as `RISK_MONITOR_MYSQL_RO`; values that are not valid POSIX reference names, including URLs, paths, slashed names, and PEM text, are rejected. A POSIX-shaped literal secret cannot be distinguished from a reference name by syntax alone, so secrets belong only in the credentials service.
 
 ### Lifecycle
 
@@ -37,9 +37,13 @@ The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`,
 
 `runtime.configService` loads and validates the business YAML, activates the initial immutable snapshot after storage opens, handles atomic `reload` and `rollback` with compare-and-set on the active version, and pins snapshots for new work through `bindNewWork` and `resolveBinding`. A validation failure during startup stops the plugin; during reload it logs a warning, writes a `REJECTED` audit record, and retains the active snapshot. The default Host composition stores snapshot sidecar content under `dataDir/config-snapshots` and records snapshot, audit, and administrator command rows in SQLite. `runtime.adminCommands` handles `CONFIG_RELOAD` and `CONFIG_ROLLBACK` through the frozen `admin_command` contract and fails closed with an audited `AUTHORIZATION_ERROR` when the administrator runtime configuration is unavailable; signature verification, ACL enforcement, and the directory watcher transport belong to P6. Tool envelopes and their audit records carry the active `configSnapshotId` from `runtime.configService`. Snapshot content reads verify the stored hash, and rollback revalidates credential references. `runtime.credentialAdapter` resolves credential references through the optional DSH `credentials` service obtained with `ctx.get('credentials')` on each access, never persists or logs secret values, and fails closed when the service or a referenced credential is unavailable. The adapter establishes the administrator signing-key baseline when a snapshot activates or reloads, accumulates tracked references across reloads, rejects private-key PEM entries in the signing keyring, and honors an optional provider-supplied `expiresAt` timestamp with `CREDENTIAL_EXPIRED`; DSH credentials expose no expiry or revocation signal, so a revoked reference fails closed when it resolves to no value. `credentials/reference-updated` notifications audit rotation with only the reference name, signing key ids, and change kinds.
 
+### Audit, PII, and structured logs
+
+`runtime.audit` defaults to `SqliteAuditAdapter`, which logs each audit record and appends it idempotently to `audit_log`; tool calls, configuration changes, administrator commands, credential resolution failures, and retention operations all write through the port with separate `AGENT`, `ADMIN`, and `SYSTEM` actor types. `runtime.logger` defaults to `StructuredJsonlLoggerAdapter`, writing `<dataDir>/logs/risk-monitor.jsonl` with `traceId`, `correlationId`, `taskId`, `cycleId`, `configSnapshotId`, and `level` from the DSH `logLevel`, rotating by `logging.maxFileBytes` and `logging.maxFiles`, and mirroring redacted lines to the Cordis logger. `runtime.vault` is the default `PiiVaultAdapter`; tool outputs, warnings, error messages, and log fields are redacted through it, and outputs that still contain plaintext PII or credentials fail with `RISK_MONITOR_PII_PLAINTEXT`. `runtime.retention.run()` archives expired Evidence and deletes it with `SYSTEM` audit records and lists expired PII vault tokens, writing the purge `SYSTEM` audit record before deleting each token; it is invoked explicitly and no periodic trigger is registered.
+
 ### Tool registration
 
-`ToolRegistrar` calls `ctx.tools.register` for each of the eleven `TOOL_NAMES`, stores each disposer, and releases all of them in `unregisterAll`. Tool handlers validate input through the frozen tool input schemas, return the unified envelope, and record an audit entry for every call; before readiness the tool service returns `PLUGIN_NOT_READY` with a `REJECTED` audit record. The administrator channel is not registered as an Agent tool.
+`ToolRegistrar` calls `ctx.tools.register` for each of the eleven `TOOL_NAMES`, stores each disposer, and releases all of them in `unregisterAll`. Tool handlers validate input through the frozen tool input schemas, redact outputs and warnings through the PII vault, log correlated structured events, return the unified envelope, and record an audit entry for every call; before readiness the tool service returns `PLUGIN_NOT_READY` with a `REJECTED` audit record. The administrator channel is not registered as an Agent tool.
 
 -----
 
@@ -53,11 +57,11 @@ The plugin exports `name = 'risk-monitor-host'`, `inject = ['tools']`, `Config`,
 |---|---|
 | `src/index.ts` | Function plugin entry: `name`, `inject`, `Config`, `apply` |
 | `src/config.ts` | Schemastery `Config` schema for the DSH runtime fields |
-| `src/runtime.ts` | Default adapter composition, configuration service and administrator command handler, authoritative persistence handle, and lifecycle runtime |
+| `src/runtime.ts` | Default adapter composition (SQLite audit, PII vault, structured JSONL logger, retention), configuration service and administrator command handler, authoritative persistence handle, and lifecycle runtime |
 | `src/tool-registrar.ts` | `ToolRegistrar` over `ctx.tools.register` |
 | `src/tool-definitions.ts` | Eleven `ToolDefinition` objects mapped to the contracts input schemas |
 | `src/readiness.ts` | `ReadinessGate` used by the tool service |
-| `src/logger.ts` | `CordisLoggerAdapter` over `ctx.logger` |
+| `src/logger.ts` | `CordisLoggerAdapter` over `ctx.logger`, used as the structured logger mirror |
 | `config/samples/cordis.patch.yml` | Sample profile patch with test-only paths |
 
 The entry exports only the Cordis plugin protocol symbols; internal helpers stay behind `./src/*` for tests. The runtime accepts port overrides so P2–P6 can inject authoritative persistence, configuration, audit, and administrator adapters without changing the plugin entry.
@@ -83,7 +87,7 @@ The entry exports only the Cordis plugin protocol symbols; internal helpers stay
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-`tests/composition.host.spec.ts` loads the plugin through the real Cordis Loader and Include plugins with the real tools stack, verifying registration, disable and re-enable through `entry.update`, and single-instance behavior. `tests/runtime.spec.ts`, `tests/tool-registrar.spec.ts`, and `tests/config.spec.ts` cover lifecycle order, tool registration and cleanup, configuration boundaries, and the P2 persistence handle. `tests/config-runtime.integration.spec.ts` covers invalid startup configuration, rejected reloads retaining the active snapshot, administrator reload and rollback commands, snapshot-pinned cycles and tasks, concurrent switch atomicity, and secret-free audit records. Persistence behavior and crash recovery are covered by the infrastructure package tests.
+`tests/composition.host.spec.ts` loads the plugin through the real Cordis Loader and Include plugins with the real tools stack, verifying registration, disable and re-enable through `entry.update`, and single-instance behavior. `tests/runtime.spec.ts`, `tests/tool-registrar.spec.ts`, and `tests/config.spec.ts` cover lifecycle order, tool registration and cleanup, configuration boundaries, and the P2 persistence handle. `tests/config-runtime.integration.spec.ts` covers invalid startup configuration, rejected reloads retaining the active snapshot, administrator reload and rollback commands, snapshot-pinned cycles and tasks, concurrent switch atomicity, and secret-free audit records. `tests/p5-runtime.integration.spec.ts` composes the real default SQLite audit adapter, PII vault, structured JSONL logger, and retention service, covering correlated tool and administrator audits, credential failure audits, output redaction, JSONL log fields, and Evidence archive deletion with PII token purge. Persistence behavior and crash recovery are covered by the infrastructure package tests.
 
 </details>
 
@@ -92,7 +96,7 @@ The entry exports only the Cordis plugin protocol symbols; internal helpers stay
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the eleven risk-monitor business tools registered on the Host `tools` service; the tool definitions and contracts package own the model-visible schemas, rendered results, and logged outcomes, and this package adds no prompt section or Session event.
+Indirectly, through the eleven risk-monitor business tools registered on the Host `tools` service; the tool definitions and contracts package own the model-visible schemas, rendered results, and logged outcomes, and this package adds no prompt section or Session event. Tool results pass through the PII redactor before they reach the model, masking, hashing, or tokenizing configured fields and removing credential patterns.
 
 #### KV Cache effect
 
@@ -100,6 +104,7 @@ None; this package neither assembles nor sends model requests.
 
 ## Known Limitations and Deferred Work
 
-- The plugin ships the lifecycle, P2 authoritative persistence, the P3 configuration snapshot and administrator command handlers, and the P4 credential adapter; business use cases for the eleven tools are not implemented, and tool calls return a structured `INTERNAL_ERROR` until the business workflow tickets replace the default use-case adapter.
-- Credential resolution is wired to the optional DSH `credentials` service; when it is absent, startup and reload fail closed for configured credential references. Rotation auditing of `credentials/reference-updated` events is included in P4; audit and PII persistence (P5), and the administrator command watcher transport with signature verification and ACL enforcement (P6) are injected through the application ports in later tickets. V1 persistence provides pre-migration backups and a recovery drill, not full backup, high availability, or point-in-time recovery.
+- The plugin ships the lifecycle, P2 authoritative persistence, the P3 configuration snapshot and administrator command handlers, the P4 credential adapter, and the P5 SQLite audit, PII vault and redaction, structured JSONL logging, and retention service; business use cases for the eleven tools are not implemented, and tool calls return a structured `INTERNAL_ERROR` until the business workflow tickets replace the default use-case adapter.
+- Credential resolution is wired to the optional DSH `credentials` service; when it is absent, startup and reload fail closed for configured credential references. Rotation auditing of `credentials/reference-updated` events is included in P4; SQLite audit, PII redaction and vault, and structured logging are included in P5; the administrator command watcher transport with signature verification and ACL enforcement (P6) is injected through the application ports in a later ticket. V1 persistence provides pre-migration backups and a recovery drill, not full backup, high availability, or point-in-time recovery.
+- Retention runs only when `runtime.retention.run()` is invoked; periodic retention scheduling, external log shipping, and the full TBD-012 PII field taxonomy are deferred.
 - The sample `config/samples/cordis.patch.yml` uses test-only paths and is not production configuration; real business configuration is validated from `businessConfigPath` at startup.

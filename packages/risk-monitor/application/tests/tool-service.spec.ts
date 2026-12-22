@@ -6,6 +6,8 @@ import {
   type ClockPort,
   type IdGeneratorPort,
   type LoggerPort,
+  type PiiFieldPolicy,
+  type PiiRedactorPort,
   type ReadinessPort,
   type ToolUseCasePort,
   type ToolUseCaseResult,
@@ -49,11 +51,11 @@ class Audit implements AuditPort {
 }
 
 class Logger implements LoggerPort {
-  readonly entries: { level: string; message: string }[] = []
-  debug(message: string): void { this.entries.push({ level: 'debug', message }) }
-  info(message: string): void { this.entries.push({ level: 'info', message }) }
-  warn(message: string): void { this.entries.push({ level: 'warn', message }) }
-  error(message: string): void { this.entries.push({ level: 'error', message }) }
+  readonly entries: { level: string; message: string; meta?: unknown }[] = []
+  debug(message: string, meta?: unknown): void { this.entries.push({ level: 'debug', message, meta }) }
+  info(message: string, meta?: unknown): void { this.entries.push({ level: 'info', message, meta }) }
+  warn(message: string, meta?: unknown): void { this.entries.push({ level: 'warn', message, meta }) }
+  error(message: string, meta?: unknown): void { this.entries.push({ level: 'error', message, meta }) }
 }
 
 class UseCases implements ToolUseCasePort {
@@ -67,7 +69,78 @@ class UseCases implements ToolUseCasePort {
   }
 }
 
-function makeService() {
+class Redactor implements PiiRedactorPort {
+  leak = false
+  policyFor(field: string): PiiFieldPolicy | null {
+    return field === 'subjectId' ? { piiClass: 'SUBJECT', redaction: 'TOKENIZE', retentionDays: null } : null
+  }
+  redactValue(value: unknown): unknown {
+    if (this.leak) return value
+    if (Array.isArray(value)) return value.map(item => this.redactValue(item))
+    if (value !== null && typeof value === 'object') {
+      const output: Record<string, unknown> = {}
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === 'subjectId' && typeof entry === 'string') output[key] = 'pii_' + '0'.repeat(32)
+        else if (typeof entry === 'string') output[key] = this.redactText(entry)
+        else output[key] = this.redactValue(entry)
+      }
+      return output
+    }
+    return value
+  }
+  redactText(text: string): string {
+    if (this.leak) return text
+    return text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED]')
+  }
+  mask(value: string): string { return `${value.slice(0, 1)}***` }
+  hash(_value: string): string { return 'h_' + '0'.repeat(32) }
+  tokenize(): string { return 'pii_' + '0'.repeat(32) }
+  assertSafe(value: unknown, context: string): void {
+    if (Array.isArray(value)) {
+      for (const item of value) this.assertSafe(item, context)
+      return
+    }
+    if (value !== null && typeof value === 'object') {
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === 'subjectId' && typeof entry === 'string' && !/^pii_/u.test(entry)) {
+          throw new HarnessError(`Plaintext PII field '${key}' is not allowed in ${context}`, 'RISK_MONITOR_PII_PLAINTEXT')
+        }
+        this.assertSafe(entry, context)
+      }
+      return
+    }
+    if (typeof value === 'string' && this.redactText(value) !== value) {
+      throw new HarnessError(`Plaintext PII or credential pattern is not allowed in ${context}`, 'RISK_MONITOR_PII_PLAINTEXT')
+    }
+  }
+}
+
+const EVALUATE_INPUT = {
+  ruleProfileId: 'rp-1',
+  window: { start: '2026-01-01T00:00:00.000Z', end: '2026-01-01T00:05:00.000Z' },
+  input: { cycleId: 'cycle-1' },
+}
+
+const EVALUATE_OUTPUT = {
+  evaluationId: 'eval-1',
+  evaluationStatus: 'HIT',
+  matchedRules: [{ subjectId: 'customer-12345', note: 'contact alice@example.com' }],
+  riskRefs: [],
+  evidenceRefs: [],
+  score: 60,
+  severity: 'HIGH',
+  dataQuality: {
+    status: 'NORMAL',
+    completeness: 1,
+    freshness: null,
+    parseErrorRate: 0,
+    missingFields: [],
+    reasons: [],
+    sampledAt: '2026-01-01T00:00:00.000Z',
+  },
+}
+
+function makeService(redactor?: PiiRedactorPort) {
   const readiness = new Readiness()
   const audit = new Audit()
   const logger = new Logger()
@@ -80,7 +153,7 @@ function makeService() {
       return `${prefix}_${counter}`
     },
   }
-  const service = new ToolService({ readiness, useCases, audit, clock, idGenerator, logger })
+  const service = new ToolService({ readiness, useCases, audit, clock, idGenerator, logger, redactor })
   return { service, readiness, audit, logger, useCases }
 }
 
@@ -233,5 +306,67 @@ describe('ToolService', () => {
     expectEnvelope(envelope)
     expect(envelope.ok).toBe(true)
     expect(logger.entries.some(entry => entry.message === 'risk-monitor audit write failed')).toBe(true)
+  })
+
+  it('redacts tool output, warnings, and error text and logs correlated structured fields', async () => {
+    const redactor = new Redactor()
+    const { service, readiness, audit, logger, useCases } = makeService(redactor)
+    readiness.markReady()
+    useCases.result = { output: EVALUATE_OUTPUT, warnings: ['contact alice@example.com'] }
+    const envelope = await service.invoke('evaluate_risk_rules', EVALUATE_INPUT, 'session-1')
+    expectEnvelope(envelope)
+    expect(envelope.ok).toBe(true)
+    const data = envelope.data as Record<string, unknown>
+    const matched = data.matchedRules as Record<string, unknown>[]
+    expect(matched[0]?.subjectId).toBe('pii_' + '0'.repeat(32))
+    expect(matched[0]?.note).toBe('contact [REDACTED]')
+    expect(envelope.meta.warnings).toEqual(['contact [REDACTED]'])
+    expect(JSON.stringify(envelope)).not.toContain('alice@example.com')
+    expect(JSON.stringify(envelope)).not.toContain('customer-12345')
+    const record = audit.records[0]
+    expect(record).toMatchObject({ action: 'evaluate_risk_rules', resultStatus: 'SUCCESS' })
+    const completed = logger.entries.find(entry => entry.message === 'risk-monitor tool invocation completed')
+    expect(completed?.meta).toMatchObject({
+      traceId: record?.traceId,
+      correlationId: record?.requestId,
+      taskId: null,
+      cycleId: null,
+      configSnapshotId: null,
+      toolName: 'evaluate_risk_rules',
+      auditId: envelope.meta.auditRef,
+      resultStatus: 'SUCCESS',
+    })
+    expect(JSON.stringify(logger.entries)).not.toContain('alice@example.com')
+    expect(JSON.stringify(logger.entries)).not.toContain('customer-12345')
+  })
+
+  it('redacts plaintext PII in coded error messages before returning the envelope', async () => {
+    const { service, readiness, useCases, logger } = makeService(new Redactor())
+    readiness.markReady()
+    useCases.error = new HarnessError('failed for alice@example.com', 'CUSTOM_FAILURE')
+    const envelope = await service.invoke('get_monitor_health', {}, 'session-1')
+    expectEnvelope(envelope)
+    expect(envelope.ok).toBe(false)
+    expect(envelope.error?.message).toBe('failed for [REDACTED]')
+    expect(JSON.stringify(envelope)).not.toContain('alice@example.com')
+    expect(JSON.stringify(logger.entries)).not.toContain('alice@example.com')
+  })
+
+  it('rejects unredacted plaintext output without leaking it into the envelope, logs, or audit', async () => {
+    const redactor = new Redactor()
+    redactor.leak = true
+    const { service, readiness, useCases, logger, audit } = makeService(redactor)
+    readiness.markReady()
+    useCases.result = { output: EVALUATE_OUTPUT }
+    const envelope = await service.invoke('evaluate_risk_rules', EVALUATE_INPUT, 'session-1')
+    expectEnvelope(envelope)
+    expect(envelope.ok).toBe(false)
+    expect(envelope.error).toMatchObject({ code: 'INTERNAL_ERROR', details: { causeCode: 'RISK_MONITOR_PII_PLAINTEXT' } })
+    expect(JSON.stringify(envelope)).not.toContain('alice@example.com')
+    expect(JSON.stringify(envelope)).not.toContain('customer-12345')
+    expect(JSON.stringify(logger.entries)).not.toContain('alice@example.com')
+    expect(JSON.stringify(logger.entries)).not.toContain('customer-12345')
+    expect(audit.records[0]?.resultStatus).toBe('FAILED')
+    expect(JSON.stringify(audit.records)).not.toContain('alice@example.com')
   })
 })

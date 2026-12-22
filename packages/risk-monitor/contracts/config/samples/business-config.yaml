@@ -136,6 +136,17 @@ pii:
         - accountId
       redaction: TOKENIZE
       retentionDays: 180
+    - piiClass: CONTACT
+      fields:
+        - email
+        - phone
+      redaction: MASK
+      retentionDays: 90
+    - piiClass: SOURCE_IP
+      fields:
+        - sourceIp
+      redaction: HASH
+      retentionDays: 30
 queries:
   templates:
     - queryTemplateId: qtpl-tx

@@ -1,4 +1,87 @@
-import type { AuditRecord, BusinessConfig, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import type { AuditRecord, BusinessConfig, DshRuntimeConfig, Evidence } from '@deepseek-ai/dsh-risk-monitor-contracts'
+
+/** PII protection mode configured for one field. */
+export type PiiRedactionMode = 'NONE' | 'MASK' | 'HASH' | 'TOKENIZE'
+
+/** PII classification and protection for one field. */
+export interface PiiFieldPolicy {
+  /** Configured PII class name. */
+  readonly piiClass: string
+  /** Protection mode applied to the field. */
+  readonly redaction: PiiRedactionMode
+  /** Retention period in days, or null when the value does not expire. */
+  readonly retentionDays: number | null
+}
+
+/** Redaction, masking, hashing, and tokenization of PII and credentials. */
+export interface PiiRedactorPort {
+  /**
+   * Return the configured policy for a field name, if the field is classified as PII.
+   * @param field - field name.
+   * @returns field policy or null.
+   */
+  policyFor(field: string): PiiFieldPolicy | null
+  /**
+   * Recursively redact PII and credentials in a structured value.
+   * @param value - value to protect.
+   * @returns a redacted copy safe for logs, Evidence, reports, and tool outputs.
+   */
+  redactValue(value: unknown): unknown
+  /**
+   * Redact PII and credential patterns in free text.
+   * @param text - text to protect.
+   * @returns text safe for logs, Evidence, reports, and tool outputs.
+   */
+  redactText(text: string): string
+  /**
+   * Mask a sensitive value for display.
+   * @param value - sensitive value.
+   * @returns masked display value.
+   */
+  mask(value: string): string
+  /**
+   * Compute a salted one-way hash for cross-record correlation.
+   * @param value - sensitive value.
+   * @param piiClass - optional PII class used as hash context.
+   * @returns salted hash value.
+   */
+  hash(value: string, piiClass?: string): string
+  /**
+   * Tokenize a sensitive value and persist its reversible vault entry.
+   * @param value - sensitive value.
+   * @param piiClass - PII class controlling retention.
+   * @returns opaque token.
+   */
+  tokenize(value: string, piiClass: string): string
+  /**
+   * Reject a value that still contains plaintext PII or credentials.
+   * @param value - value to inspect.
+   * @param context - destination name used in the error message.
+   */
+  assertSafe(value: unknown, context: string): void
+}
+
+/** Reversible token vault with expiry and erasure support. */
+export interface PiiVaultPort extends PiiRedactorPort {
+  /**
+   * Resolve a token back to its plaintext value.
+   * @param token - opaque token.
+   * @returns plaintext value, or null when the token is unknown or expired.
+   */
+  resolveToken(token: string): string | null
+  /**
+   * Delete one token from the vault.
+   * @param token - opaque token.
+   * @returns true when a vault entry was removed.
+   */
+  deleteToken(token: string): boolean
+  /**
+   * List every token whose expiry is at or before the given instant without deleting it.
+   * @param now - UTC ISO-8601 instant.
+   * @returns expired tokens in sorted order.
+   */
+  listExpiredTokens(now: string): string[]
+}
 
 /** Ordered startup steps required by the risk-monitor lifecycle contract. */
 export const LIFECYCLE_START_STEPS = [
@@ -167,6 +250,48 @@ export interface ReadinessPort {
   markReady(): void
   /** Mark the plugin not ready before shutdown or after failure. */
   markNotReady(): void
+}
+
+/** Archive result for expired records removed by retention. */
+export interface RetentionArchiveResult {
+  /** Archive file path. */
+  readonly path: string
+  /** SHA-256 hash of the archived content. */
+  readonly hash: string
+  /** Number of archived records. */
+  readonly count: number
+}
+
+/** Archive sink used before retention deletes expired records. */
+export interface EvidenceArchivePort {
+  /**
+   * Persist a JSONL archive of expired Evidence versions.
+   * @param records - expired Evidence versions.
+   * @param generatedAt - UTC ISO timestamp used in the archive name and header.
+   * @returns archive path, hash, and count.
+   */
+  archiveEvidence(records: readonly Evidence[], generatedAt: string): Promise<RetentionArchiveResult>
+}
+
+/** Summary of one retention run. */
+export interface RetentionRunResult {
+  /** Number of expired Evidence versions found. */
+  readonly expiredEvidence: number
+  /** Number of Evidence versions physically deleted with an audit record. */
+  readonly deletedEvidence: number
+  /** Archive result when any Evidence was archived. */
+  readonly archive: RetentionArchiveResult | null
+  /** PII vault tokens removed because their retention period elapsed. */
+  readonly purgedTokens: readonly string[]
+}
+
+/** Retention enforcement port for expired Evidence and PII vault entries. */
+export interface RetentionPort {
+  /**
+   * Archive and delete expired records, recording audit records for each removal.
+   * @returns counts and archive details for the run.
+   */
+  run(): Promise<RetentionRunResult>
 }
 
 /** All ports used by lifecycle orchestration. */

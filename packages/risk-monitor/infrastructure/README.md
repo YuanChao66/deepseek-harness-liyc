@@ -1,5 +1,5 @@
 ---
-description: "Risk-monitor infrastructure adapters: directory lock, YAML business configuration, immutable config snapshot content, authoritative SQLite persistence with migration backup and recovery drills, deterministic scheduler, audit logging, and system clock and identifiers."
+description: "Risk-monitor infrastructure adapters: directory lock, YAML business configuration, immutable config snapshot content, authoritative SQLite persistence with migration backup and recovery drills, append-only audit persistence, PII vault, rotating JSONL logs, deterministic scheduler, and system clock and identifiers."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` supplies the infrastructure adapters for the Host ports: a single-instance directory lock with PID and lease based stale-lock cleanup, the YAML business configuration loader and runtime configuration validator, an immutable config snapshot content store, an authoritative SQLite persistence adapter with transactional migrations, pre-migration backup, rollback, single-writer serialization, snapshot reads, risk-aggregate Journal records, task leases, cooperative cancellation, Outbox/Inbox idempotency, startup recovery coordination, export and recovery drills, a deterministic scheduler shell, a no-op administrator watcher, logging audit output, the system clock and identifier generator, and the unavailable-use-case adapter.
+`@deepseek-ai/dsh-risk-monitor-infrastructure` supplies the Host port adapters: a single-instance directory lock with PID and lease stale-lock cleanup, the YAML business configuration loader and runtime configuration validator, an immutable config snapshot content store, authoritative SQLite persistence with transactional migrations, backup, rollback, serialized writes, snapshot reads, risk-aggregate Journal records, task leases, cancellation, Outbox/Inbox idempotency, recovery coordination, export, recovery drills, append-only audit persistence and audited Evidence retention deletion, a deterministic scheduler shell, a no-op administrator watcher, a PII vault and redactor, a rotating structured JSONL logger, an Evidence archive writer, the system clock and identifiers, and the unavailable-use-case adapter.
 
 ## Table of Contents
 
@@ -36,6 +36,8 @@ English | [中文](README.zh.md)
 
 `SqlitePersistenceAdapter` (also exported as the compatibility alias `SqliteBootstrapStorageAdapter`) opens the SQLite file with `node:sqlite` in WAL mode and serializes every write through one connection. `openAndMigrate` checks `schema_migration` versions and checksums, creates a `VACUUM INTO` backup before applying pending migrations to an existing database, runs pending migrations in one transaction with index rebuild (`REINDEX`) and integrity and foreign-key verification, and rolls back while preserving the original database when a migration fails. `restore` reads the unfinished work summary without changing database state. `rebuildIndexes` runs `REINDEX`, and `coordinateRecovery` then coordinates the reported work in one transaction: RUNNING tasks become UNKNOWN with leases cleared, PROCESSING Outbox rows become UNKNOWN, RECEIVED Inbox rows stay available for idempotent processing, and RUNNING inspection cycles become UNKNOWN; every coordination step writes an audit record. The adapter also implements task lease claim, heartbeat, expiry, and owner-checked release; cooperative `TASK_CANCEL` requests and worker checkpoints; Outbox claim, retry, UNKNOWN, and SENT transitions; Inbox deduplication and processing; pinned snapshot reads; JSON/JSONL export from one read transaction in rowid order; and WAL checkpoint on `flushOutbox`. As a `ConfigStorePort` it persists immutable configuration snapshots, performs compare-and-set activation and rollback transitions with the audit record in one transaction, rejects a commit whose `previousActiveStatus` does not match the observed active snapshot or whose version already exists, stores administrator commands and nonces with idempotency and replay checks, and looks up or inserts inspection cycles by idempotency key.
 
+The adapter also exposes `appendAuditRecord`, which is idempotent by audit id and throws `RISK_MONITOR_AUDIT_CONFLICT` when a different record reuses an existing id; `queryAuditRecords` filters by action, actor type, actor id, inclusive `from`, exclusive `to`, and limit; `listEvidenceOlderThan` returns expired Evidence versions; and `deleteEvidenceWithAudit` deletes one Evidence version and inserts its retention audit record in a single transaction. `openAndMigrate` applies the schema v2 triggers that make `audit_log` append-only, reject `evidence` updates, and require a successful `retention.evidence.delete` audit record before an Evidence row can be deleted.
+
 ### Export and recovery drill
 
 `exportRiskMonitorDatabase` writes every frozen schema table as JSON or JSONL with `schemaVersion`, `generatedAt`, and a deterministic SHA-256 hash over canonicalized rows. `createDatabaseBackup` uses `VACUUM INTO`. `runRecoveryDrill` restores a pre-migration backup to a target path, migrates it through the adapter, and verifies schema version, `PRAGMA integrity_check`, foreign keys, and table counts. Run the scripts from the repository root:
@@ -48,6 +50,18 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 ### Scheduler, administrator, and system adapters
 
 `DeterministicSchedulerAdapter` implements the scheduler lifecycle methods without timers or job claims; `NoopAdminWatcherAdapter` implements the watcher start and stop hooks without watching a directory. `LoggingAuditAdapter` writes each audit record as a structured log line through `LoggerPort`; `SystemClockAdapter` returns ISO timestamps; `RandomIdGeneratorAdapter` returns prefixed random ids; `UnavailableToolUseCaseAdapter` throws a structured `INTERNAL_ERROR` for every business use case.
+
+### Structured JSONL logs
+
+`StructuredJsonlLoggerAdapter` writes one JSON object per line under `<dataDir>/logs/risk-monitor.jsonl` with `timestamp`, `level`, `message`, and the reserved correlation fields `traceId`, `correlationId`, `taskId`, `cycleId`, and `configSnapshotId`. It filters by the DSH `logLevel`, redacts messages and metadata through a `PiiRedactorPort` before writing or mirroring to an optional logger, and rotates the active file when a line would exceed `logging.maxFileBytes`, keeping at most `logging.maxFiles` files including the active one. Write failures are mirrored at error level and never throw into the caller.
+
+### PII vault and redaction
+
+`PiiVaultAdapter` stores a 32-byte HMAC key at `<dataDir>/pii-vault.key` and AES-256-GCM-encrypted token entries under `<dataDir>/pii-vault/`. It applies configured `pii.classes` policies by field name (`MASK`, `HASH`, `TOKENIZE`, or `NONE`), redacts credential fields and free-text patterns (authorization, email, `sk-` keys, and `token=`/`client_secret=`/`secret_key=`/`cookie=`/password-style assignments), derives deterministic salted hashes and tokens, refreshes expired tokens on re-tokenization, honors per-class `retentionDays` for token expiry, and lists expired tokens without deleting them. `assertSafe` rejects plaintext PII or credential patterns (including numeric PII and non-mask strings) with `RISK_MONITOR_PII_PLAINTEXT`. Token plaintext never appears in logs or audit records; deleting a token removes the vault entry.
+
+### Evidence archive and audit export
+
+`EvidenceArchiveAdapter` writes expired Evidence versions as JSONL under `<dataDir>/archive/` before retention deletion and returns the path, SHA-256 hash, and record count. `SqliteAuditAdapter` logs every audit record and appends it idempotently to `audit_log` once storage is open, propagating persistence failures so callers can fail closed; `LoggingAuditAdapter` remains for tests and non-authoritative use. `exportAuditRecords` produces a deterministic JSON or JSONL export document with `schemaVersion`, `generatedAt`, and a SHA-256 hash; JSON content embeds the header and records, while JSONL content is one record per line with the header returned alongside. Schema v2 triggers reject `audit_log` updates and deletes, reject `evidence` updates, and require a successful `retention.evidence.delete` audit row before an Evidence row can be deleted.
 
 -----
 
@@ -69,7 +83,10 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 | `src/recovery-drill.ts` | Backup restore and post-migration integrity drill |
 | `src/scheduler.ts` | `DeterministicSchedulerAdapter` lifecycle shell |
 | `src/admin-watcher.ts` | `NoopAdminWatcherAdapter` lifecycle shell |
-| `src/audit.ts` | `LoggingAuditAdapter` |
+| `src/audit.ts` | `SqliteAuditAdapter`, `LoggingAuditAdapter`, and `exportAuditRecords` |
+| `src/structured-logger.ts` | `StructuredJsonlLoggerAdapter` with level filtering, redaction, and rotation |
+| `src/pii-vault.ts` | `PiiVaultAdapter`: salted hashing, masking, tokenization, redaction, and expiry purge |
+| `src/evidence-archive.ts` | `EvidenceArchiveAdapter`: JSONL Evidence archive writer |
 | `src/system.ts` | `SystemClockAdapter` and `RandomIdGeneratorAdapter` |
 | `src/tool-use-cases.ts` | `UnavailableToolUseCaseAdapter` |
 | `src/index.ts` | Public re-exports |
@@ -96,7 +113,7 @@ The adapters own filesystem and process work only; they import the application p
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-P2 replaces the bootstrap storage with the authoritative persistence adapter while keeping the P1 `StoragePort` lifecycle and plugin tests intact. P3 adds immutable configuration snapshot sidecars and the configuration store methods on the persistence adapter. The tests in `tests/` use temporary directories to exercise real lock files, real YAML files, real SQLite databases, crash copies, migration failures, lease expiry, Outbox/Inbox idempotency, snapshot isolation, configuration snapshot persistence, and the export and recovery-drill helpers.
+P2 replaces the bootstrap storage with the authoritative persistence adapter while keeping the P1 `StoragePort` lifecycle and plugin tests intact. P3 adds immutable configuration snapshot sidecars and the configuration store methods on the persistence adapter. P5 adds SQLite audit persistence, schema v2 append-only triggers, the PII vault, structured JSONL logging, Evidence archiving, and audited retention deletion. The tests in `tests/` use temporary directories to exercise real lock files, real YAML files, real SQLite databases, crash copies, migration failures, lease expiry, Outbox/Inbox idempotency, snapshot isolation, configuration snapshot persistence, audit triggers and export, PII redaction and vault expiry, log rotation, Evidence archive deletion, and the export and recovery-drill helpers.
 
 </details>
 
@@ -106,6 +123,6 @@ P2 replaces the bootstrap storage with the authoritative persistence adapter whi
 ## Known Limitations and Deferred Work
 
 - V1 persistence provides pre-migration backups and the recovery drill only; it does not provide full backups, high availability, or point-in-time recovery.
-- Credential resolution is implemented in the application package; PII-aware audit and logging belong to P5; the administrator command watcher transport belongs to P6. Configuration snapshot persistence and the configuration store are implemented here; the configuration service and rollback policy live in the application package.
-- Retention jobs that archive or delete expired records are deferred; the business YAML carries the retention periods and the Host configuration introduces no additional threshold.
+- Credential resolution is implemented in the application package; the PII vault, redaction, and structured logs are implemented here, while external log shipping and the full TBD-012 PII field taxonomy are deferred. The administrator command watcher transport belongs to P6. Configuration snapshot persistence and the configuration store are implemented here; the configuration service and rollback policy live in the application package.
+- Retention deletes expired Evidence and PII vault tokens when `RetentionPort.run` is invoked; a periodic retention scheduler trigger is deferred. The business YAML carries the retention periods; the Host configuration adds only the log rotation and quota limits.
 - `DeterministicSchedulerAdapter` performs no scheduled collection, and `UnavailableToolUseCaseAdapter` answers every business tool with a structured `INTERNAL_ERROR` until the business use cases exist.

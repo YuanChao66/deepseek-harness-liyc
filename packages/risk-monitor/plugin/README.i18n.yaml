@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/risk-monitor/plugin/README.md
 /:
-  en: c61ba68015de8226
-  zh: 44cb587367ed8962
+  en: db77e8c1cf52af4e
+  zh: 6b19b36850325ce3
 /deepseek-ai-dsh-risk-monitor-plugin:
   en: 2fca4f63e5fec805
   zh: 6d67c56c15c7b62f
 /deepseek-ai-dsh-risk-monitor-plugin/summary:
-  en: e1017826ae5e7dcb
-  zh: d7ee5a2bde819dd8
+  en: 38b75a62709de442
+  zh: 5d74177e71142ef0
 /deepseek-ai-dsh-risk-monitor-plugin/table-of-contents:
   en: 07f3642294ee905d
   zh: 7b63a592fc032c27
@@ -18,32 +18,35 @@
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/configuration:
-  en: 6331e0da170dbbd0
-  zh: d824e1c01a0e33a4
+  en: 84c8184a4f234d2c
+  zh: b731402c26ceeca7
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/lifecycle:
   en: 1fbbf22bbe0ebd06
   zh: 80ae3c03f311b3a1
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/configuration-snapshots-and-administrator-commands:
   en: 7cb9346cef63604d
   zh: f7f0b7a7ce0fe87a
+/deepseek-ai-dsh-risk-monitor-plugin/use-this-package/audit-pii-and-structured-logs:
+  en: 31c710fa278797ac
+  zh: 5ff26f7967e619d1
 /deepseek-ai-dsh-risk-monitor-plugin/use-this-package/tool-registration:
-  en: 2ccac6c13e73722b
-  zh: b599bc8b8ad0f4d5
+  en: 014b02a133528704
+  zh: ace1f472463a7db1
 /deepseek-ai-dsh-risk-monitor-plugin/understand-the-implementation:
-  en: ec2c011e978870ca
-  zh: a9bb9a88e50c673d
+  en: 328d36299b82fded
+  zh: e131f37c3efe64bf
 /deepseek-ai-dsh-risk-monitor-plugin/further-exploration:
   en: 96082feea01b4894
   zh: 9bcdbff140b1c222
 /deepseek-ai-dsh-risk-monitor-plugin/dev-note:
-  en: 4a8628f174a611de
-  zh: 222b630e682aba39
+  en: d98308224cf6c35a
+  zh: c367e696137f7d42
 /deepseek-ai-dsh-risk-monitor-plugin/model-experience:
-  en: c2e87b47e4dfafd0
-  zh: c2e87b47e4dfafd0
+  en: 0328c9d7f17a68c3
+  zh: 0328c9d7f17a68c3
 /deepseek-ai-dsh-risk-monitor-plugin/model-experience/kv-cache-effect:
   en: 4f912e6f343086de
   zh: e8722697ed916fd0
 /deepseek-ai-dsh-risk-monitor-plugin/known-limitations-and-deferred-work:
-  en: 87d95c0da3674c19
-  zh: 35b1a58aeeeb297e
+  en: 20f989f3379f54dc
+  zh: 1739abf599516ddc

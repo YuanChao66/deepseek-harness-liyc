@@ -106,7 +106,7 @@ export class AdminCommandService {
         const at = this.clock.now()
         const auditId = this.idGenerator.nextId('audit')
         const active = await this.store.getActiveConfigSnapshot()
-        await this.store.recordConfigAudit(buildAuditRecord({
+        await this.audit.write(buildAuditRecord({
           auditId,
           actorType: 'ADMIN',
           actorId: command.operator,
@@ -235,15 +235,16 @@ export class AdminCommandService {
         })
       }
     } catch (error) {
+      const failureCode = error instanceof HarnessError ? error.code : 'INTERNAL_ERROR'
       this.logger.error('risk-monitor administrator command failed', {
         commandId: command.commandId,
         operationType: command.operationType,
-        error: errorMessage(error),
+        errorCode: failureCode,
       })
       const completedAt = this.clock.now()
       const auditId = this.idGenerator.nextId('audit')
       const active = await this.store.getActiveConfigSnapshot()
-      await this.store.recordConfigAudit(buildAuditRecord({
+      await this.audit.write(buildAuditRecord({
         auditId,
         actorType: 'ADMIN',
         actorId: command.operator,
@@ -255,9 +256,9 @@ export class AdminCommandService {
         traceId: command.commandId,
         requestId: command.commandId,
         configSnapshotId: active?.configSnapshotId ?? null,
-        afterState: { result: 'UNKNOWN', message: errorMessage(error) },
+        afterState: { result: 'UNKNOWN', code: failureCode },
       }))
-      const failure = toolError('INTERNAL_ERROR', errorMessage(error))
+      const failure = toolError(failureCode, 'Administrator command failed')
       await this.store.finalizeAdminCommand({
         commandId: command.commandId,
         status: 'UNKNOWN',
@@ -317,7 +318,6 @@ export class AdminCommandService {
       configSnapshotId: active?.configSnapshotId ?? null,
       afterState: { result: 'REJECTED', code: 'RISK_MONITOR_ADMIN_COMMAND_INVALID' },
     })
-    await this.store.recordConfigAudit(audit)
     try {
       await this.audit.write(audit)
     } catch (error) {
@@ -364,7 +364,6 @@ export class AdminCommandService {
       beforeState: active === null ? null : { configSnapshotId: active.configSnapshotId, version: active.version, status: active.status },
       afterState: { result: 'REJECTED', code },
     })
-    await this.store.recordConfigAudit(audit)
     try {
       await this.audit.write(audit)
     } catch (error) {

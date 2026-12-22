@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行既定启动与关闭顺序的生命周期编排器、由 Host 插件与基础设施适配器实现的端口、校验并快照业务配置且支持切换与回滚的配置服务、处理 `CONFIG_RELOAD` 与 `CONFIG_ROLLBACK` 的管理员命令服务、巡检周期快照绑定服务、把单个风险聚合与逻辑 Journal 记录一起提交的持久化协调器、按冻结契约校验输入输出并写审计记录的工具调用服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：通过显式端口执行生命周期编排、由 Host 插件与基础设施适配器实现的端口、配置快照、重载、回滚与管理员命令服务、把单个风险聚合与逻辑 Journal 记录一起提交的持久化协调器、校验输入输出、脱敏 PII 并写审计记录的工具调用服务、归档并删除到期 Evidence 且记录审计并清理到期 PII 令牌的保留服务，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -30,7 +30,7 @@ kind: "package-reference"
 
 ### 端口
 
-`LifecyclePorts` 汇集 `RuntimeConfigPort`、`BusinessConfigPort`、`DirectoryLockPort`、`StoragePort`、`SchedulerPort`、`ToolRegistrarPort`、`AdminWatcherPort`、`ReadinessPort`、`AuditPort`、`ClockPort`、`IdGeneratorPort` 与 `LoggerPort`。`StoragePort.restore` 返回 `RecoverySummary`，列出待处理任务、Outbox 与 Inbox 行、周期以及过期租约，但不改变数据库状态；`StoragePort.rebuildIndexes` 重建索引，`StoragePort.coordinateRecovery` 根据该摘要协调被中断的工作。`PersistencePort` 扩展 `StoragePort`，提供串行写事务、固定快照读、风险事件与风险周期读取、任务与巡检周期写入、Journal 重放、任务租约与取消操作、Outbox 与 Inbox 转换、索引重建与导出。`releaseTaskLease` 只在调用方给出当前持有者时释放租约。每个端口都是后续里程碑注入权威适配器的接缝。
+`LifecyclePorts` 汇集 `RuntimeConfigPort`、`BusinessConfigPort`、`DirectoryLockPort`、`StoragePort`、`SchedulerPort`、`ToolRegistrarPort`、`AdminWatcherPort`、`ReadinessPort`、`AuditPort`、`ClockPort`、`IdGeneratorPort` 与 `LoggerPort`。`StoragePort.restore` 返回 `RecoverySummary`，列出待处理任务、Outbox 与 Inbox 行、周期以及过期租约，但不改变数据库状态；`StoragePort.rebuildIndexes` 重建索引，`StoragePort.coordinateRecovery` 根据该摘要协调被中断的工作。`PersistencePort` 扩展 `StoragePort`，提供串行写事务、固定快照读、风险事件与风险周期读取、任务与巡检周期写入、Journal 重放、任务租约与取消操作、Outbox 与 Inbox 转换、索引重建、导出、仅追加审计写入与查询，以及保留清理所需的 Evidence 列举与带审计删除。`PiiRedactorPort` 定义字段策略、掩码、加盐哈希、令牌化、递归值与文本脱敏及明文拒绝；`PiiVaultPort` 增加令牌解析、删除与到期令牌列举；`EvidenceArchivePort` 与 `RetentionPort` 定义先归档后删除及保留运行。`releaseTaskLease` 只在调用方给出当前持有者时释放租约。每个端口都是后续里程碑注入权威适配器的接缝。
 
 ### 持久化事务协调器
 
@@ -50,7 +50,11 @@ kind: "package-reference"
 
 ### 工具服务
 
-`ToolService.invoke` 返回统一工具信封。运行时未就绪时返回 `PLUGIN_NOT_READY` 错误信封并写入 `REJECTED` 审计记录；就绪后通过 contracts 包校验输入与输出，并把单个用例委托给 `ToolUseCasePort`。`buildAuditRecord` 填充冻结的 `AuditRecord` 字段，包括配置变更可选的变更前后状态，`RiskMonitorConfigError`、`RiskMonitorBusinessConfigError`、`RiskMonitorLockConflictError` 与 `RiskMonitorLifecycleError` 均继承 `HarnessError`。可选的 `configSnapshotIdProvider` 会在工具信封与审计记录中记录当前活动快照 ID。
+`ToolService.invoke` 返回统一工具信封。运行时未就绪时返回 `PLUGIN_NOT_READY` 错误信封并写入 `REJECTED` 审计记录；就绪后通过 contracts 包校验输入与输出，并把单个用例委托给 `ToolUseCasePort`。可选的 `redactor` 在工具输出、警告、错误消息与日志字段返回或写入前进行保护；仍含明文 PII 或凭证的值会以 `RISK_MONITOR_PII_PLAINTEXT` 被拒绝。每次调用都会记录结构化关联字段（`traceId`、`correlationId`、`taskId`、`cycleId` 与 `configSnapshotId`），并写入带 `paramsHash`、`AGENT` 角色、以会话 ID 为 `actorId`、以工具名为 `action` 的审计记录。`buildAuditRecord` 填充冻结的 `AuditRecord` 字段，包括可选的变更前后状态与 PII 级别，`RiskMonitorConfigError`、`RiskMonitorBusinessConfigError`、`RiskMonitorLockConflictError` 与 `RiskMonitorLifecycleError` 均继承 `HarnessError`。可选的 `configSnapshotIdProvider` 会在工具信封与审计记录中记录当前活动快照 ID。
+
+### 保留与 PII
+
+`RetentionService.run` 根据活动业务配置的 `retention.evidenceDays` 计算 Evidence 截止时间，按从旧到新列出到期版本，先归档，再在事务中删除每个版本并写入带归档哈希（不含归档文件系统路径）的 `SYSTEM` 的 `retention.evidence.delete` 审计记录；随后列出到期 PII 令牌，写入 `SYSTEM` 的 `retention.pii_vault.purge` 审计记录，并仅在该审计写入成功后删除列出的每个令牌。该服务通过 `ConfigService.getActiveBusinessConfig` 读取已解析的活动业务配置，自身不启动定时调度。
 
 -----
 
@@ -69,7 +73,8 @@ kind: "package-reference"
 | `src/inspection-cycle-binding.ts` | 按周期窗口幂等键固定快照的 `InspectionCycleBindingService` |
 | `src/persistence.ts` | `PersistencePort`、Journal 与租约类型，以及 `PersistenceTransactionCoordinator` |
 | `src/lifecycle.ts` | `LifecycleOrchestrator` 启动、关闭、回滚与状态机 |
-| `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、审计与用例委托 |
+| `src/tool-service.ts` | 工具信封构造、就绪门禁、输入输出校验、脱敏、结构化日志、审计与用例委托 |
+| `src/retention-service.ts` | `RetentionService`：归档并删除到期 Evidence 且记录审计、清理到期 PII 令牌 |
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类与锁持有者元数据 |
 | `src/index.ts` | 公共再导出 |
@@ -96,7 +101,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。P3 加入配置快照、管理员命令与周期绑定服务，不增加生命周期步骤；Host 插件在存储打开后调用 `activateInitialSnapshot`。
+启动与关闭步骤列表遵循需求 02 §2.5 与工单 #9；02 §6.1 在注册工具之前启动管理员 watcher，与 §2.5 和工单 #9 冲突，因此编排器先注册工具再启动 watcher。`tests/lifecycle.spec.ts` 用记录顺序的端口替身断言精确步骤顺序；改动顺序需要同时更新测试与规格。P2 在不改变生命周期顺序的前提下加入持久化端口与协调器；基础设施包提供 SQLite 实现。P3 加入配置快照、管理员命令与周期绑定服务，不增加生命周期步骤；Host 插件在存储打开后调用 `activateInitialSnapshot`。P5 在不增加生命周期步骤的前提下加入 PII 脱敏与 vault 端口、保留服务、带审计的 Evidence 删除与结构化工具日志。
 
 </details>
 
@@ -108,4 +113,4 @@ kind: "package-reference"
 - 工具服务仍把业务用例委托给 `ToolUseCasePort`，在业务工作流票实现之前默认适配器返回结构化 `INTERNAL_ERROR`。
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
 - 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
-- 权威持久化由基础设施包实现；审计与 PII 处理、保留任务属于后续票，通过端口注入。
+- 权威持久化由基础设施包实现；P5 提供 PII 脱敏与 vault 端口、SQLite 审计持久化与保留服务。保留通过 `RetentionPort.run` 显式调用；定时调度触发、外部日志投递与完整的 TBD-012 PII 字段分类仍待后续处理。

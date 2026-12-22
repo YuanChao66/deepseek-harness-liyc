@@ -206,7 +206,11 @@ export function makeAuditRecord(overrides: Partial<AuditRecord> = {}): AuditReco
     at: T0,
     traceId: 'trace-1',
     requestId: 'request-1',
+    configSnapshotId: null,
+    beforeState: null,
+    afterState: null,
     ...overrides,
+    auditRef: overrides.auditRef ?? overrides.auditId ?? 'audit-ref-1',
   }
 }
 

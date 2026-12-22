@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   SCHEMA_V1_DDL,
@@ -319,7 +320,7 @@ describe('risk-monitor P2 persistence integration', () => {
     const targetPath = join(dir, 'drill', 'restored.sqlite')
     const drill = await runRecoveryDrill({ backupPath, targetPath, now: () => T1 })
     expect(drill.ok).toBe(true)
-    expect(drill.schemaVersion).toBe(1)
+    expect(drill.schemaVersion).toBe(2)
     expect(drill.integrityCheck).toBe('ok')
     expect(drill.foreignKeyViolations).toBe(0)
     expect(drill.tableCounts.risk_event).toBe(1)
@@ -331,12 +332,57 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(drill.targetPath).toBe(targetPath)
   })
 
+  it('migrates a real v1 database to v2 with a backup and active append-only guards', async () => {
+    const dir = await tempDir()
+    const sqlitePath = join(dir, 'data', 'risk-monitor.sqlite')
+    mkdirSync(dirname(sqlitePath), { recursive: true })
+    const checksum = createHash('sha256').update(SCHEMA_V1_DDL).digest('hex')
+    const initial = new DatabaseSync(sqlitePath)
+    try {
+      initial.exec(SCHEMA_V1_DDL)
+      initial.prepare('INSERT INTO schema_migration (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)').run(1, 'initial', T0, checksum)
+      initial.prepare(
+        'INSERT INTO audit_log (audit_id, actor_type, actor_id, action, object_refs_json, params_hash, result_status, before_state_json, after_state_json, at, trace_id, request_id, config_snapshot_id, pii_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run('audit-v1', 'SYSTEM', 'risk-monitor-host', 'plugin.started', '[]', 'a'.repeat(64), 'SUCCESS', null, null, T0, 'trace-v1', 'request-v1', null, 'NONE')
+    } finally {
+      initial.close()
+    }
+    const migrated = createAdapter(sqlitePath, () => T1)
+    await migrated.openAndMigrate()
+    const backupPath = migrated.lastBackupPath
+    expect(backupPath).not.toBeNull()
+    if (backupPath === null) throw new Error('expected a pre-migration backup')
+    const backupDb = new DatabaseSync(backupPath, { readOnly: true })
+    try {
+      expect(backupDb.prepare('SELECT MAX(version) AS version FROM schema_migration').get()).toMatchObject({ version: 1 })
+      expect(backupDb.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_audit_log_no_update'").get()).toBeUndefined()
+    } finally {
+      backupDb.close()
+    }
+    const currentDb = new DatabaseSync(sqlitePath)
+    try {
+      expect(currentDb.prepare('SELECT version FROM schema_migration ORDER BY version').all()).toEqual([{ version: 1 }, { version: 2 }])
+      expect(currentDb.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_audit_log_no_update', 'trg_audit_log_no_delete', 'trg_evidence_no_update', 'trg_evidence_delete_requires_audit') ORDER BY name").all())
+        .toEqual([
+          { name: 'trg_audit_log_no_delete' },
+          { name: 'trg_audit_log_no_update' },
+          { name: 'trg_evidence_delete_requires_audit' },
+          { name: 'trg_evidence_no_update' },
+        ])
+      expect(() => currentDb.prepare("UPDATE audit_log SET action = 'tampered' WHERE audit_id = 'audit-v1'").run()).toThrow(/audit_log is append-only/u)
+      expect(() => currentDb.prepare("DELETE FROM audit_log WHERE audit_id = 'audit-v1'").run()).toThrow(/audit_log is append-only/u)
+    } finally {
+      currentDb.close()
+    }
+    expect(await migrated.queryAuditRecords({ action: 'plugin.started' })).toMatchObject([{ auditId: 'audit-v1' }])
+  })
+
   it('exports every table as deterministic JSON and JSONL with a canonical hash', async () => {
     const adapter = createAdapter(await tempDbPath())
     await adapter.openAndMigrate()
     await new PersistenceTransactionCoordinator(adapter).commitRiskAggregate(makeCommit())
     const json = await adapter.exportData({ format: 'json', generatedAt: T0 })
-    expect(json).toMatchObject({ schemaVersion: 1, generatedAt: T0, format: 'json' })
+    expect(json).toMatchObject({ schemaVersion: 2, generatedAt: T0, format: 'json' })
     expect(json.hash).toMatch(/^[0-9a-f]{64}$/u)
     const parsed = JSON.parse(json.content) as {
       schemaVersion: number
@@ -344,7 +390,7 @@ describe('risk-monitor P2 persistence integration', () => {
       hash: string
       tables: Record<string, Array<Record<string, unknown>>>
     }
-    expect(parsed.schemaVersion).toBe(1)
+    expect(parsed.schemaVersion).toBe(2)
     expect(parsed.generatedAt).toBe(T0)
     expect(parsed.hash).toBe(json.hash)
     expect(parsed.tables.risk_event).toHaveLength(1)
@@ -359,7 +405,7 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(jsonl.hash).toBe(json.hash)
     expect(jsonl.content.endsWith('\n')).toBe(true)
     const rows = jsonl.content.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
-    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 1, generatedAt: T0, hash: json.hash })
+    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 2, generatedAt: T0, hash: json.hash })
     const dataRows = rows.slice(1)
     expect(dataRows.some(row => row.type === 'row' && row.table === 'risk_event')).toBe(true)
     expect(dataRows.filter(row => row.type === 'row' && row.table === 'risk_event')).toHaveLength(1)

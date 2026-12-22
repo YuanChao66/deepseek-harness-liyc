@@ -50,6 +50,13 @@ export interface Config {
   }
   /** Host log level. */
   logLevel: DshRuntimeConfig['logLevel']
+  /** Structured JSONL log rotation and quota settings. */
+  logging: {
+    /** Maximum bytes per log file before rotation. */
+    maxFileBytes: number
+    /** Maximum retained rotated files including the current file. */
+    maxFiles: number
+  }
 }
 
 /** Loader schema for the Host plugin configuration. */
@@ -76,4 +83,8 @@ export const Config: z<Config> = z.object({
     }).required(),
   }).required(),
   logLevel: z.union(LOG_LEVELS).required(),
+  logging: z.object({
+    maxFileBytes: z.number().step(1).min(1).required(),
+    maxFiles: z.number().step(1).min(1).required(),
+  }).required(),
 })

@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-`RecordingLifecyclePorts` 实现应用包的 `LifecyclePorts`。它的 `calls` 数组按调用顺序记录每个端口方法名，使生命周期测试可以断言精确的启动与关闭顺序。传入 `{ lockConflict: true, lockConflictOwner }` 可让 `lock.acquire` 抛出 `RiskMonitorLockConflictError`，设置 `recovery` 为某个 `RecoverySummary` 可控制 `storage.restore` 的返回值。`makeTestRuntimeConfig(overrides)` 返回符合模式的 `DshRuntimeConfig`；`RecordingToolUseCases` 记录 `ToolUseCaseContext` 对象，并暴露可变的 `result` 与 `error` 字段供工具服务测试使用。
+`RecordingLifecyclePorts` 实现应用包的 `LifecyclePorts`。它的 `calls` 数组按调用顺序记录每个端口方法名，使生命周期测试可以断言精确的启动与关闭顺序。传入 `{ lockConflict: true, lockConflictOwner }` 可让 `lock.acquire` 抛出 `RiskMonitorLockConflictError`，设置 `recovery` 为某个 `RecoverySummary` 可控制 `storage.restore` 的返回值。`makeTestRuntimeConfig(overrides)` 返回符合模式的 `DshRuntimeConfig`，包含默认的 `logging` 轮转限制；`RecordingToolUseCases` 记录 `ToolUseCaseContext` 对象，并暴露可变的 `result` 与 `error` 字段供工具服务测试使用。
 
 -----
 
