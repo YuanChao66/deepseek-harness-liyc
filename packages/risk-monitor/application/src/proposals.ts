@@ -394,6 +394,12 @@ export class ProposalService {
         if (proposal === null) {
           throw new RiskMonitorRiskError(`Proposal ${input.proposalId} not found`, 'RISK_MONITOR_PROPOSAL_NOT_FOUND')
         }
+        if (proposal.version !== input.proposalVersion) {
+          throw new RiskMonitorRiskError(
+            `Proposal ${proposal.proposalId} version conflict: expected ${input.proposalVersion}, current ${proposal.version}`,
+            'RISK_MONITOR_VERSION_CONFLICT',
+          )
+        }
         const at = this.clock.now()
         const auditId = this.idGenerator.nextId('audit')
         const reviewId = this.idGenerator.nextId('review')

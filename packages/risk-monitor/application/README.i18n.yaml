@@ -9,8 +9,8 @@
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: d1b2e29421f86140
-  zh: 02a76247f2028531
+  en: 82dfde5550b90c21
+  zh: 798f0b486956d2ae
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -27,20 +27,20 @@
   en: d9d3bb4d7c8e5f0d
   zh: ae2be7053874c7d4
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/risk-lifecycle:
-  en: b0663c415a3a0d4a
-  zh: 5d7fb136a37e6514
+  en: a71218d5482b770f
+  zh: da0bb225acee6fd5
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/attack-event-association:
   en: fefc09cda9e6668b
   zh: 4d9f4ce580d10141
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/proposal-lifecycle:
-  en: 861e30c40fa166a7
-  zh: d2c991c3da66070a
+  en: 9c5c6911b432d1a7
+  zh: b25e9908dbd99e4b
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/configuration-snapshots-and-hot-reload:
   en: 8bc6b6686fa16a09
   zh: c1253f9443f572c1
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/administrator-commands:
-  en: 43914482a13fd880
-  zh: 3656b8c91bf7013f
+  en: 9462feb9fd994d99
+  zh: bad3d382b6113246
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/inspection-cycles-and-deterministic-scheduling:
   en: 6b246b173d2c8186
   zh: 2de2d0ec08b87707
@@ -69,8 +69,8 @@
   en: 242e958788a1be45
   zh: b6a8e205983d6728
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 2f2457c13b4afdde
-  zh: c5b7565e0866e818
+  en: be1a8a410295dabb
+  zh: c68e06dab1f4f66e
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
@@ -78,5 +78,5 @@
   en: c576eacab6c72e12
   zh: c0e7fe6461db1a20
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: 99b0b18569b9db1f
-  zh: cfd4a4b584cab05d
+  en: 712b672d95c3ca44
+  zh: 662f6a5ca770c573

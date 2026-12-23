@@ -1,6 +1,6 @@
 /** Runtime wiring of the Host plugin around explicit lifecycle ports. */
 import type { Context } from '@deepseek-ai/cordis'
-import { errorMessage } from '@deepseek-ai/dsh-error'
+import { errorMessage, HarnessError } from '@deepseek-ai/dsh-error'
 import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   AdminCommandService,
@@ -14,11 +14,15 @@ import {
   InspectionScheduler,
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
+  ProposalService,
   QueryApplicationLogsUseCase,
   QueryTaskStatusService,
   QueryTaskStatusUseCase,
   RiskMonitorConfigError,
+  RiskLifecycleService,
   ToolService,
+  type AdminProposalReviewHandler,
+  type AdminRiskLifecycleHandler,
   type AdminWatcherPort,
   type AuditPort,
   type BusinessConfigPort,
@@ -119,7 +123,7 @@ export class RiskMonitorRuntime {
   readonly orchestrator: LifecycleOrchestrator
   /** Configuration service owning snapshots, reload, rollback, and work bindings. */
   readonly configService: ConfigService
-  /** Administrator command handler for CONFIG_RELOAD, CONFIG_ROLLBACK, and CYCLE_CATCHUP. */
+  /** Administrator command handler for configuration, catch-up, risk-lifecycle, and proposal-review operations. */
   readonly adminCommands: AdminCommandService
   /** Credential adapter used for reference validation, resolution, and rotation audit. */
   readonly credentialAdapter: CredentialAdapter
@@ -403,6 +407,48 @@ export function createRiskMonitorRuntime(
     clock,
     idGenerator,
   })
+  let adminRiskServices: {
+    persistence: PersistencePort
+    lifecycle: RiskLifecycleService
+    proposals: ProposalService
+  } | null = null
+  const resolveAdminRiskServices = () => {
+    const persistence = persistenceHandle.current
+    if (persistence === null) {
+      throw new HarnessError('Risk-monitor persistence is not open for administrator risk commands', 'PERSISTENCE_ERROR')
+    }
+    if (adminRiskServices?.persistence !== persistence) {
+      const transactions = new PersistenceTransactionCoordinator(persistence)
+      const proposals = new ProposalService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        config: service,
+        logger,
+      })
+      const lifecycle = new RiskLifecycleService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        config: service,
+        proposals,
+        logger,
+      })
+      adminRiskServices = { persistence, lifecycle, proposals }
+    }
+    return adminRiskServices
+  }
+  const riskLifecycleHandler: AdminRiskLifecycleHandler = {
+    closeRiskCycle: input => resolveAdminRiskServices().lifecycle.closeRiskCycle(input),
+    reopenRiskCycle: input => resolveAdminRiskServices().lifecycle.reopenRiskCycle(input),
+    observeRiskEvent: input => resolveAdminRiskServices().lifecycle.observeRiskEvent(input),
+    resolveUnknown: input => resolveAdminRiskServices().lifecycle.resolveUnknown(input),
+  }
+  const proposalReviewHandler: AdminProposalReviewHandler = {
+    recordReview: (input, actor) => resolveAdminRiskServices().proposals.recordReview(input, actor),
+  }
   const adminCommands = new AdminCommandService({
     configService: service,
     store: dynamicStore,
@@ -412,6 +458,8 @@ export function createRiskMonitorRuntime(
     logger,
     runtimeConfig: () => resolvedConfig,
     cycleCatchUp,
+    riskLifecycle: riskLifecycleHandler,
+    proposalReviews: proposalReviewHandler,
   })
   const storagePort: StoragePort = {
     async openAndMigrate() {

@@ -519,6 +519,23 @@ describe('Proposal expiry and review records', () => {
     expect(await ctx.persistence.listProposalReviews(created.proposalId)).toHaveLength(0)
   })
 
+  it('rejects a stale proposalVersion review with a version conflict and audit', async () => {
+    const ctx = await setup()
+    const { event, cycle, evidence } = await applyPlainHit(ctx)
+    const created = await createDraft(ctx, event.riskEventId, cycle.riskCycleId, evidence.evidenceId)
+    await ctx.proposals.manageProposal({ operationType: 'SUBMIT', proposalId: created.proposalId, expectedVersion: 1 }, AGENT)
+    const beforeProposal = await ctx.persistence.getProposal(created.proposalId)
+    await expectRiskError(
+      ctx.proposals.recordReview({ proposalId: created.proposalId, proposalVersion: 2, outcome: 'ACKNOWLEDGED' }, ADMIN),
+      'RISK_MONITOR_VERSION_CONFLICT',
+    )
+    expect(await ctx.persistence.listProposalReviews(created.proposalId)).toHaveLength(0)
+    expect(await ctx.persistence.getProposal(created.proposalId)).toEqual(beforeProposal)
+    const rejected = ctx.audit.records.filter(record => record.action === 'proposal.review.record')
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0]).toMatchObject({ actorType: 'ADMIN', actorId: 'admin-1', resultStatus: 'REJECTED' })
+  })
+
   it('treats NOTIFY as a suggestion only without executing actions or triggering notifications', async () => {
     const ctx = await setup()
     const { event, cycle } = await applyHit(ctx, {

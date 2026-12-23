@@ -35,7 +35,7 @@ kind: "package-reference"
 
 ### 配置快照与管理员命令
 
-`runtime.configService` 加载并校验业务 YAML，在存储打开后激活初始不可变快照，通过对活动版本的比较并交换处理原子 `reload` 与 `rollback`，并通过 `bindNewWork` 与 `resolveBinding` 为新工作固定快照。启动期间校验失败会停止插件；重载期间校验失败会记录警告、写入 `REJECTED` 审计记录并保留活动快照。默认 Host 组合把快照旁路内容保存在 `dataDir/config-snapshots`，并把快照、审计与管理员命令行写入 SQLite。`runtime.adminCommands` 通过冻结的 `admin_command` 契约处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP`，管理员运行时配置不可用时以带审计的 `AUTHORIZATION_ERROR` 失败关闭；签名校验、ACL 执行与目录 watcher 传输属于 P6。`runtime.cycleCatchUp` 暴露接入 `CYCLE_CATCHUP` 处理器的应用层补跑服务。工具信封及其审计记录携带来自 `runtime.configService` 的当前 `configSnapshotId`。快照内容读取会校验保存的哈希，回滚会重新校验凭证引用。`runtime.credentialAdapter` 每次访问都通过 `ctx.get('credentials')` 获取可选的 DSH `credentials` 服务来解析凭证引用，永不持久化或记录密钥值；服务或引用的凭证不可用时失败关闭。适配器在快照激活或重载时建立管理员签名密钥基线，在重载间累积已跟踪引用，拒绝签名密钥环中的私钥 PEM 条目，并支持提供者返回的可选 `expiresAt` 时间戳（以 `CREDENTIAL_EXPIRED` 拒绝）；DSH 凭证服务不提供过期或撤销信号，已撤销的引用解析不到值时失败关闭。`credentials/reference-updated` 通知的轮换审计只包含引用名、签名密钥 id 与变更类型。
+`runtime.configService` 加载并校验业务 YAML，在存储打开后激活初始不可变快照，通过对活动版本的比较并交换处理原子 `reload` 与 `rollback`，并通过 `bindNewWork` 与 `resolveBinding` 为新工作固定快照。启动期间校验失败会停止插件；重载期间校验失败会记录警告、写入 `REJECTED` 审计记录并保留活动快照。默认 Host 组合把快照旁路内容保存在 `dataDir/config-snapshots`，并把快照、审计与管理员命令行写入 SQLite。`runtime.adminCommands` 通过冻结的 `admin_command` 契约处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK`、`CYCLE_CATCHUP`、`RISK_CYCLE_CLOSE`、`RISK_CYCLE_REOPEN`、`RISK_CYCLE_OBSERVE_START`、`UNKNOWN_RESOLVE` 与 `PROPOSAL_REVIEW_RECORD`；对风险与提案操作，它针对已打开的持久化句柄解析 `ProposalService` 与 `RiskLifecycleService`，句柄关闭时失败关闭。管理员运行时配置不可用时，它以带审计的 `AUTHORIZATION_ERROR` 失败关闭。签名校验、ACL 执行、结果文件交付与目录 watcher 传输属于 P6。`runtime.cycleCatchUp` 暴露接入 `CYCLE_CATCHUP` 处理器的应用层补跑服务。工具信封及其审计记录携带来自 `runtime.configService` 的当前 `configSnapshotId`。快照内容读取会校验保存的哈希，回滚会重新校验凭证引用。`runtime.credentialAdapter` 每次访问都通过 `ctx.get('credentials')` 获取可选的 DSH `credentials` 服务来解析凭证引用，永不持久化或记录密钥值；服务或引用的凭证不可用时失败关闭。适配器在快照激活或重载时建立管理员签名密钥基线，在重载间累积已跟踪引用，拒绝签名密钥环中的私钥 PEM 条目，并支持提供者返回的可选 `expiresAt` 时间戳（以 `CREDENTIAL_EXPIRED` 拒绝）；DSH 凭证服务不提供过期或撤销信号，已撤销的引用解析不到值时失败关闭。`credentials/reference-updated` 通知的轮换审计只包含引用名、签名密钥 id 与变更类型。
 
 ### 工具注册
 
@@ -85,7 +85,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-`tests/composition.host.spec.ts` 通过真实 Cordis Loader 与 Include 插件以及真实 tools 栈加载本插件，验证注册、通过 `entry.update` 停用并重新启用，以及单实例行为。`tests/runtime.spec.ts`、`tests/tool-registrar.spec.ts` 与 `tests/config.spec.ts` 覆盖生命周期顺序、工具注册与清理、配置边界与 P2 持久化句柄。`tests/config-runtime.integration.spec.ts` 覆盖启动非法配置、保留活动快照的重载拒绝、管理员重载与回滚命令、固定快照的周期与任务、并发切换原子性，以及不含密钥的审计记录。持久化行为与崩溃恢复由基础设施包测试覆盖。
+`tests/composition.host.spec.ts` 通过真实 Cordis Loader 与 Include 插件以及真实 tools 栈加载本插件，验证注册、通过 `entry.update` 停用并重新启用，以及单实例行为。`tests/runtime.spec.ts`、`tests/tool-registrar.spec.ts` 与 `tests/config.spec.ts` 覆盖生命周期顺序、工具注册与清理、配置边界与 P2 持久化句柄。`tests/config-runtime.integration.spec.ts` 覆盖启动非法配置、保留活动快照的重载拒绝、管理员重载与回滚命令、固定快照的周期与任务、并发切换原子性，以及不含密钥的审计记录。`tests/admin-risk-runtime.integration.spec.ts` 覆盖通过 `runtime.adminCommands` 执行的周期关闭、重开、观察启动、UNKNOWN 协调与提案审查，包含 SQLite 持久化、审计、重复重放与重启恢复。持久化行为与崩溃恢复由基础设施包测试覆盖。
 
 </details>
 
@@ -103,6 +103,6 @@ None; this package neither assembles nor sends model requests.
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 插件交付生命周期、P2 权威持久化、C1 任务管理器与状态查询、P3 配置快照与管理员命令处理器、P4 凭证适配器，以及 C9 确定性巡检调度器与显式补跑；其余十个业务工具在业务工作流票替换默认用例适配器之前返回结构化 `INTERNAL_ERROR`。
-- 配置快照与热更新（P3）和凭证解析（P4）通过应用端口接入。凭证解析使用可选的 DSH `credentials` 服务；该服务缺失时，已配置的凭证引用会让启动与重载失败关闭。`credentials/reference-updated` 事件的轮换审计已包含在 P4 中；审计与 PII 处理（P5），以及带签名校验与 ACL 执行的管理员命令 watcher 传输（P6）会在后续票中通过应用端口注入。V1 持久化提供迁移前备份与恢复演练，不提供全量备份、高可用或时间点恢复。
+- 插件交付生命周期、P2 权威持久化、C1 任务管理器与状态查询、P3 配置快照与管理员命令处理器、L4 管理员风险生命周期与提案审查处理器、P4 凭证适配器，以及 C9 确定性巡检调度器与显式补跑；其余十个业务工具在业务工作流票替换默认用例适配器之前返回结构化 `INTERNAL_ERROR`。
+- 配置快照与热更新（P3）和凭证解析（P4）通过应用端口接入。凭证解析使用可选的 DSH `credentials` 服务；该服务缺失时，已配置的凭证引用会让启动与重载失败关闭。`credentials/reference-updated` 事件的轮换审计已包含在 P4 中；审计与 PII 处理（P5），以及带签名校验、ACL 执行与结果文件交付的管理员命令 watcher 传输（P6）会在后续票中通过应用端口注入。V1 持久化提供迁移前备份与恢复演练，不提供全量备份、高可用或时间点恢复。
 - 样例 `config/samples/cordis.patch.yml` 使用仅测试用路径，不是生产配置；真实业务配置在启动时从 `businessConfigPath` 校验。

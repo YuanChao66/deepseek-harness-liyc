@@ -1,4 +1,4 @@
-/** Administrator command handler for CONFIG_RELOAD, CONFIG_ROLLBACK, and CYCLE_CATCHUP. */
+/** Administrator command handler for configuration, catch-up, risk-lifecycle, and proposal-review commands. */
 import { createHash } from 'node:crypto'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import {
@@ -11,25 +11,49 @@ import {
   configReloadPayloadSchema,
   configRollbackPayloadSchema,
   cycleCatchupPayloadSchema,
+  proposalReviewRecordPayloadSchema,
+  riskCycleObserveStartPayloadSchema,
+  riskCycleReasonPayloadSchema,
   taskErrorSchema,
+  unknownResolvePayloadSchema,
   validateAdminCommandPayload,
   type AdminCommand,
   type AdminCommandResult,
   type AdminNonce,
+  type CloseRiskCycleInput,
   type DshRuntimeConfig,
+  type ObserveRiskEventInput,
+  type ReopenRiskCycleInput,
+  type ResolveUnknownInput,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { buildAuditRecord } from './audit.ts'
 import type { ConfigChangeResult, ConfigService } from './config-service.ts'
 import type { ConfigStorePort } from './config-store.ts'
+import { RiskMonitorRiskError } from './errors.ts'
 import type {
   InspectionCycleCatchUpRequest,
   InspectionCycleCatchUpResult,
 } from './inspection-cycle-catchup.ts'
 import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort } from './ports.ts'
+import type { ProposalActor, ProposalReviewResult } from './proposals.ts'
+import type { RiskCycleOperationResult } from './risk-lifecycle.ts'
 
 /** Application-layer handler for explicit CYCLE_CATCHUP requests. */
 export interface AdminCycleCatchUpHandler {
   catchUp(request: InspectionCycleCatchUpRequest): Promise<InspectionCycleCatchUpResult>
+}
+
+/** Application-layer risk-lifecycle operations reachable through the administrator channel. */
+export interface AdminRiskLifecycleHandler {
+  closeRiskCycle(input: CloseRiskCycleInput): Promise<RiskCycleOperationResult>
+  reopenRiskCycle(input: ReopenRiskCycleInput): Promise<RiskCycleOperationResult>
+  observeRiskEvent(input: ObserveRiskEventInput): Promise<RiskCycleOperationResult>
+  resolveUnknown(input: ResolveUnknownInput): Promise<RiskCycleOperationResult>
+}
+
+/** Application-layer proposal review handler reachable through the administrator channel. */
+export interface AdminProposalReviewHandler {
+  recordReview(rawInput: unknown, actor: ProposalActor): Promise<ProposalReviewResult>
 }
 
 /** Dependencies of the administrator command handler. */
@@ -50,6 +74,38 @@ export interface AdminCommandServiceDeps {
   readonly runtimeConfig?: () => DshRuntimeConfig | null
   /** Optional catch-up handler; CYCLE_CATCHUP is accepted only when configured. */
   readonly cycleCatchUp?: AdminCycleCatchUpHandler
+  /** Optional risk-lifecycle handler; manual cycle commands are accepted only when configured. */
+  readonly riskLifecycle?: AdminRiskLifecycleHandler
+  /** Optional proposal-review handler; PROPOSAL_REVIEW_RECORD is accepted only when configured. */
+  readonly proposalReviews?: AdminProposalReviewHandler
+}
+
+const LIFECYCLE_OPERATIONS = [
+  'RISK_CYCLE_CLOSE',
+  'RISK_CYCLE_REOPEN',
+  'RISK_CYCLE_OBSERVE_START',
+  'UNKNOWN_RESOLVE',
+] as const
+
+type LifecycleOperation = (typeof LIFECYCLE_OPERATIONS)[number]
+
+function isLifecycleOperation(operationType: AdminCommand['operationType']): operationType is LifecycleOperation {
+  return (LIFECYCLE_OPERATIONS as readonly string[]).includes(operationType)
+}
+
+function riskToolErrorCode(riskCode: string): string {
+  if (riskCode.endsWith('_NOT_FOUND')) return 'NOT_FOUND'
+  if (
+    riskCode === 'RISK_MONITOR_VERSION_CONFLICT'
+    || riskCode === 'RISK_MONITOR_ILLEGAL_TRANSITION'
+    || riskCode === 'RISK_MONITOR_ACTIVE_CYCLE_EXISTS'
+    || riskCode === 'RISK_MONITOR_RISK_STATE_INVALID'
+    || riskCode === 'RISK_MONITOR_PROPOSAL_STATE_INVALID'
+    || riskCode === 'RISK_MONITOR_ATTACK_LINK_EXISTS'
+    || riskCode === 'RISK_MONITOR_ATTACK_LINK_STATE_INVALID'
+  ) return 'CONFLICT'
+  if (riskCode === 'RISK_MONITOR_ATTACK_ASSOCIATION_UNAVAILABLE') return 'PLUGIN_NOT_READY'
+  return 'VALIDATION_ERROR'
 }
 
 function sha256Json(value: unknown): string {
@@ -82,6 +138,8 @@ export class AdminCommandService {
   private readonly logger: LoggerPort
   private readonly runtimeConfig: () => DshRuntimeConfig | null
   private readonly cycleCatchUp: AdminCycleCatchUpHandler | undefined
+  private readonly riskLifecycle: AdminRiskLifecycleHandler | undefined
+  private readonly proposalReviews: AdminProposalReviewHandler | undefined
 
   /**
    * Create an administrator command handler.
@@ -96,6 +154,8 @@ export class AdminCommandService {
     this.logger = deps.logger
     this.runtimeConfig = deps.runtimeConfig ?? (() => null)
     this.cycleCatchUp = deps.cycleCatchUp
+    this.riskLifecycle = deps.riskLifecycle
+    this.proposalReviews = deps.proposalReviews
   }
 
   /**
@@ -158,6 +218,8 @@ export class AdminCommandService {
     const supportedOperation = command.operationType === 'CONFIG_RELOAD'
       || command.operationType === 'CONFIG_ROLLBACK'
       || (command.operationType === 'CYCLE_CATCHUP' && this.cycleCatchUp !== undefined)
+      || (isLifecycleOperation(command.operationType) && this.riskLifecycle !== undefined)
+      || (command.operationType === 'PROPOSAL_REVIEW_RECORD' && this.proposalReviews !== undefined)
     if (!supportedOperation) {
       return this.rejectAndPersist(command, 'VALIDATION_ERROR', `Unsupported administrator operation: ${command.operationType}`)
     }
@@ -174,6 +236,23 @@ export class AdminCommandService {
       if (payload.reason !== command.reason) {
         return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the CYCLE_CATCHUP payload')
       }
+    } else if (command.operationType === 'RISK_CYCLE_CLOSE' || command.operationType === 'RISK_CYCLE_REOPEN') {
+      const payload = riskCycleReasonPayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion || payload.reason !== command.reason) {
+        return this.rejectAndPersist(command, 'VALIDATION_ERROR', `Command envelope does not match the ${command.operationType} payload`)
+      }
+    } else if (command.operationType === 'RISK_CYCLE_OBSERVE_START') {
+      const payload = riskCycleObserveStartPayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion || payload.reason !== command.reason) {
+        return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the RISK_CYCLE_OBSERVE_START payload')
+      }
+    } else if (command.operationType === 'UNKNOWN_RESOLVE') {
+      const payload = unknownResolvePayloadSchema.parse(command.payload)
+      if (payload.expectedVersion !== command.expectedVersion) {
+        return this.rejectAndPersist(command, 'VALIDATION_ERROR', 'Command envelope does not match the UNKNOWN_RESOLVE payload')
+      }
+    } else if (command.operationType === 'PROPOSAL_REVIEW_RECORD') {
+      proposalReviewRecordPayloadSchema.parse(command.payload)
     } else if (command.operationType === 'CONFIG_RELOAD') {
       const payload = configReloadPayloadSchema.parse(command.payload)
       if (payload.expectedVersion !== command.expectedVersion || payload.reason !== command.reason) {
@@ -229,7 +308,7 @@ export class AdminCommandService {
     }
     try {
       const claim = await this.store.claimAdminCommand(processing, nonce)
-      if (claim.kind === 'EXISTING') return this.resultForExisting(claim.command)
+      if (claim.kind === 'EXISTING') return await this.resultForExisting(claim.command)
     } catch (error) {
       if (error instanceof HarnessError && error.code === 'REPLAY_DETECTED') {
         return this.rejectAndPersist(command, 'REPLAY_DETECTED', 'Administrator command nonce was already used')
@@ -238,6 +317,12 @@ export class AdminCommandService {
     }
     if (command.operationType === 'CYCLE_CATCHUP') {
       return this.executeCycleCatchUp(processing)
+    }
+    if (isLifecycleOperation(command.operationType)) {
+      return this.executeLifecycleCommand(processing, command.operationType)
+    }
+    if (command.operationType === 'PROPOSAL_REVIEW_RECORD') {
+      return this.executeProposalReview(processing)
     }
     let outcome: ConfigChangeResult
     try {
@@ -479,6 +564,276 @@ export class AdminCommandService {
         error: errorMessage(error),
       })
     }
+  }
+
+  private targetObjectRef(command: AdminCommand): { type: string; id: string } {
+    if (command.operationType === 'RISK_CYCLE_CLOSE' || command.operationType === 'UNKNOWN_RESOLVE') {
+      return { type: 'RiskCycle', id: command.targetId }
+    }
+    if (command.operationType === 'RISK_CYCLE_REOPEN' || command.operationType === 'RISK_CYCLE_OBSERVE_START') {
+      return { type: 'RiskEvent', id: command.targetId }
+    }
+    if (command.operationType === 'PROPOSAL_REVIEW_RECORD') {
+      return { type: 'Proposal', id: command.targetId }
+    }
+    return { type: 'admin_command', id: command.commandId }
+  }
+
+  private async executeLifecycleCommand(command: AdminCommand, operation: LifecycleOperation): Promise<AdminCommandResult> {
+    const handler = this.riskLifecycle
+    if (handler === undefined) {
+      throw new HarnessError('Risk lifecycle handler is not configured', 'RISK_MONITOR_ADMIN_COMMAND_INVALID')
+    }
+    try {
+      let outcome: RiskCycleOperationResult
+      if (operation === 'RISK_CYCLE_CLOSE') {
+        const payload = riskCycleReasonPayloadSchema.parse(command.payload)
+        outcome = await handler.closeRiskCycle({
+          riskCycleId: command.targetId,
+          operator: command.operator,
+          reason: payload.reason,
+          expectedVersion: payload.expectedVersion,
+        })
+      } else if (operation === 'RISK_CYCLE_REOPEN') {
+        const payload = riskCycleReasonPayloadSchema.parse(command.payload)
+        outcome = await handler.reopenRiskCycle({
+          riskEventId: command.targetId,
+          operator: command.operator,
+          reason: payload.reason,
+          expectedVersion: payload.expectedVersion,
+        })
+      } else if (operation === 'RISK_CYCLE_OBSERVE_START') {
+        const payload = riskCycleObserveStartPayloadSchema.parse(command.payload)
+        outcome = await handler.observeRiskEvent({
+          riskEventId: command.targetId,
+          initialStatus: payload.initialStatus,
+          operator: command.operator,
+          reason: payload.reason,
+          expectedVersion: payload.expectedVersion,
+        })
+      } else {
+        const payload = unknownResolvePayloadSchema.parse(command.payload)
+        outcome = await handler.resolveUnknown({
+          riskCycleId: command.targetId,
+          resolution: payload.resolution,
+          basis: payload.basis,
+          operator: command.operator,
+          reason: command.reason,
+          expectedVersion: payload.expectedVersion,
+        })
+      }
+      const transition = outcome.transition
+      const result = {
+        riskEventId: outcome.riskEvent.riskEventId,
+        riskCycleId: outcome.riskCycle.riskCycleId,
+        status: outcome.riskCycle.status,
+        activeRiskCycleId: outcome.riskEvent.activeRiskCycleId ?? null,
+        closureSource: outcome.riskCycle.closureSource ?? null,
+        reopenSource: outcome.riskCycle.reopenSource ?? null,
+        previousCycleId: outcome.riskCycle.previousCycleId ?? null,
+        transition: transition === null
+          ? null
+          : {
+            transitionId: transition.transitionId,
+            fromStatus: transition.fromStatus,
+            toStatus: transition.toStatus,
+            trigger: transition.trigger,
+            reason: transition.reason,
+            occurredAt: transition.occurredAt,
+          },
+        auditRef: outcome.auditRef,
+      }
+      const beforeState = transition === null
+        ? {
+          riskEventId: outcome.riskEvent.riskEventId,
+          activeRiskCycleId: outcome.riskCycle.previousCycleId ?? null,
+        }
+        : {
+          riskEventId: outcome.riskEvent.riskEventId,
+          riskCycleId: transition.riskCycleId,
+          status: transition.fromStatus,
+        }
+      return await this.completeRiskCommand(command, result, [
+        { type: 'admin_command', id: command.commandId },
+        { type: 'RiskEvent', id: outcome.riskEvent.riskEventId },
+        { type: 'RiskCycle', id: outcome.riskCycle.riskCycleId },
+      ], beforeState, {
+        riskEventId: outcome.riskEvent.riskEventId,
+        riskCycleId: outcome.riskCycle.riskCycleId,
+        status: outcome.riskCycle.status,
+        activeRiskCycleId: outcome.riskEvent.activeRiskCycleId ?? null,
+        closureSource: outcome.riskCycle.closureSource ?? null,
+        reopenSource: outcome.riskCycle.reopenSource ?? null,
+        previousCycleId: outcome.riskCycle.previousCycleId ?? null,
+      })
+    } catch (error) {
+      return this.handleRiskCommandError(command, error)
+    }
+  }
+
+  private async executeProposalReview(command: AdminCommand): Promise<AdminCommandResult> {
+    const handler = this.proposalReviews
+    if (handler === undefined) {
+      throw new HarnessError('Proposal review handler is not configured', 'RISK_MONITOR_ADMIN_COMMAND_INVALID')
+    }
+    try {
+      const payload = proposalReviewRecordPayloadSchema.parse(command.payload)
+      const outcome = await handler.recordReview({
+        proposalId: command.targetId,
+        proposalVersion: payload.proposalVersion,
+        outcome: payload.outcome,
+        ...(payload.note === undefined ? {} : { note: payload.note }),
+      }, { actorType: 'ADMIN', actorId: command.operator })
+      const record = outcome.record
+      const result = {
+        proposalId: record.proposalId,
+        proposalVersion: record.proposalVersion,
+        reviewId: record.reviewId,
+        outcome: record.outcome,
+        reviewer: record.reviewer,
+        auditRef: outcome.auditRef,
+      }
+      return await this.completeRiskCommand(command, result, [
+        { type: 'admin_command', id: command.commandId },
+        { type: 'Proposal', id: record.proposalId, version: record.proposalVersion },
+        { type: 'ProposalReviewRecord', id: record.reviewId },
+      ], { proposalId: record.proposalId, proposalVersion: record.proposalVersion }, {
+        proposalId: record.proposalId,
+        proposalVersion: record.proposalVersion,
+        reviewId: record.reviewId,
+        outcome: record.outcome,
+      })
+    } catch (error) {
+      return this.handleRiskCommandError(command, error)
+    }
+  }
+
+  private async completeRiskCommand(
+    command: AdminCommand,
+    result: Record<string, unknown>,
+    objectRefs: { type: string; id: string; version?: number }[],
+    beforeState: Record<string, unknown>,
+    afterState: Record<string, unknown>,
+  ): Promise<AdminCommandResult> {
+    const completedAt = this.clock.now()
+    const auditId = this.idGenerator.nextId('audit')
+    const active = await this.store.getActiveConfigSnapshot()
+    await this.emitAudit(buildAuditRecord({
+      auditId,
+      actorType: 'ADMIN',
+      actorId: command.operator,
+      action: 'admin.command.completed',
+      objectRefs,
+      paramsHash: command.payloadHash,
+      resultStatus: 'SUCCESS',
+      at: completedAt,
+      traceId: command.commandId,
+      requestId: command.commandId,
+      configSnapshotId: active?.configSnapshotId ?? null,
+      beforeState,
+      afterState: { ...afterState, result: 'COMPLETED', reason: command.reason },
+    }))
+    await this.store.finalizeAdminCommand({
+      commandId: command.commandId,
+      status: 'COMPLETED',
+      result,
+      error: null,
+      completedAt,
+    })
+    return adminCommandResultSchema.parse({
+      commandId: command.commandId,
+      status: 'COMPLETED',
+      result,
+      error: null,
+      completedAt,
+      auditRef: auditId,
+    })
+  }
+
+  private async handleRiskCommandError(command: AdminCommand, error: unknown): Promise<AdminCommandResult> {
+    if (error instanceof RiskMonitorRiskError || (error instanceof HarnessError && error.code.startsWith('RISK_MONITOR_'))) {
+      const riskCode = error instanceof RiskMonitorRiskError ? error.riskCode : error.code
+      const code = riskToolErrorCode(riskCode)
+      const completedAt = this.clock.now()
+      const auditId = this.idGenerator.nextId('audit')
+      const active = await this.store.getActiveConfigSnapshot()
+      const failure = toolError(code, error.message)
+      const result = { reason: riskCode }
+      await this.emitAudit(buildAuditRecord({
+        auditId,
+        actorType: 'ADMIN',
+        actorId: command.operator,
+        action: 'admin.command.rejected',
+        objectRefs: [
+          { type: 'admin_command', id: command.commandId },
+          this.targetObjectRef(command),
+        ],
+        paramsHash: command.payloadHash,
+        resultStatus: 'REJECTED',
+        at: completedAt,
+        traceId: command.commandId,
+        requestId: command.commandId,
+        configSnapshotId: active?.configSnapshotId ?? null,
+        beforeState: null,
+        afterState: { result: 'REJECTED', code: riskCode, toolCode: code, reason: command.reason },
+      }))
+      await this.store.finalizeAdminCommand({
+        commandId: command.commandId,
+        status: 'REJECTED',
+        result,
+        error: failure,
+        completedAt,
+      })
+      return adminCommandResultSchema.parse({
+        commandId: command.commandId,
+        status: 'REJECTED',
+        result,
+        error: failure,
+        completedAt,
+        auditRef: auditId,
+      })
+    }
+    this.logger.error('risk-monitor administrator command failed', {
+      commandId: command.commandId,
+      operationType: command.operationType,
+      error: errorMessage(error),
+    })
+    const completedAt = this.clock.now()
+    const auditId = this.idGenerator.nextId('audit')
+    const active = await this.store.getActiveConfigSnapshot()
+    await this.emitAudit(buildAuditRecord({
+      auditId,
+      actorType: 'ADMIN',
+      actorId: command.operator,
+      action: 'admin.command.failed',
+      objectRefs: [
+        { type: 'admin_command', id: command.commandId },
+        this.targetObjectRef(command),
+      ],
+      paramsHash: command.payloadHash,
+      resultStatus: 'FAILED',
+      at: completedAt,
+      traceId: command.commandId,
+      requestId: command.commandId,
+      configSnapshotId: active?.configSnapshotId ?? null,
+      afterState: { result: 'UNKNOWN', message: errorMessage(error), reason: command.reason },
+    }))
+    const failure = toolError('INTERNAL_ERROR', errorMessage(error))
+    await this.store.finalizeAdminCommand({
+      commandId: command.commandId,
+      status: 'UNKNOWN',
+      result: null,
+      error: failure,
+      completedAt,
+    })
+    return adminCommandResultSchema.parse({
+      commandId: command.commandId,
+      status: 'UNKNOWN',
+      result: null,
+      error: failure,
+      completedAt,
+      auditRef: auditId,
+    })
   }
 
   private async recordInvalidEnvelope(raw: unknown): Promise<void> {

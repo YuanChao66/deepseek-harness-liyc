@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理配置、补跑、风险生命周期与提案审查命令的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -38,7 +38,7 @@ kind: "package-reference"
 
 ### 风险生命周期
 
-`RiskLifecycleService.applyEvaluation` 只接受由契约模式校验的评估事实，目标状态与实体关系字段会被拒绝。它按固定配置快照读取 `risk` 设置；首次 `HIT` 时在同一个聚合事务中创建 `RiskEvent`、`TRIGGERED` `RiskCycle`、Evidence 与历史记录；无事件时的 `NO_HIT` 或 `INSUFFICIENT_DATA` 不创建任何实体；已有事件时按冻结的周期转换表处理：`HIT` 使 `NORMAL` 转 `TRIGGERED`、持续 `HIT` 使 `TRIGGERED` 转 `ONGOING`，在 `NORMAL` 数据质量下连续 `requiredNoHitWindows` 个 `NO_HIT` 窗口后恢复，`INSUFFICIENT_DATA` 转入 `UNKNOWN`，恢复后再次命中创建新 `TRIGGERED` 周期并用 `previousCycleId` 与 `reopenSource` 指向原周期。无论分数高低，`HIT` 都重置连续无命中计数；`PENDING` 与 `NORMAL` 周期不会自动恢复；每次状态变化同时写入转换行与带规则引用、操作者、时间和审计引用的 `RiskEventHistory`。完全相同的评估重放返回已存储的 `RiskEvent` 与 `RiskCycle`，`replayed: true`，且转换、历史与 Evidence 为 `null`，不会返回未持久化的记录。管理员方法 `closeRiskCycle`、`reopenRiskCycle`、`observeRiskEvent`、`resolveUnknown`、`confirmPendingAbnormal` 与 `markUnknown` 执行状态机、乐观并发 `expectedVersion`、单活动周期与历史周期不重开规则；接受与拒绝的操作都写审计，且从不删除 `RiskEvent`、Evidence 或 Proposal。这些方法属于应用服务，本阶段不暴露给 Agent，也不接入 `AdminCommandService`。
+`RiskLifecycleService.applyEvaluation` 只接受由契约模式校验的评估事实，目标状态与实体关系字段会被拒绝。它按固定配置快照读取 `risk` 设置；首次 `HIT` 时在同一个聚合事务中创建 `RiskEvent`、`TRIGGERED` `RiskCycle`、Evidence 与历史记录；无事件时的 `NO_HIT` 或 `INSUFFICIENT_DATA` 不创建任何实体；已有事件时按冻结的周期转换表处理：`HIT` 使 `NORMAL` 转 `TRIGGERED`、持续 `HIT` 使 `TRIGGERED` 转 `ONGOING`，在 `NORMAL` 数据质量下连续 `requiredNoHitWindows` 个 `NO_HIT` 窗口后恢复，`INSUFFICIENT_DATA` 转入 `UNKNOWN`，恢复后再次命中创建新 `TRIGGERED` 周期并用 `previousCycleId` 与 `reopenSource` 指向原周期。无论分数高低，`HIT` 都重置连续无命中计数；`PENDING` 与 `NORMAL` 周期不会自动恢复；每次状态变化同时写入转换行与带规则引用、操作者、时间和审计引用的 `RiskEventHistory`。完全相同的评估重放返回已存储的 `RiskEvent` 与 `RiskCycle`，`replayed: true`，且转换、历史与 Evidence 为 `null`，不会返回未持久化的记录。管理员方法 `closeRiskCycle`、`reopenRiskCycle`、`observeRiskEvent`、`resolveUnknown`、`confirmPendingAbnormal` 与 `markUnknown` 执行状态机、乐观并发 `expectedVersion`、单活动周期与历史周期不重开规则；接受与拒绝的操作都写审计，且从不删除 `RiskEvent`、Evidence 或 Proposal。这些方法属于应用服务，在 Host 组合后经 `AdminCommandService` 可达，不暴露给 Agent。
 
 ### 攻击事件关联
 
@@ -46,7 +46,7 @@ kind: "package-reference"
 
 ### Proposal 生命周期
 
-`ProposalService` 根据规则命中评估创建 Proposal，并管理其人工审查生命周期。`planRuleHitProposal` 在评估事务内运行：选择带 `proposalType` 的最高优先级命中规则，按固定 `proposalCatalog` 校验类别、类型与主体目标类型，并按风险周期、主体与提案类型去重。`manageProposal` 处理 `CREATE_DRAFT`、`APPEND_VERSION`、`SUBMIT` 与 `WITHDRAW`：`ruleRefs` 由服务端从固定快照的命中规则或配置规则中选出，拒绝 Agent 传入规则引用；`APPEND_VERSION` 仅对同意图替换先前版本，不同意图创建版本 1 的新 Proposal；`SUBMIT` 写入 `submittedAt` 并按 `proposalExpiry.submittedTtl` 计算确定性 `expiresAt`；已提交 Proposal 不得原地覆盖，版本冲突以 `RISK_MONITOR_VERSION_CONFLICT` 失败。`expireDueProposals` 是确定性且幂等的扫描，用 `EXPIRE` 转换使到期的 `SUBMITTED` Proposal 过期。`recordReview` 只追加 `ACKNOWLEDGED`、`DISMISSED` 或 `NEEDS_MORE_INFO` 审查记录，不改变 Proposal、风险周期、分数、严重度或证据；不存在 `APPROVED` 或 `REJECTED` 状态，不执行动作，`NOTIFY` 仅作为建议。接受与拒绝的操作都写审计。
+`ProposalService` 根据规则命中评估创建 Proposal，并管理其人工审查生命周期。`planRuleHitProposal` 在评估事务内运行：选择带 `proposalType` 的最高优先级命中规则，按固定 `proposalCatalog` 校验类别、类型与主体目标类型，并按风险周期、主体与提案类型去重。`manageProposal` 处理 `CREATE_DRAFT`、`APPEND_VERSION`、`SUBMIT` 与 `WITHDRAW`：`ruleRefs` 由服务端从固定快照的命中规则或配置规则中选出，拒绝 Agent 传入规则引用；`APPEND_VERSION` 仅对同意图替换先前版本，不同意图创建版本 1 的新 Proposal；`SUBMIT` 写入 `submittedAt` 并按 `proposalExpiry.submittedTtl` 计算确定性 `expiresAt`；已提交 Proposal 不得原地覆盖，版本冲突以 `RISK_MONITOR_VERSION_CONFLICT` 失败。`expireDueProposals` 是确定性且幂等的扫描，用 `EXPIRE` 转换使到期的 `SUBMITTED` Proposal 过期。`recordReview` 只追加 `ACKNOWLEDGED`、`DISMISSED` 或 `NEEDS_MORE_INFO` 审查记录，不改变 Proposal、风险周期、分数、严重度或证据；`proposalVersion` 过期时以 `RISK_MONITOR_VERSION_CONFLICT` 拒绝，不存在 `APPROVED` 或 `REJECTED` 状态，不执行动作，`NOTIFY` 仅作为建议。接受与拒绝的操作都写审计。
 
 ### 配置快照与热更新
 
@@ -54,7 +54,7 @@ kind: "package-reference"
 
 ### 管理员命令
 
-`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，把 `CONFIG_RELOAD` 或 `CONFIG_ROLLBACK` 分派给 `ConfigService`、把 `CYCLE_CATCHUP` 分派给可选补跑处理器，并最终写入命令状态、结果、错误与审计引用。管理员运行时配置不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。未配置补跑处理器时，`CYCLE_CATCHUP` 作为不支持的操作被拒绝。签名校验与 ACL 执行属于 P6 管理员传输层。
+`AdminCommandService.handle` 校验 `admin_command` 信封与载荷哈希，对相同 `commandId` 与载荷返回已存结果，对冲突载荷以 `IDEMPOTENCY_CONFLICT` 拒绝，检查 `allowedCommands` 与 `authMode`，拒绝重放 nonce，原子领取命令与 nonce，把 `CONFIG_RELOAD` 或 `CONFIG_ROLLBACK` 分派给 `ConfigService`，把 `CYCLE_CATCHUP` 分派给可选补跑处理器，把 `RISK_CYCLE_CLOSE`、`RISK_CYCLE_REOPEN`、`RISK_CYCLE_OBSERVE_START` 与 `UNKNOWN_RESOLVE` 分派给可选风险生命周期处理器，把 `PROPOSAL_REVIEW_RECORD` 分派给可选提案审查处理器，并最终写入命令状态、结果、错误与审计引用。风险与提案操作会拒绝 `reason` 或 `expectedVersion` 与载荷不一致的信封，处理器缺失时作为不支持的操作失败关闭，把风险/状态失败映射为 `REJECTED` 工具错误，并把意外失败最终写为带 `INTERNAL_ERROR` 的 `UNKNOWN`。管理员运行时配置不可用时，处理器以 `AUTHORIZATION_ERROR` 失败关闭并写入 `REJECTED` 审计记录；非法信封在抛出错误前也会写入审计。未配置补跑处理器时，`CYCLE_CATCHUP` 作为不支持的操作被拒绝。签名校验与 ACL 执行属于 P6 管理员传输层。
 
 ### 巡检周期与确定性调度
 
@@ -109,7 +109,7 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/ports.ts` | 生命周期步骤常量与全部 Host 端口接口 |
 | `src/config-service.ts` | `ConfigService`：业务配置校验、不可变快照、原子重载、回滚与快照绑定 |
 | `src/config-store.ts` | `ConfigStorePort` 与内存配置、管理员命令及周期存储 |
-| `src/admin-commands.ts` | 处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的 `AdminCommandService` |
+| `src/admin-commands.ts` | 处理配置、补跑、风险生命周期与提案审查命令的 `AdminCommandService` |
 | `src/inspection-cycle-binding.ts` | 按周期窗口幂等键固定快照的 `InspectionCycleBindingService` |
 | `src/schedule-window.ts` | 按业务时区计算 every/daily/weekly/cron/rrule 窗口的 `ScheduleWindowCalculator` |
 | `src/inspection-cycle-state-machine.ts` | 应用冻结周期转换表的 `InspectionCycleStateMachine` |
@@ -182,6 +182,6 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 - SSH 采集提供带版本命令模板绑定与服务、基础设施 `ssh2` 适配器与仅测试用命令模板；C7 提供八类组件最小指标集、测试夹具指标解析器、覆盖率评估与生产映射门禁。生产端点、命令模板、解析器与字段映射依赖 TBD-002 与 G1，`TEST_FIXTURE` 测试夹具不能替代生产验收。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - HTTP 采集提供带版本 GET 模板绑定与服务、基础设施 HTTPS 适配器以及仅测试用模板与 fixture；C7 提供八类组件最小指标集、测试夹具指标解析器、覆盖率评估与生产映射门禁。生产端点、HTTP 模板、解析器与字段映射依赖 TBD-002 与 G1，`TEST_FIXTURE` 测试夹具不能替代生产验收。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
-- 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
+- 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验、ACL 执行与结果文件交付属于 P6；本包只提供配置、风险生命周期、提案审查与命令处理器。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
 - 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。迟到重算记录为带版本的审计请求；实际指标重算版本属于 R1。
