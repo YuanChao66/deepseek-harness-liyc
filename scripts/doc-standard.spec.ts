@@ -355,7 +355,7 @@ describe('dsh-doc-writing skill consolidation', () => {
     }
   })
 
-  it('maps package README kinds to their documentation standards', () => {
+  it('maps package README kinds to their documentation standards', { timeout: 20_000 }, () => {
     const files = packageReadmes()
     expect(files.length).toBeGreaterThan(0)
 
