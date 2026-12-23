@@ -70,6 +70,10 @@ kind: "package-reference"
 
 `evaluateRuleSet` 在一个窗口内基于指标结果与事件记录求值已解析规则集，返回每条规则的 `HIT`、`NO_HIT` 或 `INSUFFICIENT_DATA` 结果、规则集版本、输入指标版本与数据质量；`parseRuleEvaluationRequest` 严格拒绝 Agent 传入规则选择或结果覆盖字段（如 `score`、`severity`、`priority`）的请求。`evaluateRiskScoring` 直接使用该求值结果而不重新求值，按风险类型分组命中，并在每个风险类型内计算 `min(100, max(rule.score) + multiHitBonus * (n - 1))`，同规则去重，`multiHitBonus` 按风险类型解析（默认 10，合法范围 0–20）。`NO_HIT` 与 `INSUFFICIENT_DATA` 风险类型的 `score` 与 `severity` 为 `null`；`severity` 用配置的分段从 `score` 映射，且 `HIT` 不因低分而改变命中状态。Proposal 选择保留带非空 `proposalType` 的最高优先级命中规则，优先级相同按 `ruleId` 升序，每个风险类型只返回一个；全部命中规则保留在 `matchedRules` 中。结果记录 `ruleSetVersion`、`scoreFormulaVersion`、`configSnapshotId`、`window`、`inputMetricVersions` 与内容派生的 `evaluationVersion`，因此相同输入与版本产生一致结果，规则、阈值、公式、分段、加成或快照变化会产生新的评估版本而不覆盖历史。评分不持久化评估记录也不注册工具；`evaluate_risk_rules` 工具与评估持久化属于 R6。
 
+### Evidence 聚合与只追加版本
+
+`EvidenceService.append` 通过 `PersistenceTransactionCoordinator.commitRiskAggregate` 在单个 SQLite 事务中写入风险事件、其风险周期、状态转换、一个新的 Evidence 版本、一条追加审计记录与一条待投递通知 Outbox 行；Journal 行是逻辑提交记录。Evidence 只追加：修正会追加下一个连续版本，带 `supersedes: "<evidenceId>@<previousVersion>"` 与自己的审计引用；原地覆盖已有版本会被拒绝，完全相同的重试会重放已存行而不再写入。`prepareEvidence` 通过可注入的 `EvidenceVault` 脱敏配置的 PII 字段（`MASK` 替换为 `***`，`TOKENIZE` 把值存入 Vault 并返回 `tok_` 令牌），推导 `piiLevel`，拒绝原始日志行、原始 SQL 与脱敏后仍残留的明文 PII，在脱敏后把 `summary` 限制在 512 字符以内，按受控相对引用格式与前缀白名单校验 `contentRef`，并把 `contentHash` 解析为被引用内容的 SHA-256；哈希或实质字段变化会追加新版本而不是修改旧版本。通知投递由独立的 Outbox 行跟踪，因此投递失败或缺失都不会删除 Evidence。
+
 ### SSH 组件指标采集
 
 `SshCollectionService.collect` 只接受逻辑标识（目标 id、组件、可选固定快照 id 与已声明模板参数值），解析该工作固定的配置快照，并使用目标映射中登记的带版本命令模板。`bindSshCommand` 按类型、枚举、模式与长度校验已声明参数，拒绝 shell 元字符、路径穿越与未声明占位符，并渲染单引号 argv 词元；不安全模板在建立任何连接前被拒绝。服务每次运行通过 `CredentialAdapter` 重新解析凭证引用，用固定端点构造 `SshConnectionSpec`，取映射与模板超时和字节上限的较小值，并把传输委托给 `SshSourceClientFactory`。主机密钥不匹配任何已配置指纹时以 `HOST_KEY_MISMATCH` 失败。连接、超时、输出上限与解析失败按映射的 `failureMapping` 路由到 `TASK_ERROR` 或 `DATA_QUALITY`；`DATA_QUALITY` 的输出上限失败返回带 `BYTE_LIMIT` 的 `PARTIAL` 且不调用解析器，`DATA_QUALITY` 的解析失败或解析器缺失、版本不匹配、抛错、空结果返回带 `PARSE_FAILED` 的 `PARTIAL` 而不是空成功。成功输出按精确的 `parserId` 与 `parserVersion` 解析，并通过 `EventLifecycleService` 标准化为系统指标事件。开始、完成、失败与目标健康审计记录携带模板与解析器版本及主机密钥校验结果，但不含凭证、原始输出或主机地址。
@@ -127,6 +131,7 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/baseline.ts` | `BaselineService`、历史窗口选择、异常样本排除、活动风险冻结、版本哈希与基线审计记录 |
 | `src/rule-engine.ts` | `evaluateRuleSet`、请求解析、规则集版本与规则求值结果聚合 |
 | `src/scoring.ts` | `evaluateRiskScoring`：按风险类型聚合分值、严重度、提案选择与评估版本 |
+| `src/evidence.ts` | `EvidenceService` 与 `prepareEvidence`：只追加 Evidence 版本、基于 Vault 的 PII 脱敏、摘要上限、内容哈希、审计与 Outbox 记录 |
 | `src/collection-ports.ts` | MySQL 源客户端、连接规格、查询请求/结果与结构化源客户端错误端口 |
 | `src/mysql-collection.ts` | `planMySqlCollectionQuery` 表与列授权、模板校验、参数化 SQL 生成与复合水位游标处理 |
 | `src/collection-service.ts` | `CollectionService` 增量与对账采集、持久化后检查点、行上限、tombstone、源启停、健康状态与审计记录 |
@@ -184,4 +189,4 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
 - 规则求值与评分已由 `src/rule-engine.ts` 与 `src/scoring.ts` 实现；定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
-- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。`metric` 表同样没有 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions` 列，因此指标读回把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为 `calculationId`，并从 `computedAt` 推导 `createdAt`/`updatedAt`。指标计算覆盖事件引用与派生指标；`BaselineService` 不设专用表，直接从已持久化指标行推导简单历史均值，而规则级基线比较属于 R3，评分由 `src/scoring.ts` 实现，Evidence 聚合属于 R5，评估编排属于 R6。`BaselineService` 只实现 `HISTORICAL_MEAN`；`MOVING_AVERAGE` 与规则 DSL 基线节点仍属 R3。
+- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。`metric` 表同样没有 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions` 列，因此指标读回把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为 `calculationId`，并从 `computedAt` 推导 `createdAt`/`updatedAt`。指标计算覆盖事件引用与派生指标；`BaselineService` 不设专用表，直接从已持久化指标行推导简单历史均值，而规则级基线比较属于 R3，评分由 `src/scoring.ts` 实现，Evidence 聚合由 `src/evidence.ts` 实现，评估编排属于 R6。`BaselineService` 只实现 `HISTORICAL_MEAN`；`MOVING_AVERAGE` 与规则 DSL 基线节点仍属 R3。

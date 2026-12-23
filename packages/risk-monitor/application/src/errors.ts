@@ -130,3 +130,30 @@ export class RiskMonitorEventError extends HarnessError {
     this.eventCode = eventCode
   }
 }
+
+/** Structured failure code for Evidence append, versioning, and redaction. */
+export type RiskMonitorEvidenceErrorCode =
+  | 'RISK_MONITOR_EVIDENCE_INVALID'
+  | 'RISK_MONITOR_EVIDENCE_OVERWRITE'
+  | 'RISK_MONITOR_EVIDENCE_PII'
+  | 'RISK_MONITOR_EVIDENCE_RAW_CONTENT'
+  | 'RISK_MONITOR_EVIDENCE_CONTENT_REF'
+  | 'RISK_MONITOR_EVIDENCE_VERSION'
+  | 'RISK_MONITOR_EVIDENCE_HASH'
+
+/** Evidence failed validation, append-only, redaction, or content-hash checks. */
+export class RiskMonitorEvidenceError extends HarnessError {
+  /** Structured evidence failure code. */
+  readonly evidenceCode: RiskMonitorEvidenceErrorCode
+
+  /**
+   * Create an evidence error.
+   * @param message - human-readable message.
+   * @param evidenceCode - structured failure code.
+   * @param options - optional error options.
+   */
+  constructor(message: string, evidenceCode: RiskMonitorEvidenceErrorCode, options?: ErrorOptions) {
+    super(message, evidenceCode, options)
+    this.evidenceCode = evidenceCode
+  }
+}

@@ -100,6 +100,8 @@ export interface RiskAggregateCommit {
   readonly attackEventLinks?: readonly AttackEventLink[]
   /** Outbox rows enqueued by this commit. */
   readonly outbox?: readonly Outbox[]
+  /** Domain audit records written by this commit, in addition to the Journal audit record. */
+  readonly auditRecords?: readonly AuditRecord[]
   /** Journal actor and timestamp metadata. */
   readonly journal: RiskAggregateJournalInput
 }
@@ -537,6 +539,7 @@ export class PersistenceTransactionCoordinator {
       for (const attackEvent of input.attackEvents ?? []) tx.putAttackEvent(attackEvent)
       for (const link of input.attackEventLinks ?? []) tx.insertAttackEventLink(link)
       for (const outbox of input.outbox ?? []) tx.insertOutbox(outbox)
+      for (const auditRecord of input.auditRecords ?? []) tx.insertAuditRecord(auditRecord)
       const beforeVersion = existing.length
       const afterVersion = beforeVersion + 1
       const journal: RiskAggregateJournalRecord = {
@@ -624,7 +627,7 @@ function validateRiskAggregate(input: RiskAggregateCommit): void {
  * @param input - risk aggregate.
  * @returns lowercase hex digest.
  */
-function hashRiskAggregate(input: RiskAggregateCommit): string {
+export function hashRiskAggregate(input: RiskAggregateCommit): string {
   const payload = {
     riskEvent: input.riskEvent,
     riskCycle: input.riskCycle,
@@ -633,6 +636,7 @@ function hashRiskAggregate(input: RiskAggregateCommit): string {
     attackEvents: input.attackEvents ?? [],
     attackEventLinks: input.attackEventLinks ?? [],
     outbox: input.outbox ?? [],
+    ...((input.auditRecords?.length ?? 0) > 0 ? { auditRecords: input.auditRecords } : {}),
   }
   return createHash('sha256').update(canonicalizeJson(payload), 'utf8').digest('hex')
 }
