@@ -17,6 +17,7 @@ import {
   type Outbox,
   type RiskCycle,
   type RiskEvent,
+  type RiskEventHistory,
   type RiskMonitorEvent,
   type Task,
   type TaskStatus,
@@ -25,6 +26,12 @@ import type { StoragePort } from './ports.ts'
 
 /** Reserved audit action used to store logical Journal commit records. */
 export const RISK_AGGREGATE_JOURNAL_ACTION = 'journal.risk_aggregate.commit'
+
+/** Reserved audit action used to record idempotent risk evaluation commits. */
+export const RISK_EVALUATION_COMMIT_ACTION = 'risk.evaluation.commit'
+
+/** Risk-cycle statuses that count as an active cycle for a risk event. */
+export const ACTIVE_RISK_CYCLE_STATUSES: readonly RiskCycle['status'][] = ['PENDING', 'NORMAL', 'TRIGGERED', 'ONGOING', 'UNKNOWN']
 
 /** One recorded risk-cycle status transition. */
 export interface RiskCycleTransitionRecord {
@@ -92,6 +99,8 @@ export interface RiskAggregateCommit {
   readonly transitions?: readonly RiskCycleTransitionRecord[]
   /** Evidence rows appended by this commit. */
   readonly evidence?: readonly Evidence[]
+  /** Risk-event history rows appended by this commit. */
+  readonly history?: readonly RiskEventHistory[]
   /** Attack events upserted by this commit. */
   readonly attackEvents?: readonly AttackEvent[]
   /** Attack-event links written by this commit. */
@@ -100,6 +109,10 @@ export interface RiskAggregateCommit {
   readonly outbox?: readonly Outbox[]
   /** Journal actor and timestamp metadata. */
   readonly journal: RiskAggregateJournalInput
+  /** Optional evaluation key that makes the commit idempotent. */
+  readonly idempotencyKey?: string
+  /** Optional expected aggregate journal version for optimistic concurrency. */
+  readonly expectedVersion?: number
 }
 
 /** Result of committing a risk aggregate. */
@@ -134,6 +147,14 @@ export interface PersistenceWriteTransaction {
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void
   /** Append an evidence version. */
   insertEvidence(evidence: Evidence): void
+  /** Append a risk-event history record. */
+  insertRiskEventHistory(history: RiskEventHistory): void
+  /** List risk cycles belonging to a risk event in creation order. */
+  listRiskCycles(riskEventId: string): RiskCycle[]
+  /** List history records for a risk event in occurrence order. */
+  listRiskEventHistory(riskEventId: string): RiskEventHistory[]
+  /** Find a risk event by its unique subject and risk-type scope. */
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null
   /** Read an attack event inside the transaction. */
   getAttackEvent(attackEventId: string): AttackEvent | null
   /** Insert or update an attack event. */
@@ -190,6 +211,12 @@ export interface PersistenceSnapshotReader {
   getRiskCycle(riskCycleId: string): RiskCycle | null
   /** Read evidence rows for a risk event, optionally narrowed to a cycle. */
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[]
+  /** List risk cycles for a risk event in creation order. */
+  listRiskCycles(riskEventId: string): RiskCycle[]
+  /** List history records for a risk event in occurrence order. */
+  listRiskEventHistory(riskEventId: string): RiskEventHistory[]
+  /** Find a risk event by its unique subject and risk-type scope. */
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null
   /** Read a task from the snapshot. */
   getTask(taskId: string): Task | null
   /** Read an outbox row from the snapshot. */
@@ -359,6 +386,12 @@ export interface PersistencePort extends StoragePort {
   listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]>
   /** List transitions for a risk cycle in occurrence order. */
   listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]>
+  /** List risk cycles for a risk event in creation order. */
+  listRiskCycles(riskEventId: string): Promise<RiskCycle[]>
+  /** List history records for a risk event in occurrence order. */
+  listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]>
+  /** Find a risk event by its unique subject and risk-type scope. */
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null>
   /** Read a task. */
   getTask(taskId: string): Promise<Task | null>
   /** Insert or update a task. */
@@ -438,26 +471,61 @@ export class PersistenceTransactionCoordinator {
   }
 
   /**
+   * Run one write transaction on the underlying persistence port so several
+   * risk aggregates and audit records commit atomically.
+   * @param action - transactional work receiving the write transaction.
+   * @returns the action result.
+   */
+  async runWriteTransaction<T>(action: (tx: PersistenceWriteTransaction) => T | Promise<T>): Promise<T> {
+    return this.persistence.runWriteTransaction(action)
+  }
+
+  /**
    * Commit one risk aggregate atomically with its Journal logical record.
    * An identical previously committed aggregate is returned as a replay without
    * writing duplicate facts.
    * @param input - risk aggregate and Journal metadata.
    * @returns Journal record and replay flag.
    */
-  async commitRiskAggregate(input: RiskAggregateCommit): Promise<RiskAggregateCommitResult> {
+  async commitRiskAggregate(
+    input: RiskAggregateCommit,
+    existingTransaction?: PersistenceWriteTransaction,
+  ): Promise<RiskAggregateCommitResult> {
     validateRiskAggregate(input)
     const hash = hashRiskAggregate(input)
     const aggregateId = input.riskEvent.riskEventId
-    return this.persistence.runWriteTransaction((tx) => {
+    const execute = (tx: PersistenceWriteTransaction): RiskAggregateCommitResult => {
       const existing = tx.listJournalRecords(aggregateId)
+      if (input.expectedVersion !== undefined && existing.length !== input.expectedVersion) {
+        throw new HarnessError(
+          `Risk aggregate version conflict for ${aggregateId}: expected ${input.expectedVersion}, actual ${existing.length}`,
+          'RISK_MONITOR_VERSION_CONFLICT',
+        )
+      }
+      if (input.idempotencyKey !== undefined) {
+        const marker = tx.listAuditRecords(RISK_EVALUATION_COMMIT_ACTION).find(record => record.paramsHash === input.idempotencyKey && markerText(record, 'riskEventId') === aggregateId)
+        if (marker !== undefined) {
+          const journalId = markerText(marker, 'journalId')
+          const journal = journalId === null ? undefined : existing.find(record => record.journalId === journalId)
+          if (journal !== undefined) return { journal, replayed: true }
+        }
+      }
       const replay = existing.find(record => record.hash === hash)
       if (replay !== undefined) {
         return { journal: replay, replayed: true }
+      }
+      if (ACTIVE_RISK_CYCLE_STATUSES.includes(input.riskCycle.status)) {
+        const others = tx.listRiskCycles(aggregateId).filter(cycle =>
+          cycle.riskCycleId !== input.riskCycle.riskCycleId && ACTIVE_RISK_CYCLE_STATUSES.includes(cycle.status))
+        if (others.length > 0) {
+          throw new HarnessError(`Risk event ${aggregateId} already has an active risk cycle: ${others[0]?.riskCycleId ?? 'unknown'}`, 'RISK_MONITOR_ACTIVE_CYCLE_EXISTS')
+        }
       }
       tx.putRiskEvent(input.riskEvent)
       tx.putRiskCycle(input.riskCycle)
       for (const transition of input.transitions ?? []) tx.insertRiskCycleTransition(transition)
       for (const evidence of input.evidence ?? []) tx.insertEvidence(evidence)
+      for (const history of input.history ?? []) tx.insertRiskEventHistory(history)
       for (const attackEvent of input.attackEvents ?? []) tx.putAttackEvent(attackEvent)
       for (const link of input.attackEventLinks ?? []) tx.insertAttackEventLink(link)
       for (const outbox of input.outbox ?? []) tx.insertOutbox(outbox)
@@ -475,8 +543,10 @@ export class PersistenceTransactionCoordinator {
         actor: input.journal.actor,
       }
       tx.insertAuditRecord(buildJournalAuditRecord(journal, input))
+      if (input.idempotencyKey !== undefined) tx.insertAuditRecord(buildEvaluationMarker(journal, input))
       return { journal, replayed: false }
-    })
+    }
+    return existingTransaction === undefined ? this.persistence.runWriteTransaction(execute) : execute(existingTransaction)
   }
 
   /**
@@ -531,6 +601,11 @@ function validateRiskAggregate(input: RiskAggregateCommit): void {
       throw new HarnessError('Evidence does not belong to the committed risk aggregate', 'RISK_MONITOR_AGGREGATE_INVALID')
     }
   }
+  for (const history of input.history ?? []) {
+    if (history.riskEventId !== eventId || history.riskCycleId !== input.riskCycle.riskCycleId) {
+      throw new HarnessError('Risk-event history does not belong to the committed risk aggregate', 'RISK_MONITOR_AGGREGATE_INVALID')
+    }
+  }
   for (const link of input.attackEventLinks ?? []) {
     if (link.riskEventId !== eventId) {
       throw new HarnessError('Attack-event link does not belong to the committed risk event', 'RISK_MONITOR_AGGREGATE_INVALID')
@@ -554,6 +629,7 @@ function hashRiskAggregate(input: RiskAggregateCommit): string {
     riskCycle: input.riskCycle,
     transitions: input.transitions ?? [],
     evidence: input.evidence ?? [],
+    history: input.history ?? [],
     attackEvents: input.attackEvents ?? [],
     attackEventLinks: input.attackEventLinks ?? [],
     outbox: input.outbox ?? [],
@@ -589,6 +665,7 @@ function buildJournalAuditRecord(journal: RiskAggregateJournalRecord, input: Ris
         riskCycleId: input.riskCycle.riskCycleId,
         transitionIds: (input.transitions ?? []).map(item => item.transitionId),
         evidenceIds: (input.evidence ?? []).map(item => `${item.evidenceId}@${item.version}`),
+        historyIds: (input.history ?? []).map(item => item.historyId),
         attackEventIds: (input.attackEvents ?? []).map(item => item.attackEventId),
         attackEventLinkIds: (input.attackEventLinks ?? []).map(item => item.linkId),
         outboxIds: (input.outbox ?? []).map(item => item.outboxId),
@@ -597,6 +674,50 @@ function buildJournalAuditRecord(journal: RiskAggregateJournalRecord, input: Ris
     at: journal.at,
     traceId: journal.journalId,
     requestId: journal.journalId,
+    configSnapshotId: input.riskEvent.configSnapshotId ?? null,
+  }
+}
+
+/** Read a string field from an audit record's after-state. */
+function markerText(record: AuditRecord, key: string): string | null {
+  const state = record.afterState
+  if (state === null || typeof state !== 'object') return null
+  const value = state[key]
+  return typeof value === 'string' ? value : null
+}
+
+/**
+ * Build the audit record that marks an idempotent risk evaluation commit.
+ * @param journal - journal record written by the commit.
+ * @param input - committed risk aggregate.
+ * @returns audit record to insert in the same transaction.
+ */
+function buildEvaluationMarker(journal: RiskAggregateJournalRecord, input: RiskAggregateCommit): AuditRecord {
+  const auditId = `${journal.journalId}:evaluation`
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: journal.at,
+    updatedAt: journal.at,
+    piiLevel: 'NONE',
+    auditRef: auditId,
+    auditId,
+    actorType: 'SYSTEM',
+    actorId: journal.actor,
+    action: RISK_EVALUATION_COMMIT_ACTION,
+    objectRefs: [{ type: 'risk_event', id: journal.aggregateId, version: journal.afterVersion }],
+    paramsHash: input.idempotencyKey ?? journal.hash,
+    resultStatus: 'SUCCESS',
+    beforeState: null,
+    afterState: {
+      evaluationKey: input.idempotencyKey ?? journal.hash,
+      journalId: journal.journalId,
+      riskEventId: input.riskEvent.riskEventId,
+      riskCycleId: input.riskCycle.riskCycleId,
+      status: input.riskCycle.status,
+    },
+    at: journal.at,
+    traceId: auditId,
+    requestId: auditId,
     configSnapshotId: input.riskEvent.configSnapshotId ?? null,
   }
 }

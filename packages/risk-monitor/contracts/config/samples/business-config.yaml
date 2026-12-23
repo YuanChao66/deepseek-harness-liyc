@@ -437,6 +437,9 @@ scoring:
       severity: HIGH
     - minScore: 80
       severity: CRITICAL
+risk:
+  requiredNoHitWindows: 2
+  dataQualityRequired: NORMAL
 proposalCatalog:
   - category: GENERAL
     proposalTypes:

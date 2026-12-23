@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
-import { SCHEMA_V1_TABLES } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { ALL_SCHEMA_TABLES } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { SqlitePersistenceAdapter } from './persistence.ts'
 
 /** Options for a recovery drill. */
@@ -89,7 +89,7 @@ export async function runRecoveryDrill(options: RecoveryDrillOptions): Promise<R
         if (typeof record.integrity_check === 'string') integrityCheck = record.integrity_check
       }
       foreignKeyViolations = db.prepare('PRAGMA foreign_key_check').all().length
-      for (const table of SCHEMA_V1_TABLES) {
+      for (const table of ALL_SCHEMA_TABLES) {
         const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()
         if (row !== undefined) {
           const record: Record<string, unknown> = Object.fromEntries(Object.entries(row))

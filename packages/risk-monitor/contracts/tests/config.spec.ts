@@ -475,6 +475,27 @@ describe('business config', () => {
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', extra: true } }).success).toBe(false)
   })
 
+  it('defaults the risk recovery policy and rejects invalid values', () => {
+    const { risk: _risk, ...withoutRisk } = businessConfig
+    const defaults = businessConfigSchema.parse(withoutRisk)
+    expect(defaults.risk).toEqual({ requiredNoHitWindows: 2, dataQualityRequired: 'NORMAL' })
+    const explicit = businessConfigSchema.parse({
+      ...businessConfig,
+      risk: { requiredNoHitWindows: 3, dataQualityRequired: 'NORMAL' },
+    })
+    expect(explicit.risk).toEqual({ requiredNoHitWindows: 3, dataQualityRequired: 'NORMAL' })
+    for (const bad of [
+      { requiredNoHitWindows: 0 },
+      { requiredNoHitWindows: -1 },
+      { requiredNoHitWindows: 1.5 },
+      { requiredNoHitWindows: '2' },
+      { dataQualityRequired: 'STALE' },
+      { dataQualityRequired: 'NORMAL', extra: true },
+    ]) {
+      expect(businessConfigSchema.safeParse({ ...businessConfig, risk: bad }).success).toBe(false)
+    }
+  })
+
   it('rejects non-POSIX credential reference values', () => {
     const invalidRefs = [
       'plaintext-secret-value',

@@ -220,6 +220,10 @@ export function makeTestBusinessConfig(): BusinessConfig {
         { minScore: 80, severity: 'CRITICAL' },
       ],
     },
+    risk: {
+      requiredNoHitWindows: 2,
+      dataQualityRequired: 'NORMAL',
+    },
     proposalCatalog: [{ category: 'GENERAL', proposalTypes: ['ESCALATE', 'NOTIFY', 'SUPPRESS'] }],
     concurrency: { global: 8, collection: 3, evaluation: 2, notification: 1, report: 1 },
     notification: {

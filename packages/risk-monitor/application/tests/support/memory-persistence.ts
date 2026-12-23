@@ -1,0 +1,251 @@
+/**
+ * In-memory PersistencePort for application-layer risk lifecycle tests.
+ */
+import {
+  RISK_AGGREGATE_JOURNAL_ACTION,
+  type PersistencePort,
+  type PersistenceSnapshotReader,
+  type PersistenceWriteTransaction,
+  type RecoverySummary,
+  type RiskAggregateJournalRecord,
+  type RiskCycleTransitionRecord,
+  type TaskLeaseClaimRequest,
+  type TaskLeaseClaimResult,
+  type TaskLeaseHeartbeatRequest,
+  type TaskLeaseHeartbeatResult,
+  type TaskCancelRequest,
+  type TaskCancellationCheckpoint,
+  type InboxReceiveInput,
+  type InboxReceiveResult,
+  type OutboxClaimResult,
+  type OutboxFailureOptions,
+  type ExportOptions,
+  type ExportDocument,
+} from '@deepseek-ai/dsh-risk-monitor-application'
+import type {
+  AuditRecord,
+  Evidence,
+  RiskCycle,
+  RiskEvent,
+  RiskEventHistory,
+} from '@deepseek-ai/dsh-risk-monitor-contracts'
+
+interface State {
+  events: Map<string, RiskEvent>
+  cycles: Map<string, RiskCycle>
+  transitions: RiskCycleTransitionRecord[]
+  evidence: Evidence[]
+  history: RiskEventHistory[]
+  audits: AuditRecord[]
+  journals: RiskAggregateJournalRecord[]
+}
+
+function emptyState(): State {
+  return {
+    events: new Map(),
+    cycles: new Map(),
+    transitions: [],
+    evidence: [],
+    history: [],
+    audits: [],
+    journals: [],
+  }
+}
+
+function isJournalRecord(value: unknown): value is RiskAggregateJournalRecord {
+  return typeof value === 'object' && value !== null && 'journalId' in value && 'aggregateId' in value && 'hash' in value
+}
+
+function notUsed(): never {
+  throw new Error('operation is not used in risk lifecycle tests')
+}
+
+function findEventByScope(state: State, subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null {
+  for (const event of state.events.values()) {
+    if (event.subjectType === subjectType && event.subjectId === subjectId && event.riskType === riskType) return event
+  }
+  return null
+}
+
+function listEvidenceFor(state: State, riskEventId: string, riskCycleId?: string): Evidence[] {
+  return state.evidence.filter(item => item.riskEventId === riskEventId
+    && (riskCycleId === undefined || item.riskCycleId === riskCycleId))
+}
+
+function listCyclesFor(state: State, riskEventId: string): RiskCycle[] {
+  return [...state.cycles.values()].filter(cycle => cycle.riskEventId === riskEventId)
+}
+
+function listHistoryFor(state: State, riskEventId: string): RiskEventHistory[] {
+  return state.history.filter(record => record.riskEventId === riskEventId)
+}
+
+function listAuditsFor(state: State, action?: string): AuditRecord[] {
+  return action === undefined ? [...state.audits] : state.audits.filter(record => record.action === action)
+}
+
+/** Transaction and snapshot view over the in-memory state. */
+class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnapshotReader {
+  constructor(private readonly state: State) {}
+
+  getRiskEvent(riskEventId: string): RiskEvent | null {
+    return this.state.events.get(riskEventId) ?? null
+  }
+  putRiskEvent(riskEvent: RiskEvent): void {
+    this.state.events.set(riskEvent.riskEventId, riskEvent)
+  }
+  getRiskCycle(riskCycleId: string): RiskCycle | null {
+    return this.state.cycles.get(riskCycleId) ?? null
+  }
+  putRiskCycle(riskCycle: RiskCycle): void {
+    this.state.cycles.set(riskCycle.riskCycleId, riskCycle)
+  }
+  insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void {
+    this.state.transitions.push(transition)
+  }
+  insertEvidence(evidence: Evidence): void {
+    const index = this.state.evidence.findIndex(item => item.evidenceId === evidence.evidenceId && item.version === evidence.version)
+    if (index >= 0) this.state.evidence[index] = evidence
+    else this.state.evidence.push(evidence)
+  }
+  insertRiskEventHistory(history: RiskEventHistory): void {
+    this.state.history.push(history)
+  }
+  listRiskCycles(riskEventId: string): RiskCycle[] {
+    return listCyclesFor(this.state, riskEventId)
+  }
+  listRiskEventHistory(riskEventId: string): RiskEventHistory[] {
+    return listHistoryFor(this.state, riskEventId)
+  }
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null {
+    return findEventByScope(this.state, subjectType, subjectId, riskType)
+  }
+  listEvidence(riskEventId: string, riskCycleId?: string): Evidence[] {
+    return listEvidenceFor(this.state, riskEventId, riskCycleId)
+  }
+  insertAuditRecord(record: AuditRecord): void {
+    this.state.audits.push(record)
+    if (record.action === RISK_AGGREGATE_JOURNAL_ACTION) {
+      const state = record.afterState
+      if (state !== null && state !== undefined && isJournalRecord(state.journal)) {
+        this.state.journals.push(state.journal)
+      }
+    }
+  }
+  listAuditRecords(action?: string): AuditRecord[] {
+    return listAuditsFor(this.state, action)
+  }
+  listJournalRecords(aggregateId?: string): RiskAggregateJournalRecord[] {
+    return aggregateId === undefined ? [...this.state.journals] : this.state.journals.filter(record => record.aggregateId === aggregateId)
+  }
+
+  getAttackEvent(): never { return notUsed() }
+  putAttackEvent(): never { return notUsed() }
+  insertAttackEventLink(): never { return notUsed() }
+  insertOutbox(): never { return notUsed() }
+  getTask(): never { return notUsed() }
+  putTask(): never { return notUsed() }
+  getTaskByIdempotencyKeyHash(): never { return notUsed() }
+  listTasksByStatus(): never { return notUsed() }
+  getTaskLease(): never { return notUsed() }
+  putTaskLease(): never { return notUsed() }
+  deleteTaskLease(): never { return notUsed() }
+  getInspectionCycle(): never { return notUsed() }
+  putInspectionCycle(): never { return notUsed() }
+  getEvent(): never { return notUsed() }
+  getEventByIdempotencyKeyHash(): never { return notUsed() }
+  listEventsBySource(): never { return notUsed() }
+  putEvent(): never { return notUsed() }
+  getEventLifecycle(): never { return notUsed() }
+  listEventLifecycles(): never { return notUsed() }
+  putEventLifecycle(): never { return notUsed() }
+  getOutbox(): never { return notUsed() }
+  getInbox(): never { return notUsed() }
+}
+
+/** Minimal in-memory persistence adapter covering risk aggregates, history, evidence, and audits. */
+export class MemoryRiskPersistence implements PersistencePort {
+  readonly lastBackupPath: string | null = null
+  state: State = emptyState()
+
+  async openAndMigrate(): Promise<void> {}
+  async restore(): Promise<RecoverySummary> {
+    return { pendingTaskIds: [], pendingOutboxIds: [], pendingInboxIds: [], pendingCycleIds: [], expiredLeaseTaskIds: [] }
+  }
+  async rebuildIndexes(): Promise<void> {}
+  async coordinateRecovery(_summary: RecoverySummary): Promise<void> {}
+  async flushOutbox(): Promise<void> {}
+  async close(): Promise<void> {}
+
+  async runWriteTransaction<T>(action: (tx: PersistenceWriteTransaction) => T | Promise<T>): Promise<T> {
+    const snapshot = structuredClone(this.state)
+    try {
+      return await action(new MemoryTransaction(this.state))
+    } catch (error) {
+      this.state = snapshot
+      throw error
+    }
+  }
+
+  async runReadSnapshot<T>(action: (reader: PersistenceSnapshotReader) => T | Promise<T>): Promise<T> {
+    return action(new MemoryTransaction(this.state))
+  }
+
+  async getRiskEvent(riskEventId: string): Promise<RiskEvent | null> {
+    return this.state.events.get(riskEventId) ?? null
+  }
+  async getRiskCycle(riskCycleId: string): Promise<RiskCycle | null> {
+    return this.state.cycles.get(riskCycleId) ?? null
+  }
+  async listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
+    return listEvidenceFor(this.state, riskEventId, riskCycleId)
+  }
+  async listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]> {
+    return this.state.transitions.filter(item => item.riskCycleId === riskCycleId)
+  }
+  async listRiskCycles(riskEventId: string): Promise<RiskCycle[]> {
+    return listCyclesFor(this.state, riskEventId)
+  }
+  async listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]> {
+    return listHistoryFor(this.state, riskEventId)
+  }
+  async findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null> {
+    return findEventByScope(this.state, subjectType, subjectId, riskType)
+  }
+  async listAuditRecords(action?: string): Promise<AuditRecord[]> {
+    return listAuditsFor(this.state, action)
+  }
+  async replayJournal(): Promise<RiskAggregateJournalRecord[]> {
+    return [...this.state.journals]
+  }
+  async exportData(_options?: ExportOptions): Promise<ExportDocument> {
+    return notUsed()
+  }
+  async getTask(): Promise<never> { return notUsed() }
+  async putTask(): Promise<never> { return notUsed() }
+  async getInspectionCycle(): Promise<never> { return notUsed() }
+  async putInspectionCycle(): Promise<never> { return notUsed() }
+  async getOutbox(): Promise<never> { return notUsed() }
+  async listOutbox(): Promise<never> { return notUsed() }
+  async enqueueOutbox(): Promise<never> { return notUsed() }
+  async getInbox(): Promise<never> { return notUsed() }
+  async receiveInbox(_input: InboxReceiveInput): Promise<InboxReceiveResult> { return notUsed() }
+  async markInboxProcessed(): Promise<never> { return notUsed() }
+  async markInboxFailed(): Promise<never> { return notUsed() }
+  async getEvent(): Promise<never> { return notUsed() }
+  async getEventByIdempotencyKeyHash(): Promise<never> { return notUsed() }
+  async listEventsBySource(): Promise<never> { return notUsed() }
+  async putEvent(): Promise<never> { return notUsed() }
+  async listEventLifecycles(): Promise<never> { return notUsed() }
+  async claimTaskLease(_request: TaskLeaseClaimRequest): Promise<TaskLeaseClaimResult> { return notUsed() }
+  async heartbeatTaskLease(_request: TaskLeaseHeartbeatRequest): Promise<TaskLeaseHeartbeatResult> { return notUsed() }
+  async expireTaskLeases(): Promise<never> { return notUsed() }
+  async releaseTaskLease(): Promise<never> { return notUsed() }
+  async requestTaskCancel(_request: TaskCancelRequest): Promise<never> { return notUsed() }
+  async checkpointTaskCancellation(_request: TaskCancellationCheckpoint): Promise<never> { return notUsed() }
+  async claimOutbox(): Promise<OutboxClaimResult> { return notUsed() }
+  async markOutboxSent(): Promise<never> { return notUsed() }
+  async markOutboxFailed(_options?: OutboxFailureOptions): Promise<never> { return notUsed() }
+  async markOutboxUnknown(): Promise<never> { return notUsed() }
+  async retryOutbox(): Promise<never> { return notUsed() }
+}

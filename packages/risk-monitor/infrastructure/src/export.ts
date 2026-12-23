@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error'
 import type { ExportDocument, ExportFormat, ExportOptions } from '@deepseek-ai/dsh-risk-monitor-application'
-import { SCHEMA_V1_TABLES, canonicalizeJson } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { ALL_SCHEMA_TABLES, canonicalizeJson } from '@deepseek-ai/dsh-risk-monitor-contracts'
 
 /**
  * Normalize a SQLite row value into a JSON-safe value.
@@ -63,7 +63,7 @@ export function exportRiskMonitorDatabase(sqlitePath: string, options: ExportOpt
       if (typeof version === 'number') schemaVersion = version
     }
     const tables: Record<string, Record<string, unknown>[]> = {}
-    for (const table of SCHEMA_V1_TABLES) {
+    for (const table of ALL_SCHEMA_TABLES) {
       const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
       if (exists === undefined) continue
       const rows = db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()

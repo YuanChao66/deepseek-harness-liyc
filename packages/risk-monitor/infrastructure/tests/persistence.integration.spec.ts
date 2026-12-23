@@ -319,7 +319,7 @@ describe('risk-monitor P2 persistence integration', () => {
     const targetPath = join(dir, 'drill', 'restored.sqlite')
     const drill = await runRecoveryDrill({ backupPath, targetPath, now: () => T1 })
     expect(drill.ok).toBe(true)
-    expect(drill.schemaVersion).toBe(1)
+    expect(drill.schemaVersion).toBe(2)
     expect(drill.integrityCheck).toBe('ok')
     expect(drill.foreignKeyViolations).toBe(0)
     expect(drill.tableCounts.risk_event).toBe(1)
@@ -336,7 +336,7 @@ describe('risk-monitor P2 persistence integration', () => {
     await adapter.openAndMigrate()
     await new PersistenceTransactionCoordinator(adapter).commitRiskAggregate(makeCommit())
     const json = await adapter.exportData({ format: 'json', generatedAt: T0 })
-    expect(json).toMatchObject({ schemaVersion: 1, generatedAt: T0, format: 'json' })
+    expect(json).toMatchObject({ schemaVersion: 2, generatedAt: T0, format: 'json' })
     expect(json.hash).toMatch(/^[0-9a-f]{64}$/u)
     const parsed = JSON.parse(json.content) as {
       schemaVersion: number
@@ -344,7 +344,7 @@ describe('risk-monitor P2 persistence integration', () => {
       hash: string
       tables: Record<string, Array<Record<string, unknown>>>
     }
-    expect(parsed.schemaVersion).toBe(1)
+    expect(parsed.schemaVersion).toBe(2)
     expect(parsed.generatedAt).toBe(T0)
     expect(parsed.hash).toBe(json.hash)
     expect(parsed.tables.risk_event).toHaveLength(1)
@@ -355,11 +355,12 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(parsed.tables.attack_event_link).toHaveLength(1)
     expect(parsed.tables.outbox).toHaveLength(1)
     expect(parsed.tables.audit_log).toHaveLength(1)
+    expect(parsed.tables.risk_event_history).toHaveLength(0)
     const jsonl = await adapter.exportData({ format: 'jsonl', generatedAt: T0 })
     expect(jsonl.hash).toBe(json.hash)
     expect(jsonl.content.endsWith('\n')).toBe(true)
     const rows = jsonl.content.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
-    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 1, generatedAt: T0, hash: json.hash })
+    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 2, generatedAt: T0, hash: json.hash })
     const dataRows = rows.slice(1)
     expect(dataRows.some(row => row.type === 'row' && row.table === 'risk_event')).toBe(true)
     expect(dataRows.filter(row => row.type === 'row' && row.table === 'risk_event')).toHaveLength(1)

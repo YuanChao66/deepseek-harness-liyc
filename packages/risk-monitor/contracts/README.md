@@ -32,7 +32,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 ### Events
 
-`events.ts` defines the five event payload DTOs and the `Event` union. The domain objects (`Task`, `InspectionCycle`, `RiskEvent`, `RiskCycle`, `AttackEvent`, `AttackEventLink`, `Evidence`, `Proposal`, `ProposalReviewRecord`, `Report`, `ReportNarrative`, `Notification`, `Delivery`, `DeliveryAttempt`, `Outbox`, `Inbox`, `AdminCommand`, `AuditRecord`, `AdminNonce`, `ConfigSnapshot`, and the supporting metric, rule, and evaluation objects) live in `@deepseek-ai/dsh-risk-monitor-domain` and are re-exported by this package.
+`events.ts` defines the five event payload DTOs and the `Event` union. The domain objects (`Task`, `InspectionCycle`, `RiskEvent`, `RiskCycle`, `RiskEventHistory`, `AttackEvent`, `AttackEventLink`, `Evidence`, `Proposal`, `ProposalReviewRecord`, `Report`, `ReportNarrative`, `Notification`, `Delivery`, `DeliveryAttempt`, `Outbox`, `Inbox`, `AdminCommand`, `AuditRecord`, `AdminNonce`, `ConfigSnapshot`, and the supporting metric, rule, and evaluation objects) live in `@deepseek-ai/dsh-risk-monitor-domain` and are re-exported by this package.
 
 ### Idempotency
 
@@ -48,11 +48,11 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 `logSources[]` registers application log sources. A `MYSQL_LOG_TABLE` source requires an `APPLICATION_LOG` mapping, a matching `sourceSchema`, and a query template over the same source; an `SSH_FILE` source requires a registered read-only `commandTemplateId` that declares a `keyword` parameter and a configured SSH endpoint, and must not carry a collection mapping. Validation rejects duplicate log source ids across `sources` and `logSources`, columns outside `fieldWhitelist`, empty `errorClassMapping` rules, and per-source `queryLimits` that exceed the global `queries.limits` caps for range, limit, bytes, or timeout. `collectApplicationLogsInputSchema` accepts a logical source id, an optional explicit range, and `WINDOW` or `BACKFILL` mode; `queryApplicationLogsInputSchema` accepts only the logical source id and filters, defaults to the last hour, rejects ranges over 24 hours, defaults `limit` to 100 with a maximum of 500, and accepts a `keyword` of at most 256 characters that rejects only line breaks and control characters.
 
-`businessConfigSchema` requires a `concurrency` block with positive integer `global`, `collection`, `evaluation`, `notification`, and `report` budgets; the sample YAML and configuration fixture use 8/3/2/1/1.
+`businessConfigSchema` requires a `concurrency` block with positive integer `global`, `collection`, `evaluation`, `notification`, and `report` budgets; the sample YAML and configuration fixture use 8/3/2/1/1. The optional `risk` block sets recovery `requiredNoHitWindows` (positive integer, default 2) and `dataQualityRequired` (literal `NORMAL`, default `NORMAL`); an omitted block parses with those defaults.
 
 ### Persistence
 
-`sqlite.ts` exposes `SQLITE_SCHEMA_VERSION`, `SCHEMA_V1_TABLES`, `SCHEMA_V1_DDL`, `MIGRATIONS`, `getPendingMigrations`, and `findMissingSchemaV1Tables`. `schema/v1.sql` is the same DDL as a standalone file.
+`sqlite.ts` exposes `SQLITE_SCHEMA_VERSION` (2), `SCHEMA_V1_TABLES`, `SCHEMA_V2_TABLES`, `ALL_SCHEMA_TABLES`, `SCHEMA_V1_DDL`, `SCHEMA_V2_DDL`, `MIGRATIONS`, `getPendingMigrations`, `findMissingSchemaV1Tables`, and `findMissingSchemaTables`. v2 adds `risk_event_history` and its event index; `schema/v1.sql` is the same v1 DDL as a standalone file.
 
 ### Fixtures and samples
 

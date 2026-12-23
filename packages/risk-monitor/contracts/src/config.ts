@@ -252,6 +252,14 @@ export const scoringConfigSchema = z.strictObject({
 /** Scoring config. */
 export type ScoringConfig = z.infer<typeof scoringConfigSchema>
 
+/** Risk recovery config: consecutive clean windows and required data quality. */
+export const riskConfigSchema = z.strictObject({
+  requiredNoHitWindows: z.number().int().positive().default(2),
+  dataQualityRequired: z.literal('NORMAL').default('NORMAL'),
+})
+/** Risk recovery config. */
+export type RiskConfig = z.infer<typeof riskConfigSchema>
+
 /** Proposal catalog entry: closed category and its allowed proposal types. */
 export const proposalCatalogEntrySchema = z.strictObject({
   category: z.enum(PROPOSAL_CATEGORIES),
@@ -592,6 +600,7 @@ export const businessConfigSchema = z.strictObject({
   metricProfiles: z.array(metricProfileConfigSchema).min(1),
   ruleProfiles: z.array(ruleProfileConfigSchema).min(1),
   scoring: scoringConfigSchema,
+  risk: riskConfigSchema.prefault({}),
   proposalCatalog: z.array(proposalCatalogEntrySchema).min(1),
   notification: notificationConfigSchema,
   retention: retentionConfigSchema,

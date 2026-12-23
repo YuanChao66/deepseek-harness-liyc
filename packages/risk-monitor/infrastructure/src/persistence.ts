@@ -40,7 +40,6 @@ import {
   CONTRACT_SCHEMA_VERSION,
   EVENT_TRANSITIONS,
   MIGRATIONS,
-  SCHEMA_V1_TABLES,
   applyTransition,
   canonicalizeJson,
   eventLifecycleSchema,
@@ -58,6 +57,7 @@ import {
   type Outbox,
   type RiskCycle,
   type RiskEvent,
+  type RiskEventHistory,
   type RiskMonitorEvent,
   type SchemaMigration,
   type Task,
@@ -231,6 +231,27 @@ function mapEvidence(row: Row): Evidence {
     version: num(row, 'version'),
     appendedAt,
     supersedes: textOrNull(row, 'supersedes') ?? undefined,
+  }
+}
+
+/** Map a risk_event_history row to the domain object. */
+function mapRiskEventHistory(row: Row): RiskEventHistory {
+  const occurredAt = text(row, 'occurred_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: occurredAt,
+    updatedAt: occurredAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'audit_ref'),
+    historyId: text(row, 'history_id'),
+    riskEventId: text(row, 'risk_event_id'),
+    riskCycleId: text(row, 'risk_cycle_id'),
+    fromStatus: textOrNull(row, 'from_status') as RiskEventHistory['fromStatus'],
+    toStatus: text(row, 'to_status') as RiskEventHistory['toStatus'],
+    trigger: text(row, 'trigger'),
+    ruleRefs: parseJson<RiskEventHistory['ruleRefs']>(row.rule_refs_json),
+    operator: text(row, 'operator'),
+    occurredAt,
   }
 }
 
@@ -753,6 +774,24 @@ function insertEvidenceRow(db: DatabaseSync, evidence: Evidence): void {
   )
 }
 
+/** Insert a risk_event_history row. */
+function insertRiskEventHistoryRow(db: DatabaseSync, history: RiskEventHistory): void {
+  db.prepare(
+    'INSERT INTO risk_event_history (history_id, risk_event_id, risk_cycle_id, from_status, to_status, trigger, rule_refs_json, operator, occurred_at, audit_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    history.historyId,
+    history.riskEventId,
+    history.riskCycleId,
+    history.fromStatus,
+    history.toStatus,
+    history.trigger,
+    JSON.stringify(history.ruleRefs),
+    history.operator,
+    history.occurredAt,
+    history.auditRef,
+  )
+}
+
 /** Insert or update an attack_event row. */
 function upsertAttackEvent(db: DatabaseSync, attackEvent: AttackEvent): void {
   db.prepare(
@@ -1013,6 +1052,24 @@ function readEvidence(db: DatabaseSync, riskEventId: string, riskCycleId?: strin
   return rows.map(row => mapEvidence(toRow(row)))
 }
 
+/** List risk cycles for one risk event in creation order. */
+function readRiskCycles(db: DatabaseSync, riskEventId: string): RiskCycle[] {
+  const rows = db.prepare('SELECT * FROM risk_cycle WHERE risk_event_id = ? ORDER BY created_at, rowid').all(riskEventId)
+  return rows.map(row => mapRiskCycle(toRow(row)))
+}
+
+/** List risk-event history records in occurrence order. */
+function readRiskEventHistory(db: DatabaseSync, riskEventId: string): RiskEventHistory[] {
+  const rows = db.prepare('SELECT * FROM risk_event_history WHERE risk_event_id = ? ORDER BY occurred_at, rowid').all(riskEventId)
+  return rows.map(row => mapRiskEventHistory(toRow(row)))
+}
+
+/** Find a risk event by its unique subject and risk-type scope. */
+function findRiskEventByScope(db: DatabaseSync, subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null {
+  const row = db.prepare('SELECT * FROM risk_event WHERE subject_type = ? AND subject_id = ? AND risk_type = ? ORDER BY created_at, risk_event_id LIMIT 1').get(subjectType, subjectId, riskType)
+  return row === undefined ? null : mapRiskEvent(toRow(row))
+}
+
 /** Read a task from a database handle. */
 function readTask(db: DatabaseSync, taskId: string): Task | null {
   const row = db.prepare('SELECT * FROM task WHERE task_id = ?').get(taskId)
@@ -1147,6 +1204,22 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     insertEvidenceRow(this.db, evidence)
   }
 
+  insertRiskEventHistory(history: RiskEventHistory): void {
+    insertRiskEventHistoryRow(this.db, history)
+  }
+
+  listRiskCycles(riskEventId: string): RiskCycle[] {
+    return readRiskCycles(this.db, riskEventId)
+  }
+
+  listRiskEventHistory(riskEventId: string): RiskEventHistory[] {
+    return readRiskEventHistory(this.db, riskEventId)
+  }
+
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null {
+    return findRiskEventByScope(this.db, subjectType, subjectId, riskType)
+  }
+
   getAttackEvent(attackEventId: string): AttackEvent | null {
     const row = this.db.prepare('SELECT * FROM attack_event WHERE attack_event_id = ?').get(attackEventId)
     return row === undefined ? null : mapAttackEvent(toRow(row))
@@ -1276,6 +1349,18 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[] {
     return readEvidence(this.db, riskEventId, riskCycleId)
+  }
+
+  listRiskCycles(riskEventId: string): RiskCycle[] {
+    return readRiskCycles(this.db, riskEventId)
+  }
+
+  listRiskEventHistory(riskEventId: string): RiskEventHistory[] {
+    return readRiskEventHistory(this.db, riskEventId)
+  }
+
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null {
+    return findRiskEventByScope(this.db, subjectType, subjectId, riskType)
   }
 
   getTask(taskId: string): Task | null {
@@ -1556,6 +1641,18 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
   async listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]> {
     const rows = this.requireReader().prepare('SELECT * FROM risk_cycle_transition WHERE risk_cycle_id = ? ORDER BY occurred_at, transition_id').all(riskCycleId)
     return rows.map(row => mapTransition(toRow(row)))
+  }
+
+  async listRiskCycles(riskEventId: string): Promise<RiskCycle[]> {
+    return readRiskCycles(this.requireReader(), riskEventId)
+  }
+
+  async listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]> {
+    return readRiskEventHistory(this.requireReader(), riskEventId)
+  }
+
+  async findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null> {
+    return findRiskEventByScope(this.requireReader(), subjectType, subjectId, riskType)
   }
 
   async getEvent(eventId: string): Promise<RiskMonitorEvent | null> {
@@ -2248,7 +2345,14 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
       const name = text(toRow(row), 'name')
       if (name.length > 0) present.add(name)
     }
-    const missing = SCHEMA_V1_TABLES.filter(table => !present.has(table))
+    const expectedTables: string[] = []
+    for (const migration of this.migrations) {
+      for (const match of migration.ddl.matchAll(/CREATE TABLE\s+(\w+)/gu)) {
+        const table = match[1]
+        if (table !== undefined) expectedTables.push(table)
+      }
+    }
+    const missing = expectedTables.filter(table => !present.has(table))
     if (missing.length > 0) {
       throw new HarnessError(`Risk-monitor SQLite schema is missing tables: ${missing.join(', ')}`, 'RISK_MONITOR_MIGRATION_FAILED')
     }

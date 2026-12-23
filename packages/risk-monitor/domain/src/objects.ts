@@ -360,6 +360,22 @@ export const riskCycleSchema = z.strictObject({
 /** Risk cycle object. */
 export type RiskCycle = z.infer<typeof riskCycleSchema>
 
+/** Risk-event history record for one cycle creation or status transition. */
+export const riskEventHistorySchema = z.strictObject({
+  ...persistedCommonFields,
+  historyId: idSchema,
+  riskEventId: idSchema,
+  riskCycleId: idSchema,
+  fromStatus: z.enum(RISK_CYCLE_STATUSES).nullable(),
+  toStatus: z.enum(RISK_CYCLE_STATUSES),
+  trigger: z.string().min(1),
+  ruleRefs: z.array(ruleRefSchema),
+  operator: z.string().min(1),
+  occurredAt: isoDateTimeSchema,
+})
+/** Risk-event history record. */
+export type RiskEventHistory = z.infer<typeof riskEventHistorySchema>
+
 /** Attack event object (§4.8). */
 export const attackEventSchema = z.strictObject({
   ...persistedCommonFields,

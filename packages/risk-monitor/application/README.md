@@ -34,7 +34,11 @@ English | [中文](README.zh.md)
 
 ### Persistence transaction coordinator
 
-`PersistenceTransactionCoordinator.commitRiskAggregate` writes one `RiskEvent`, its `RiskCycle`, transitions, Evidence versions, attack events and links, Outbox rows, and a Journal logical record stored as a reserved `audit_log` row inside one SQLite transaction. The coordinator validates aggregate ownership before writing and returns an identical previously committed aggregate as a replay without duplicating rows; `verifyJournal` checks unique, contiguous Journal versions backed by persisted risk events.
+`PersistenceTransactionCoordinator.commitRiskAggregate` writes one `RiskEvent`, its `RiskCycle`, transitions, Evidence versions, `RiskEventHistory` rows, attack events and links, Outbox rows, and a Journal logical record stored as a reserved `audit_log` row inside one SQLite transaction. The coordinator validates aggregate ownership before writing and returns an identical previously committed aggregate as a replay without duplicating rows; it also accepts an existing write transaction, enforces `expectedVersion` against the Journal record count, rejects a second active cycle with `RISK_MONITOR_ACTIVE_CYCLE_EXISTS`, and records an evaluation idempotency marker so an identical evaluation replays without duplicate transitions, history, or evidence. `verifyJournal` checks unique, contiguous Journal versions backed by persisted risk events.
+
+### Risk lifecycle
+
+`RiskLifecycleService.applyEvaluation` accepts only assessment facts validated by the contracts schema, which rejects target-status and entity-relationship fields. It resolves the pinned configuration snapshot for the `risk` settings, creates a `RiskEvent` and `TRIGGERED` `RiskCycle` on the first `HIT` with evidence and history in one aggregate transaction, creates nothing for `NO_HIT` or `INSUFFICIENT_DATA` without an event, and otherwise applies the frozen cycle transitions: `NORMAL` to `TRIGGERED` on `HIT`, `TRIGGERED` to `ONGOING` on continued `HIT`, recovery after `requiredNoHitWindows` consecutive `NO_HIT` windows with `NORMAL` data quality, `UNKNOWN` on `INSUFFICIENT_DATA`, and a new `TRIGGERED` cycle with `previousCycleId` and `reopenSource` after recovery. A `HIT` resets the no-hit streak regardless of score, `PENDING` and `NORMAL` cycles never recover automatically, and each status change records both a transition row and a `RiskEventHistory` entry with rule references, operator, time, and audit reference. An identical replayed evaluation returns the stored `RiskEvent` and `RiskCycle` with `replayed: true` and `null` transition, history, and evidence instead of unpersisted records. Administrator methods `closeRiskCycle`, `reopenRiskCycle`, `observeRiskEvent`, `resolveUnknown`, `confirmPendingAbnormal`, and `markUnknown` enforce the state machine, optimistic `expectedVersion`, single-active-cycle, and no-reopen-history rules; they audit accepted and rejected operations and never delete a `RiskEvent`, Evidence, or Proposal. These methods are application services and are not exposed to Agents or wired into `AdminCommandService`.
 
 ### Configuration snapshots and hot reload
 
@@ -109,7 +113,8 @@ English | [中文](README.zh.md)
 | `src/task-manager.ts` | `TaskManager`: async enqueue, idempotency, leases, budgets, progress, deadline, and cancellation |
 | `src/query-task-status.ts` | `QueryTaskStatusService` and `QueryTaskStatusUseCase` for side-effect-free status queries |
 | `src/audit.ts` | `AuditRecord` construction for tool and lifecycle events |
-| `src/errors.ts` | Structured `HarnessError` subclasses and lock-owner metadata |
+| `src/errors.ts` | Structured `HarnessError` subclasses, risk lifecycle error codes, and lock-owner metadata |
+| `src/risk-lifecycle.ts` | `RiskLifecycleService`: evaluation-to-risk mapping, recovery streaks, cycle transitions, history, evidence, and administrator cycle operations |
 | `src/events.ts` | Timestamp normalization, event DTO construction, mapped-row and metric standardization, idempotency, status and lifecycle transitions, late-data assessment |
 | `src/event-lifecycle.ts` | `EventLifecycleService` ingestion, versioning, supersession, quarantine resolution, late-data recalculation and drop alerts, and audit records |
 | `src/collection-ports.ts` | MySQL source client, connection specification, query request/result, and structured source client error ports |

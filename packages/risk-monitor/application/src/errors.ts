@@ -130,3 +130,30 @@ export class RiskMonitorEventError extends HarnessError {
     this.eventCode = eventCode
   }
 }
+
+/** Structured failure code for risk lifecycle, evaluation, and manual cycle operations. */
+export type RiskMonitorRiskErrorCode =
+  | 'RISK_MONITOR_RISK_INPUT_INVALID'
+  | 'RISK_MONITOR_ILLEGAL_TRANSITION'
+  | 'RISK_MONITOR_ACTIVE_CYCLE_EXISTS'
+  | 'RISK_MONITOR_VERSION_CONFLICT'
+  | 'RISK_MONITOR_RISK_EVENT_NOT_FOUND'
+  | 'RISK_MONITOR_RISK_CYCLE_NOT_FOUND'
+  | 'RISK_MONITOR_RISK_STATE_INVALID'
+
+/** A risk evaluation or manual risk-cycle operation failed a lifecycle or concurrency check. */
+export class RiskMonitorRiskError extends HarnessError {
+  /** Structured risk lifecycle failure code. */
+  readonly riskCode: RiskMonitorRiskErrorCode
+
+  /**
+   * Create a risk lifecycle error.
+   * @param message - human-readable message.
+   * @param riskCode - structured failure code.
+   * @param options - optional error options.
+   */
+  constructor(message: string, riskCode: RiskMonitorRiskErrorCode, options?: ErrorOptions) {
+    super(message, riskCode, options)
+    this.riskCode = riskCode
+  }
+}

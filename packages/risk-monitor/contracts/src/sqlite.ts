@@ -1,10 +1,10 @@
 /**
- * SQLite schema v1 and migration strategy for the risk-monitor authoritative
+ * SQLite schema and migration strategy for the risk-monitor authoritative
  * store. Table names and ownership are frozen by 03 §7 and the W0 ticket.
  */
 
 /** Current SQLite schema version. */
-export const SQLITE_SCHEMA_VERSION = 1
+export const SQLITE_SCHEMA_VERSION = 2
 
 /** Tables required by the W0 ticket and 03 §7. */
 export const SCHEMA_V1_TABLES = [
@@ -42,6 +42,15 @@ export const SCHEMA_V1_TABLES = [
 
 /** Table name in schema v1. */
 export type SchemaV1Table = (typeof SCHEMA_V1_TABLES)[number]
+
+/** Tables added by schema v2. */
+export const SCHEMA_V2_TABLES = ['risk_event_history'] as const
+
+/** Table name in schema v2. */
+export type SchemaV2Table = (typeof SCHEMA_V2_TABLES)[number]
+
+/** Every table created by the ordered schema migrations. */
+export const ALL_SCHEMA_TABLES = [...SCHEMA_V1_TABLES, ...SCHEMA_V2_TABLES] as const
 
 /**
  * DDL for schema v1. All timestamps are UTC ISO-8601 text; identifiers are
@@ -541,6 +550,23 @@ CREATE TABLE audit_log (
 CREATE INDEX idx_audit_log_at ON audit_log (at);
 `
 
+/** DDL for schema v2: RiskEventHistory records every risk-cycle status transition. */
+export const SCHEMA_V2_DDL = `
+CREATE TABLE risk_event_history (
+  history_id TEXT PRIMARY KEY,
+  risk_event_id TEXT NOT NULL REFERENCES risk_event (risk_event_id),
+  risk_cycle_id TEXT NOT NULL REFERENCES risk_cycle (risk_cycle_id),
+  from_status TEXT CHECK (from_status IS NULL OR from_status IN ('PENDING', 'NORMAL', 'TRIGGERED', 'ONGOING', 'RECOVERED', 'UNKNOWN')),
+  to_status TEXT NOT NULL CHECK (to_status IN ('PENDING', 'NORMAL', 'TRIGGERED', 'ONGOING', 'RECOVERED', 'UNKNOWN')),
+  trigger TEXT NOT NULL,
+  rule_refs_json TEXT NOT NULL,
+  operator TEXT NOT NULL,
+  occurred_at TEXT NOT NULL,
+  audit_ref TEXT NOT NULL
+);
+CREATE INDEX idx_risk_event_history_event ON risk_event_history (risk_event_id, occurred_at);
+`
+
 /** One schema migration step. */
 export interface SchemaMigration {
   version: number
@@ -551,6 +577,7 @@ export interface SchemaMigration {
 /** Ordered schema migrations. Future versions append steps; applied steps are never rewritten. */
 export const MIGRATIONS: readonly SchemaMigration[] = [
   { version: 1, name: 'initial', ddl: SCHEMA_V1_DDL },
+  { version: 2, name: 'risk_event_history', ddl: SCHEMA_V2_DDL },
 ]
 
 /**
@@ -585,6 +612,18 @@ export function findMissingSchemaV1Tables(): string[] {
   const missing: string[] = []
   for (const table of SCHEMA_V1_TABLES) {
     if (!new RegExp(`CREATE TABLE ${table}\\b`, 'u').test(SCHEMA_V1_DDL)) missing.push(table)
+  }
+  return missing
+}
+
+/**
+ * Verify that the ordered migrations define every expected table.
+ * @returns missing table names; empty when complete.
+ */
+export function findMissingSchemaTables(): string[] {
+  const missing: string[] = []
+  for (const table of ALL_SCHEMA_TABLES) {
+    if (!MIGRATIONS.some(migration => new RegExp(`CREATE TABLE ${table}\\b`, 'u').test(migration.ddl))) missing.push(table)
   }
   return missing
 }

@@ -34,7 +34,11 @@ kind: "package-reference"
 
 ### 持久化事务协调器
 
-`PersistenceTransactionCoordinator.commitRiskAggregate` 在单个 SQLite 事务中写入一个 `RiskEvent`、其 `RiskCycle`、状态转换、Evidence 版本、攻击事件与关联、Outbox 行，以及存储为保留 `audit_log` 行的 Journal 逻辑记录。协调器在写入前校验聚合归属，并把此前已提交的相同聚合作为重放返回而不重复写行；`verifyJournal` 检查 Journal 版本唯一、连续且有持久化风险事件支撑。
+`PersistenceTransactionCoordinator.commitRiskAggregate` 在单个 SQLite 事务中写入一个 `RiskEvent`、其 `RiskCycle`、状态转换、Evidence 版本、`RiskEventHistory` 行、攻击事件与关联、Outbox 行，以及存储为保留 `audit_log` 行的 Journal 逻辑记录。协调器在写入前校验聚合归属，并把此前已提交的相同聚合作为重放返回而不重复写行；它还接受已有写事务，按 Journal 记录数校验 `expectedVersion`，以 `RISK_MONITOR_ACTIVE_CYCLE_EXISTS` 拒绝第二个活动周期，并记录评估幂等标记，使相同评估重放时不重复追加转换、历史或 Evidence。`verifyJournal` 检查 Journal 版本唯一、连续且有持久化风险事件支撑。
+
+### 风险生命周期
+
+`RiskLifecycleService.applyEvaluation` 只接受由契约模式校验的评估事实，目标状态与实体关系字段会被拒绝。它按固定配置快照读取 `risk` 设置；首次 `HIT` 时在同一个聚合事务中创建 `RiskEvent`、`TRIGGERED` `RiskCycle`、Evidence 与历史记录；无事件时的 `NO_HIT` 或 `INSUFFICIENT_DATA` 不创建任何实体；已有事件时按冻结的周期转换表处理：`HIT` 使 `NORMAL` 转 `TRIGGERED`、持续 `HIT` 使 `TRIGGERED` 转 `ONGOING`，在 `NORMAL` 数据质量下连续 `requiredNoHitWindows` 个 `NO_HIT` 窗口后恢复，`INSUFFICIENT_DATA` 转入 `UNKNOWN`，恢复后再次命中创建新 `TRIGGERED` 周期并用 `previousCycleId` 与 `reopenSource` 指向原周期。无论分数高低，`HIT` 都重置连续无命中计数；`PENDING` 与 `NORMAL` 周期不会自动恢复；每次状态变化同时写入转换行与带规则引用、操作者、时间和审计引用的 `RiskEventHistory`。完全相同的评估重放返回已存储的 `RiskEvent` 与 `RiskCycle`，`replayed: true`，且转换、历史与 Evidence 为 `null`，不会返回未持久化的记录。管理员方法 `closeRiskCycle`、`reopenRiskCycle`、`observeRiskEvent`、`resolveUnknown`、`confirmPendingAbnormal` 与 `markUnknown` 执行状态机、乐观并发 `expectedVersion`、单活动周期与历史周期不重开规则；接受与拒绝的操作都写审计，且从不删除 `RiskEvent`、Evidence 或 Proposal。这些方法属于应用服务，本阶段不暴露给 Agent，也不接入 `AdminCommandService`。
 
 ### 配置快照与热更新
 
@@ -109,7 +113,8 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/task-manager.ts` | `TaskManager`：异步入队、幂等、租约、预算、进度、截止时间与取消 |
 | `src/query-task-status.ts` | 无副作用状态查询的 `QueryTaskStatusService` 与 `QueryTaskStatusUseCase` |
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
-| `src/errors.ts` | 结构化 `HarnessError` 子类与锁持有者元数据 |
+| `src/errors.ts` | 结构化 `HarnessError` 子类、风险生命周期错误码与锁持有者元数据 |
+| `src/risk-lifecycle.ts` | `RiskLifecycleService`：评估到风险映射、恢复计数、周期转换、历史、Evidence 与管理员周期操作 |
 | `src/events.ts` | 时间戳规范化、事件 DTO 构造、映射行与指标标准化、幂等、状态与生命周期转换、迟到数据判定 |
 | `src/event-lifecycle.ts` | `EventLifecycleService` 接收、版本化、替代、隔离处置、迟到重算与丢弃告警以及审计记录 |
 | `src/collection-ports.ts` | MySQL 源客户端、连接规格、查询请求/结果与结构化源客户端错误端口 |
