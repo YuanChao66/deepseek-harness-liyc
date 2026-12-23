@@ -803,7 +803,9 @@
             "baseline": {
               "type": "HISTORICAL_MEAN",
               "window": "7d",
-              "minSamples": 10
+              "minSamples": 10,
+              "freezePolicy": "FREEZE_ON_ACTIVE_RISK",
+              "exclusionPolicy": "EXCLUDE_FLAGGED_ABNORMAL"
             }
           }
         ]

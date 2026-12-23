@@ -45,8 +45,8 @@
   en: 05271d3d9fd074da
   zh: d6f241beb410fbcf
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/metric-calculation-and-calculate-metrics:
-  en: 4cfc3f0d1ff6e343
-  zh: b5331bddb9144d5c
+  en: 7836b47b352682ef
+  zh: d9542a1cf6a1615d
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/ssh-component-metric-collection:
   en: 8fa4d9930416a373
   zh: 9c6ab36d915e22cc
@@ -63,8 +63,8 @@
   en: 242e958788a1be45
   zh: b6a8e205983d6728
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: b8349e1a1cd2b6c0
-  zh: f991df043e7aad77
+  en: 1bd611e32cf62b80
+  zh: 47ed4918293e7041
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
@@ -72,5 +72,5 @@
   en: c576eacab6c72e12
   zh: c0e7fe6461db1a20
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: fb6f3caafe2d2465
-  zh: 3ee790cb3ef52d85
+  en: 87c9a9861e478711
+  zh: c860c0ed02b45963
