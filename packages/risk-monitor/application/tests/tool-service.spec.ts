@@ -141,6 +141,20 @@ describe('ToolService', () => {
     expect(audit.records[0]).toMatchObject({ action: 'query_task_status', resultStatus: 'REJECTED' })
   })
 
+  it('returns LIMIT_EXCEEDED when a log query range exceeds 24 hours', async () => {
+    const { service, readiness, audit, useCases } = makeService()
+    readiness.markReady()
+    const envelope = await service.invoke('query_application_logs', {
+      logSourceId: 'log-1',
+      range: { start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:01Z' },
+    }, 'session-2')
+    expectEnvelope(envelope)
+    expect(envelope.ok).toBe(false)
+    expect(envelope.error).toMatchObject({ code: 'LIMIT_EXCEEDED', retryable: false })
+    expect(useCases.calls).toEqual([])
+    expect(audit.records[0]).toMatchObject({ action: 'query_application_logs', resultStatus: 'REJECTED' })
+  })
+
   it('executes a valid invocation, validates output, and audits success', async () => {
     const { service, readiness, audit, useCases } = makeService()
     readiness.markReady()
