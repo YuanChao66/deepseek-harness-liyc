@@ -25,7 +25,7 @@ import {
   stringListSchema,
   windowSchema,
 } from '@deepseek-ai/dsh-risk-monitor-domain'
-import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
+import { durationSchema, validateMetricDefinitions, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
   cidrOverlapsBlockedAddress,
@@ -1302,8 +1302,12 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
         unit: metric.unit,
         aggregation: metric.aggregation,
         inputRefs: metric.inputRefs,
+        formulaRef: metric.formulaRef ?? null,
       })
     }
+  }
+  for (const issue of validateMetricDefinitions(metricDefinitions)) {
+    issues.push({ code: issue.code, path: `metricProfiles.${issue.path}`, message: issue.message })
   }
   const ruleProfileIds = new Set<string>()
   for (const profile of config.ruleProfiles) {
@@ -1313,7 +1317,7 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     ruleProfileIds.add(profile.ruleProfileId)
     const ruleIssues = validateRuleSet(
       profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when })),
-      { metricDefinitions },
+      { metricDefinitions, skipMetricDefinitionValidation: true },
     )
     for (const issue of ruleIssues) {
       issues.push({ code: issue.code, path: `ruleProfiles.${profile.ruleProfileId}.${issue.path}`, message: issue.message })

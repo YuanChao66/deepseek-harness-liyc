@@ -14,7 +14,7 @@ const definitions: RuleMetricDefinitionView[] = [
   { metricKey: 'login_fail_count', version: '1', type: 'COUNTER', unit: 'count', aggregation: 'SUM', inputRefs: [] },
   { metricKey: 'login_fail_rate', version: '1', type: 'RATIO', unit: 'ratio', aggregation: 'AVG', inputRefs: [] },
   { metricKey: 'login_volume', version: '1', type: 'COUNTER', unit: 'count', aggregation: 'SUM', inputRefs: [] },
-  { metricKey: 'risk_ratio', version: '1', type: 'DERIVED', unit: 'ratio', aggregation: 'AVG', inputRefs: ['login_fail_count', 'login_volume'] },
+  { metricKey: 'risk_ratio', version: '1', type: 'DERIVED', unit: 'ratio', aggregation: 'AVG', formulaRef: 'login_fail_count/login_volume', inputRefs: ['login_fail_count', 'login_volume'] },
 ]
 
 const threshold = { kind: 'threshold', metric: 'login_fail_count', op: 'gt', value: 10 } as const
@@ -118,8 +118,8 @@ describe('rule validation', () => {
     expect(duplicate.map(issue => issue.code)).toContain('DUPLICATE_RULE_ID')
 
     const cyclic: RuleMetricDefinitionView[] = [
-      { metricKey: 'a', version: '1', type: 'DERIVED', unit: 'ratio', aggregation: 'AVG', inputRefs: ['b'] },
-      { metricKey: 'b', version: '1', type: 'DERIVED', unit: 'ratio', aggregation: 'AVG', inputRefs: ['a'] },
+      { metricKey: 'a', version: '1', type: 'DERIVED', unit: 'ratio', aggregation: 'AVG', formulaRef: 'b', inputRefs: ['b'] },
+      { metricKey: 'b', version: '1', type: 'DERIVED', unit: 'ratio', aggregation: 'AVG', formulaRef: 'a', inputRefs: ['a'] },
     ]
     expect(validateMetricDefinitions(cyclic).map(issue => issue.code)).toContain('METRIC_DEPENDENCY_CYCLE')
   })

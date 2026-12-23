@@ -56,7 +56,7 @@ kind: "package-reference"
 
 ### Fixtures 与样例
 
-`fixtures/` 保存最小契约 fixture 集合；`config/samples/` 保存模式合法的样例文件。`component-mappings.yaml` 与 `business-config.yaml` 登记全部八类组件的清单，`component-metrics.json` 与 `component-metrics-missing.json` 是供 `TEST_FIXTURE` 组件指标解析器使用的完整与缺失指标 fixture 文档。两个目录都只是测试数据，涉及业务来源标记时均为 `TEST_FIXTURE`，不是生产配置。
+`fixtures/` 保存最小契约 fixture 集合；`config/samples/` 保存模式合法的样例文件。`component-mappings.yaml` 与 `business-config.yaml` 登记全部八类组件的清单，`component-metrics.json` 与 `component-metrics-missing.json` 是供 `TEST_FIXTURE` 组件指标解析器使用的完整与缺失指标 fixture 文档。`metric-profiles-r1.yaml` 演示 R1 指标计算路径的事件引用、速率、定点小数与派生公式指标。两个目录都只是测试数据，涉及业务来源标记时均为 `TEST_FIXTURE`，不是生产配置。
 
 -----
 

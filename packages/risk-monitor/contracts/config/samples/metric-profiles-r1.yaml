@@ -1,0 +1,52 @@
+# R1 metric profile sample: event references, fixed-point money, a rate, and a derived formula.
+# Merge the `metricProfiles` list into a business configuration; TBD-003 owns production formulas.
+metricProfiles:
+  - metricProfileId: mp-r1-sample
+    metrics:
+      - metricKey: transaction.count
+        version: "1"
+        type: COUNTER
+        unit: count
+        precision: 0
+        aggregation: COUNT
+        formulaRef: null
+        inputRefs:
+          - event:TRANSACTION
+        validRange:
+          min: 0
+        status: ACTIVE
+      - metricKey: transaction.amount.sum
+        version: "1"
+        type: GAUGE
+        unit: CNY
+        precision: 2
+        aggregation: SUM
+        formulaRef: null
+        inputRefs:
+          - event:TRANSACTION.amount
+        valueFormat: DECIMAL_STRING
+        validRange:
+          min: "0.00"
+        status: ACTIVE
+      - metricKey: transaction.rate
+        version: "1"
+        type: RATE
+        unit: per-second
+        precision: 4
+        aggregation: RATE
+        formulaRef: null
+        inputRefs:
+          - event:TRANSACTION
+        status: ACTIVE
+      - metricKey: transaction.amount.avg
+        version: "1"
+        type: DERIVED
+        unit: CNY
+        precision: 2
+        aggregation: AVG
+        formulaRef: transaction.amount.sum / transaction.count
+        inputRefs:
+          - transaction.amount.sum
+          - transaction.count
+        valueFormat: DECIMAL_STRING
+        status: ACTIVE

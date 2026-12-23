@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-domain` implements the deterministic risk-monitor domain layer: the domain objects, enums, error codes, and rule DSL schemas, the state-machine transition tables and their lookup helpers, three-valued rule evaluation over the rule DSL AST, score and severity computation, proposal selection, and recovery-streak tracking. It is a pure library of Zod schemas, functions, and constants; it performs no I/O and registers no Cordis service, tool, or event.
+`@deepseek-ai/dsh-risk-monitor-domain` implements the deterministic risk-monitor domain layer: the domain objects, enums, error codes, and rule DSL schemas, metric definition validation with a controlled formula grammar, the state-machine transition tables and their lookup helpers, three-valued rule evaluation over the rule DSL AST, score and severity computation, proposal selection, and recovery-streak tracking. It is a pure library of Zod schemas, functions, and constants; it performs no I/O and registers no Cordis service, tool, or event.
 
 ## Table of Contents
 
@@ -38,6 +38,10 @@ Every transition and evaluation is a pure function. Callers read state from thei
 
 `computeScore(hitRuleScores, multiHitBonus)` returns `min(100, max(score) + bonus * (count - 1))`, or `null` for no hit. `scoreToSeverity(score, bands)` maps a score to a severity using the supplied bands (`DEFAULT_SEVERITY_BANDS` holds the frozen bands). `selectProposalRule(hitRules)` picks the highest-priority hit rule with a proposal type, breaking ties by ascending rule id. `updateRecoveryStreak` advances or resets the consecutive no-hit streak and reports whether the cycle recovered.
 
+### Metric definitions and formulas
+
+`validateMetricDefinitions` validates metric definitions for duplicate keys, required units and unit matching, supported metric types, declared inputs, and dependency cycles. Non-derived metrics reference standardized events through `event:<EVENT_TYPE>[.<field>]` input references; `COUNT` and `RATE` count matching events, `RATIO` divides the counts of its first two references, and the remaining aggregations read a declared numeric field. Derived metrics declare `formulaRef` as a bounded arithmetic formula over their declared metric inputs, parsed by `parseMetricFormula` and evaluated by `evaluateMetricFormula` with exact decimal arithmetic; the parser accepts identifiers, decimal literals, `+ - * /`, and parentheses only, and rejects arbitrary JavaScript or SQL text. `parseDecimal`, `addDecimal`, `subtractDecimal`, `multiplyDecimal`, `divideDecimal`, `compareDecimal`, and `formatDecimal` provide the fixed-point decimal operations used by metric calculation; division by zero yields no value so the caller records `INVALID` quality instead of a numeric zero.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -52,6 +56,8 @@ Every transition and evaluation is a pure function. Callers read state from thei
 | `src/enums.ts` | Closed enum value lists for every object, state, and query vocabulary |
 | `src/errors.ts` | Tool error codes with retry flags and task failure reasons |
 | `src/rules.ts` | Rule DSL AST schemas, literal and duration primitives, rule-set validation |
+| `src/decimal.ts` | Fixed-point decimal parsing, arithmetic, comparison, and precision formatting |
+| `src/metrics.ts` | Metric formula grammar, event input references, formula evaluation, and decimal-format metric values |
 | `src/objects.ts` | Domain objects, state enums, and category-to-proposal-type mapping |
 | `src/state-machines.ts` | Transition row type, lookup helpers, all transition tables, AttackEvent derivation, task-to-collection mapping |
 | `src/scoring.ts` | Three-valued result type, severity bands, score and severity computation, proposal selection, recovery streak |
@@ -90,3 +96,4 @@ The domain package depends on `@deepseek-ai/dsh-util-values` for `assertNever`; 
 
 - The Task, Delivery, Outbox, and EventLifecycle transition tables are derived contract choices: requirements 01 and 03 list transitions only for RiskCycle, Proposal, InspectionCycle, and Event status.
 - The package evaluates transitions, rules, and scores as pure functions; metric collection, persistence, and recovery orchestration belong to the Host application layer.
+- Business metric formulas remain TBD-003; the package ships the controlled formula grammar and event-reference semantics, not production formulas.

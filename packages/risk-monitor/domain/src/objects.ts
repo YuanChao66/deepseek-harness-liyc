@@ -25,6 +25,7 @@ import {
   METRIC_AGGREGATIONS,
   METRIC_DEFINITION_STATUSES,
   METRIC_TYPES,
+  METRIC_VALUE_FORMATS,
   NOTIFICATION_TYPES,
   OUTBOX_STATUSES,
   PROPOSAL_CATEGORIES,
@@ -217,6 +218,7 @@ export const metricDefinitionConfigSchema = z.strictObject({
   aggregation: z.enum(METRIC_AGGREGATIONS),
   formulaRef: idSchema.nullable().optional(),
   inputRefs: z.array(idSchema),
+  valueFormat: z.enum(METRIC_VALUE_FORMATS).optional(),
   validRange: z
     .strictObject({
       min: z.union([z.number(), decimalStringSchema]).optional(),

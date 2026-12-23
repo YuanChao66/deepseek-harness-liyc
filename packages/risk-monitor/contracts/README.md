@@ -56,7 +56,7 @@ The package exports schema definitions and validation helpers only. Every runtim
 
 ### Fixtures and samples
 
-`fixtures/` holds the minimal contract fixture set; `config/samples/` holds schema-valid sample files. `component-mappings.yaml` and `business-config.yaml` register manifests for all eight components, and `component-metrics.json` and `component-metrics-missing.json` are complete and missing-metric fixture documents for the `TEST_FIXTURE` component metric parsers. Both directories are test data only, marked `TEST_FIXTURE` where business provenance applies, and not production configuration.
+`fixtures/` holds the minimal contract fixture set; `config/samples/` holds schema-valid sample files. `component-mappings.yaml` and `business-config.yaml` register manifests for all eight components, and `component-metrics.json` and `component-metrics-missing.json` are complete and missing-metric fixture documents for the `TEST_FIXTURE` component metric parsers. `metric-profiles-r1.yaml` demonstrates event-referenced, rate, fixed-point decimal, and derived formula metrics for the R1 metric calculation path. Both directories are test data only, marked `TEST_FIXTURE` where business provenance applies, and not production configuration.
 
 -----
 

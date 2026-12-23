@@ -5,6 +5,7 @@ import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-mon
 import {
   AdminCommandService,
   ApplicationLogQueryService,
+  CalculateMetricsUseCase,
   CollectApplicationLogsUseCase,
   ConfigService,
   CredentialAdapter,
@@ -30,6 +31,7 @@ import {
   type IdGeneratorPort,
   type LifecycleState,
   type LifecycleStep,
+  type LateDataAlertSink,
   type LoggerPort,
   type MySqlSourceClientFactory,
   type PersistencePort,
@@ -386,8 +388,20 @@ export function createRiskMonitorRuntime(
     },
     fallback: collectLogsUseCase,
   })
+  const metricAlertSink: LateDataAlertSink = {
+    alert: (alert) => {
+      logger.warn('risk-monitor late data alert', { ...alert })
+    },
+  }
   const useCases: ToolUseCasePort = overrides.toolUseCases
-    ?? new QueryTaskStatusUseCase(queryTaskStatus, queryLogsUseCase)
+    ?? new CalculateMetricsUseCase({
+      getPersistence: () => persistenceHandle.current,
+      loadConfig: () => businessConfigPort.loadAndValidate(),
+      getConfigSnapshotId: () => configService.getActiveSnapshotId() ?? null,
+      clock,
+      fallback: new QueryTaskStatusUseCase(queryTaskStatus, queryLogsUseCase),
+      alertSink: metricAlertSink,
+    })
   const toolService = new ToolService({
     readiness,
     useCases,

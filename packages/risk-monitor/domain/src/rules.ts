@@ -26,6 +26,7 @@ import {
   type WindowAggregation,
 } from './enums.ts'
 import { idSchema } from './common.ts'
+import { parseMetricEventInputRef, parseMetricFormula } from './metrics.ts'
 
 /** A literal value allowed inside a rule AST. */
 export const literalValueSchema = z.union([z.string(), z.number(), z.boolean()])
@@ -382,6 +383,8 @@ export interface RuleMetricDefinitionView {
   unit: string
   aggregation: string
   inputRefs: readonly string[]
+  /** Derived-metric formula; required for `DERIVED` and rejected otherwise. */
+  formulaRef?: string | null
 }
 
 /** A single rule-set validation issue. */
@@ -396,9 +399,13 @@ export interface RuleValidationIssue {
 export interface RuleValidationContext {
   metricDefinitions: readonly RuleMetricDefinitionView[]
   registeredOperations?: readonly string[]
+  /** Skip metric-definition checks when the caller already reported them. */
+  skipMetricDefinitionValidation?: boolean
 }
 
 const NUMERIC_METRIC_TYPES = new Set<string>(['COUNTER', 'GAUGE', 'RATE', 'RATIO', 'DISTRIBUTION', 'DERIVED'])
+
+const VALUE_AGGREGATIONS = new Set<string>(['SUM', 'AVG', 'MAX', 'MIN', 'P50', 'P90', 'P95', 'P99'])
 
 const AGGREGATION_COMPATIBILITY: Record<string, readonly string[]> = {
   COUNTER: ['SUM', 'AVG', 'MAX', 'MIN', 'COUNT', 'DISTINCT_COUNT', 'RATE', 'P50', 'P90', 'P95', 'P99'],
@@ -462,8 +469,9 @@ function isNumericLiteral(value: string | number | boolean): value is number {
 }
 
 /**
- * Validate metric definitions: required derived inputs, existing references,
- * and acyclicity of derived-metric dependencies.
+ * Validate metric definitions: required derived inputs and formula, controlled
+ * input references, existing references, and acyclicity of derived-metric
+ * dependencies.
  * @param definitions - metric definitions to validate.
  * @returns validation issues; empty when the definitions are valid.
  */
@@ -491,11 +499,54 @@ export function validateMetricDefinitions(definitions: readonly RuleMetricDefini
     if (definition.type === 'DERIVED' && definition.inputRefs.length === 0) {
       issues.push({ code: 'DERIVED_METRIC_MISSING_INPUTS', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: 'Derived metrics must declare inputRefs' })
     }
+    if (definition.type === 'DERIVED') {
+      if (definition.formulaRef === undefined || definition.formulaRef === null || definition.formulaRef.trim() === '') {
+        issues.push({ code: 'DERIVED_METRIC_MISSING_FORMULA', path: `metricDefinitions.${definition.metricKey}.formulaRef`, message: 'Derived metrics must declare formulaRef' })
+      } else {
+        const parsed = parseMetricFormula(definition.formulaRef)
+        if (!parsed.ok) {
+          issues.push({ code: 'INVALID_METRIC_FORMULA', path: `metricDefinitions.${definition.metricKey}.formulaRef`, message: parsed.message })
+        } else {
+          for (const reference of parsed.references) {
+            if (!definition.inputRefs.includes(reference)) {
+              issues.push({
+                code: 'FORMULA_UNDECLARED_INPUT',
+                path: `metricDefinitions.${definition.metricKey}.formulaRef`,
+                message: `Formula references ${reference}, which is not declared in inputRefs`,
+              })
+            }
+          }
+        }
+      }
+    } else if (definition.formulaRef !== undefined && definition.formulaRef !== null && definition.formulaRef.trim() !== '') {
+      issues.push({ code: 'FORMULA_ON_NON_DERIVED_METRIC', path: `metricDefinitions.${definition.metricKey}.formulaRef`, message: 'Only derived metrics may declare formulaRef' })
+    }
+    if (definition.type !== 'DERIVED') {
+      if (definition.aggregation === 'RATIO' && definition.inputRefs.length !== 2) {
+        issues.push({ code: 'RATIO_METRIC_REQUIRES_TWO_INPUTS', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: 'RATIO aggregation requires exactly two input references' })
+      }
+      for (const input of definition.inputRefs) {
+        const parsedInput = parseMetricEventInputRef(input)
+        if (!parsedInput.ok) {
+          issues.push({ code: 'INVALID_METRIC_INPUT_REF', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: parsedInput.message })
+          continue
+        }
+        if (definition.aggregation === 'RATIO' && parsedInput.value.field !== undefined) {
+          issues.push({ code: 'INVALID_METRIC_INPUT_REF', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: `RATIO input reference ${input} must select events without a field` })
+          continue
+        }
+        if (VALUE_AGGREGATIONS.has(definition.aggregation) && parsedInput.value.field === undefined) {
+          issues.push({ code: 'METRIC_INPUT_REF_FIELD_REQUIRED', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: `Aggregation ${definition.aggregation} requires a payload field in input reference ${input}` })
+        }
+      }
+    }
   }
   for (const definition of definitions) {
-    for (const input of definition.inputRefs) {
-      if (!byKey.has(input)) {
-        issues.push({ code: 'UNKNOWN_METRIC_REF', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: `Metric input ${input} is not defined` })
+    if (definition.type === 'DERIVED') {
+      for (const input of definition.inputRefs) {
+        if (!byKey.has(input)) {
+          issues.push({ code: 'UNKNOWN_METRIC_REF', path: `metricDefinitions.${definition.metricKey}.inputRefs`, message: `Metric input ${input} is not defined` })
+        }
       }
     }
   }
@@ -669,7 +720,9 @@ export function validateRuleSet(
 ): RuleValidationIssue[] {
   const issues: RuleValidationIssue[] = []
   const seen = new Set<string>()
-  issues.push(...validateMetricDefinitions(context.metricDefinitions))
+  if (context.skipMetricDefinitionValidation !== true) {
+    issues.push(...validateMetricDefinitions(context.metricDefinitions))
+  }
   for (const rule of rules) {
     if (seen.has(rule.ruleId)) {
       issues.push({ code: 'DUPLICATE_RULE_ID', path: `rules.${rule.ruleId}`, message: `Duplicate rule ID ${rule.ruleId}`, ruleId: rule.ruleId })

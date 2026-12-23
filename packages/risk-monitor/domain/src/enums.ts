@@ -302,6 +302,11 @@ export const METRIC_DEFINITION_STATUSES = ['ACTIVE', 'DEPRECATED'] as const
 /** Metric definition status. */
 export type MetricDefinitionStatus = (typeof METRIC_DEFINITION_STATUSES)[number]
 
+/** Metric value representations: JSON number or fixed-point decimal string. */
+export const METRIC_VALUE_FORMATS = ['NUMBER', 'DECIMAL_STRING'] as const
+/** Metric value representation. */
+export type MetricValueFormat = (typeof METRIC_VALUE_FORMATS)[number]
+
 /** Rule-set statuses. */
 export const RULE_SET_STATUSES = ['DRAFT', 'ACTIVE', 'RETIRED'] as const
 /** Rule-set status. */

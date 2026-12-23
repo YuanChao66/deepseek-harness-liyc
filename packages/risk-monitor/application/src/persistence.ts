@@ -14,12 +14,14 @@ import {
   type EventLifecycle,
   type Inbox,
   type InspectionCycle,
+  type Metric,
   type Outbox,
   type RiskCycle,
   type RiskEvent,
   type RiskMonitorEvent,
   type Task,
   type TaskStatus,
+  type Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import type { StoragePort } from './ports.ts'
 
@@ -180,6 +182,22 @@ export interface PersistenceWriteTransaction {
   putEventLifecycle(lifecycle: EventLifecycle): void
   /** Read audit records in insertion order, optionally filtered by action. */
   listAuditRecords(action?: string): AuditRecord[]
+  /** Read a metric by its identifier inside the transaction. */
+  getMetric(metricId: string): Metric | null
+  /** List metric versions for one series in calculation-version order. */
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[]
+  /** Insert a metric; replacing an existing series version requires an audit record referencing it. */
+  putMetric(metric: Metric): void
+  /** Delete one metric row by identifier. */
+  deleteMetric(metricId: string): void
+  /** List standardized events whose event time falls in the half-open window. */
+  listEventsInWindow(window: Window): RiskMonitorEvent[]
 }
 
 /** Read-only snapshot view pinned to a consistent SQLite read transaction. */
@@ -210,6 +228,18 @@ export interface PersistenceSnapshotReader {
   listEventsBySource(sourceId: string): RiskMonitorEvent[]
   /** List lifecycle records for an event from the snapshot. */
   listEventLifecycles(eventId: string): EventLifecycle[]
+  /** Read a metric from the snapshot. */
+  getMetric(metricId: string): Metric | null
+  /** List metric versions for one series from the snapshot. */
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[]
+  /** List standardized events in the half-open window from the snapshot. */
+  listEventsInWindow(window: Window): RiskMonitorEvent[]
 }
 
 /** Durable lease row held by the worker that currently owns a task. */
@@ -393,6 +423,22 @@ export interface PersistencePort extends StoragePort {
   putEvent(event: RiskMonitorEvent): Promise<void>
   /** List lifecycle records for an event in start order. */
   listEventLifecycles(eventId: string): Promise<EventLifecycle[]>
+  /** Read a metric. */
+  getMetric(metricId: string): Promise<Metric | null>
+  /** List metric versions for one series in calculation-version order. */
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]>
+  /** Insert a metric; replacing an existing series version requires an audit record referencing it. */
+  putMetric(metric: Metric): Promise<void>
+  /** Delete one metric row by identifier. */
+  deleteMetric(metricId: string): Promise<void>
+  /** List standardized events whose event time falls in the half-open window. */
+  listEventsInWindow(window: Window): Promise<RiskMonitorEvent[]>
   /** Replay logical Journal records in commit order. */
   replayJournal(): Promise<RiskAggregateJournalRecord[]>
   /** Claim a queued task with a lease. */
