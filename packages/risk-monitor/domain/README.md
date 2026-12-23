@@ -34,6 +34,10 @@ Every transition and evaluation is a pure function. Callers read state from thei
 
 `deriveLinkedAttackEventState` builds an AttackEvent view from links and their linked `RiskEvent`s and `RiskCycle`s: the highest linked severity, the linked risk event ids, and a status derived by `deriveAttackEventStatus` over all linked cycles, with `UNKNOWN` when there are no active links or cycle data is insufficient. `selectAttackAssociationCandidate` chooses the AttackEvent a rule hit associates with: an event already actively linked to the triggering RiskEvent, otherwise the latest open event of the same type within the configured window. `isActiveAttackEventLink`, `activeAttackEventLinks`, and `linkedRiskEventIds` expose link filtering.
 
+### Proposals
+
+`proposalCategoryOf` and `isProposalTypeInCategory` enforce the closed category-to-proposal-type mapping, and `proposalCatalogEntryFor` and `proposalCatalogAllows` validate a catalog entry against a type and target type. `isProposalTerminal` and `proposalNextOperations` expose the proposal state machine's terminal states and legal next operations without an approval or rejection path. `sameProposalIntent` compares risk event, risk cycle, category, and proposal type to decide whether a new draft replaces an earlier version or starts a new intent.
+
 ### Rule evaluation
 
 `evaluateRuleAst(ast, context)` evaluates a rule AST node to `TRUE`, `FALSE`, or `UNKNOWN` using the three-valued semantics. The caller supplies metric observations through `RuleEvaluationContext.getMetric`; a missing, `NULL`, or `INVALID` observation yields `UNKNOWN`. `evaluateRuleOutcomes` aggregates rule results into `HIT`, `INSUFFICIENT_DATA`, or `NO_HIT`.
@@ -59,6 +63,7 @@ Every transition and evaluation is a pure function. Callers read state from thei
 | `src/objects.ts` | Domain objects including `RiskEventHistory`, state enums, and category-to-proposal-type mapping |
 | `src/state-machines.ts` | Transition row type, lookup helpers, all transition tables, AttackEvent derivation, task-to-collection mapping |
 | `src/attack-events.ts` | AttackEvent link filtering, linked state derivation, and rule-hit association candidate selection |
+| `src/proposals.ts` | Proposal category mapping, catalog checks, terminal states, legal next operations, and intent comparison |
 | `src/scoring.ts` | Three-valued result type, severity bands, score and severity computation, proposal selection, recovery streak |
 | `src/rule-evaluation.ts` | Metric observation and evaluation context, AST evaluation over the rule DSL |
 | `src/index.ts` | Public re-exports |

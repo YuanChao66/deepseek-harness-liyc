@@ -34,6 +34,10 @@ kind: "package-reference"
 
 `deriveLinkedAttackEventState` 根据关联及其指向的 `RiskEvent` 与 `RiskCycle` 构建 AttackEvent 视图：最高关联严重度、关联的风险事件 id，以及由 `deriveAttackEventStatus` 对全部关联周期推导的状态；没有有效关联或周期数据不足时为 `UNKNOWN`。`selectAttackAssociationCandidate` 为规则命中挑选关联的 AttackEvent：优先选择已有效关联到触发 RiskEvent 的事件，否则选择窗口内同类型的最新未关闭事件。`isActiveAttackEventLink`、`activeAttackEventLinks` 与 `linkedRiskEventIds` 提供关联过滤。
 
+### Proposal
+
+`proposalCategoryOf` 与 `isProposalTypeInCategory` 约束封闭的类别到提案类型映射，`proposalCatalogEntryFor` 与 `proposalCatalogAllows` 按类型与目标类型校验目录项。`isProposalTerminal` 与 `proposalNextOperations` 暴露 Proposal 状态机的终态与合法后续操作，不包含批准或拒绝路径。`sameProposalIntent` 比较风险事件、风险周期、类别与提案类型，决定新草稿替换先前版本还是开始新意图。
+
 ### 规则求值
 
 `evaluateRuleAst(ast, context)` 按三值语义把规则 AST 节点求值为 `TRUE`、`FALSE` 或 `UNKNOWN`。调用方通过 `RuleEvaluationContext.getMetric` 提供指标观测；缺失、`NULL` 或 `INVALID` 的观测产生 `UNKNOWN`。`evaluateRuleOutcomes` 把规则结果聚合为 `HIT`、`INSUFFICIENT_DATA` 或 `NO_HIT`。
@@ -59,6 +63,7 @@ kind: "package-reference"
 | `src/objects.ts` | 含 `RiskEventHistory` 的领域对象、状态枚举与类别到提案类型的映射 |
 | `src/state-machines.ts` | 转移行类型、查询辅助函数、全部转移表、AttackEvent 推导、任务到采集状态映射 |
 | `src/attack-events.ts` | AttackEvent 关联过滤、关联状态推导与规则命中关联候选选择 |
+| `src/proposals.ts` | Proposal 类别映射、目录校验、终态、合法后续操作与意图比较 |
 | `src/scoring.ts` | 三值结果类型、严重度分段、分值与严重度计算、提案选择、恢复连续窗口 |
 | `src/rule-evaluation.ts` | 指标观测与求值上下文、基于规则 DSL 的 AST 求值 |
 | `src/index.ts` | 公共再导出 |

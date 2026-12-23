@@ -270,13 +270,21 @@ export const attackAssociationConfigSchema = z.strictObject({
 /** Attack association config. */
 export type AttackAssociationConfig = z.infer<typeof attackAssociationConfigSchema>
 
-/** Proposal catalog entry: closed category and its allowed proposal types. */
+/** Proposal catalog entry: closed category, its allowed proposal types, and allowed target types. */
 export const proposalCatalogEntrySchema = z.strictObject({
   category: z.enum(PROPOSAL_CATEGORIES),
   proposalTypes: z.array(z.enum(Object.values(PROPOSAL_TYPES_BY_CATEGORY).flat())).min(1),
+  allowedTargets: z.array(idSchema).min(1),
 })
 /** Proposal catalog entry. */
 export type ProposalCatalogEntry = z.infer<typeof proposalCatalogEntrySchema>
+
+/** Proposal expiry policy: submitted proposals expire after the submitted TTL. */
+export const proposalExpiryConfigSchema = z.strictObject({
+  submittedTtl: durationSchema.default('7d'),
+})
+/** Proposal expiry policy. */
+export type ProposalExpiryConfig = z.infer<typeof proposalExpiryConfigSchema>
 
 /** Notification config (§7.2, §9). Webhook endpoint, types, dedupe, retry. */
 export const notificationConfigSchema = z.strictObject({
@@ -613,6 +621,7 @@ export const businessConfigSchema = z.strictObject({
   risk: riskConfigSchema.prefault({}),
   attackAssociation: attackAssociationConfigSchema.optional(),
   proposalCatalog: z.array(proposalCatalogEntrySchema).min(1),
+  proposalExpiry: proposalExpiryConfigSchema.prefault({}),
   notification: notificationConfigSchema,
   retention: retentionConfigSchema,
   lateData: lateDataConfigSchema.optional(),

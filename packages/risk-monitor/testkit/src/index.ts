@@ -224,7 +224,8 @@ export function makeTestBusinessConfig(): BusinessConfig {
       requiredNoHitWindows: 2,
       dataQualityRequired: 'NORMAL',
     },
-    proposalCatalog: [{ category: 'GENERAL', proposalTypes: ['ESCALATE', 'NOTIFY', 'SUPPRESS'] }],
+    proposalCatalog: [{ category: 'GENERAL', proposalTypes: ['ESCALATE', 'NOTIFY', 'SUPPRESS'], allowedTargets: ['SERVICE', 'ACCOUNT', 'API'] }],
+    proposalExpiry: { submittedTtl: '7d' },
     concurrency: { global: 8, collection: 3, evaluation: 2, notification: 1, report: 1 },
     notification: {
       types: ['CYCLE_COMPLETED', 'RISK_ALERT', 'COVERAGE_ALERT', 'DELIVERY_FAILURE'],

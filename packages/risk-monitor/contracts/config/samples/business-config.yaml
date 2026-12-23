@@ -451,10 +451,17 @@ proposalCatalog:
       - ESCALATE
       - NOTIFY
       - SUPPRESS
+    allowedTargets:
+      - SERVICE
+      - ACCOUNT
   - category: ACCOUNT
     proposalTypes:
       - ACCOUNT_REVIEW
       - ACCOUNT_LOCK
+    allowedTargets:
+      - ACCOUNT
+proposalExpiry:
+  submittedTtl: 7d
 notification:
   types:
     - CYCLE_COMPLETED

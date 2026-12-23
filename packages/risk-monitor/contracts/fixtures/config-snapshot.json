@@ -868,6 +868,10 @@
           "ESCALATE",
           "NOTIFY",
           "SUPPRESS"
+        ],
+        "allowedTargets": [
+          "SERVICE",
+          "ACCOUNT"
         ]
       },
       {
@@ -875,9 +879,15 @@
         "proposalTypes": [
           "ACCOUNT_REVIEW",
           "ACCOUNT_LOCK"
+        ],
+        "allowedTargets": [
+          "ACCOUNT"
         ]
       }
     ],
+    "proposalExpiry": {
+      "submittedTtl": "7d"
+    },
     "notification": {
       "types": [
         "CYCLE_COMPLETED",

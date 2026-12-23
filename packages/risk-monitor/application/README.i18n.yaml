@@ -32,6 +32,9 @@
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/attack-event-association:
   en: fefc09cda9e6668b
   zh: 4d9f4ce580d10141
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/proposal-lifecycle:
+  en: 861e30c40fa166a7
+  zh: d2c991c3da66070a
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/configuration-snapshots-and-hot-reload:
   en: 8bc6b6686fa16a09
   zh: c1253f9443f572c1
@@ -66,8 +69,8 @@
   en: 242e958788a1be45
   zh: b6a8e205983d6728
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 9bcca5b869434c30
-  zh: 23f5b0f2f4ea9a33
+  en: 2f2457c13b4afdde
+  zh: c5b7565e0866e818
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633

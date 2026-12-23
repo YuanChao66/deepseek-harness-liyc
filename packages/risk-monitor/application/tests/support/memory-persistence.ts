@@ -27,6 +27,8 @@ import type {
   AttackEvent,
   AttackEventLink,
   Evidence,
+  Proposal,
+  ProposalReviewRecord,
   RiskCycle,
   RiskEvent,
   RiskEventHistory,
@@ -37,6 +39,8 @@ interface State {
   cycles: Map<string, RiskCycle>
   attackEvents: Map<string, AttackEvent>
   attackLinks: Map<string, AttackEventLink>
+  proposals: Map<string, Proposal>
+  proposalReviews: ProposalReviewRecord[]
   transitions: RiskCycleTransitionRecord[]
   evidence: Evidence[]
   history: RiskEventHistory[]
@@ -50,6 +54,8 @@ function emptyState(): State {
     cycles: new Map(),
     attackEvents: new Map(),
     attackLinks: new Map(),
+    proposals: new Map(),
+    proposalReviews: [],
     transitions: [],
     evidence: [],
     history: [],
@@ -103,6 +109,24 @@ function listAttackEventsByType(state: State, attackType: string): AttackEvent[]
     .filter(event => event.attackType === attackType)
     .sort((left, right) => Date.parse(left.lastSeenAt) - Date.parse(right.lastSeenAt)
       || left.attackEventId.localeCompare(right.attackEventId))
+}
+
+function listProposalsByRiskEvent(state: State, riskEventId: string): Proposal[] {
+  return [...state.proposals.values()].filter(proposal => proposal.riskEventId === riskEventId)
+}
+
+function listProposalsByRiskCycle(state: State, riskCycleId: string): Proposal[] {
+  return [...state.proposals.values()].filter(proposal => proposal.riskCycleId === riskCycleId)
+}
+
+function listExpirableProposals(state: State, now: string): Proposal[] {
+  return [...state.proposals.values()].filter(proposal =>
+    proposal.status === 'SUBMITTED' && proposal.expiresAt !== null && proposal.expiresAt !== undefined
+      && Date.parse(proposal.expiresAt) <= Date.parse(now))
+}
+
+function listProposalReviews(state: State, proposalId: string): ProposalReviewRecord[] {
+  return state.proposalReviews.filter(review => review.proposalId === proposalId)
 }
 
 /** Transaction and snapshot view over the in-memory state. */
@@ -190,6 +214,30 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   listAttackEventsByType(attackType: string): AttackEvent[] {
     return listAttackEventsByType(this.state, attackType)
   }
+  getProposal(proposalId: string): Proposal | null {
+    return this.state.proposals.get(proposalId) ?? null
+  }
+  putProposal(proposal: Proposal): void {
+    this.state.proposals.set(proposal.proposalId, proposal)
+  }
+  listProposalsByRiskEvent(riskEventId: string): Proposal[] {
+    return listProposalsByRiskEvent(this.state, riskEventId)
+  }
+  listProposalsByRiskCycle(riskCycleId: string): Proposal[] {
+    return listProposalsByRiskCycle(this.state, riskCycleId)
+  }
+  listExpirableProposals(now: string): Proposal[] {
+    return listExpirableProposals(this.state, now)
+  }
+  insertProposalReview(review: ProposalReviewRecord): void {
+    if (this.state.proposalReviews.some(item => item.reviewId === review.reviewId)) {
+      throw new Error(`Proposal review ${review.reviewId} already exists`)
+    }
+    this.state.proposalReviews.push(review)
+  }
+  listProposalReviews(proposalId: string): ProposalReviewRecord[] {
+    return listProposalReviews(this.state, proposalId)
+  }
   insertOutbox(): never { return notUsed() }
   getTask(): never { return notUsed() }
   putTask(): never { return notUsed() }
@@ -274,6 +322,21 @@ export class MemoryRiskPersistence implements PersistencePort {
   }
   async listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
     return listAttackEventsByType(this.state, attackType)
+  }
+  async getProposal(proposalId: string): Promise<Proposal | null> {
+    return this.state.proposals.get(proposalId) ?? null
+  }
+  async listProposalsByRiskEvent(riskEventId: string): Promise<Proposal[]> {
+    return listProposalsByRiskEvent(this.state, riskEventId)
+  }
+  async listProposalsByRiskCycle(riskCycleId: string): Promise<Proposal[]> {
+    return listProposalsByRiskCycle(this.state, riskCycleId)
+  }
+  async listExpirableProposals(now: string): Promise<Proposal[]> {
+    return listExpirableProposals(this.state, now)
+  }
+  async listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
+    return listProposalReviews(this.state, proposalId)
   }
   async listAuditRecords(action?: string): Promise<AuditRecord[]> {
     return listAuditsFor(this.state, action)

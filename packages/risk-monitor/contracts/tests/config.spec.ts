@@ -289,8 +289,8 @@ const businessConfig: BusinessConfig = {
     ],
   },
   proposalCatalog: [
-    { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW', 'ACCOUNT_LOCK'] },
-    { category: 'GENERAL', proposalTypes: ['ESCALATE'] },
+    { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW', 'ACCOUNT_LOCK'], allowedTargets: ['ACCOUNT'] },
+    { category: 'GENERAL', proposalTypes: ['ESCALATE'], allowedTargets: ['SERVICE', 'ACCOUNT'] },
   ],
   notification: {
     types: ['CYCLE_COMPLETED', 'RISK_ALERT', 'COVERAGE_ALERT', 'DELIVERY_FAILURE'],
@@ -560,10 +560,26 @@ describe('business config', () => {
     ).toEqual(expect.arrayContaining(['SCORING_BANDS_COVERAGE', 'SCORING_BANDS_ORDER']))
     expect(
       validateProposalCatalog([
-        { category: 'ACCOUNT', proposalTypes: ['IP_BLOCK'] },
-        { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW'] },
+        { category: 'ACCOUNT', proposalTypes: ['IP_BLOCK'], allowedTargets: ['ACCOUNT'] },
+        { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW'], allowedTargets: ['ACCOUNT'] },
       ]).map(issue => issue.code),
     ).toEqual(expect.arrayContaining(['INVALID_PROPOSAL_TYPE', 'DUPLICATE_PROPOSAL_CATEGORY']))
+  })
+
+  it('defaults the proposal expiry policy and requires allowed targets in the catalog', () => {
+    expect(businessConfigSchema.parse(businessConfig).proposalExpiry).toEqual({ submittedTtl: '7d' })
+    expect(() =>
+      businessConfigSchema.parse({
+        ...businessConfig,
+        proposalCatalog: [{ category: 'GENERAL', proposalTypes: ['ESCALATE'] }],
+      }),
+    ).toThrow()
+    expect(() =>
+      businessConfigSchema.parse({
+        ...businessConfig,
+        proposalExpiry: { submittedTtl: 'forever' },
+      }),
+    ).toThrow()
   })
 
   it('rejects unknown references and invalid rules in a business config', () => {

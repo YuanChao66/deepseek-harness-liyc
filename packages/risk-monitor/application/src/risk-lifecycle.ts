@@ -31,6 +31,7 @@ import {
   type AuditRecord,
   type DataQuality,
   type Evidence,
+  type Proposal,
   type RiskCycle,
   type RiskCycleEvent,
   type RiskCycleStatus,
@@ -51,6 +52,7 @@ import {
   type RiskCycleTransitionRecord,
 } from './persistence.ts'
 import type { AuditPort, ClockPort, IdGeneratorPort, LoggerPort } from './ports.ts'
+import type { ProposalService } from './proposals.ts'
 
 /** Configuration source supplying the validated risk recovery settings. */
 export interface RiskLifecycleConfigPort {
@@ -74,6 +76,8 @@ export interface RiskLifecycleDeps {
   readonly config: RiskLifecycleConfigPort
   /** Attack-event association service required when attack association is configured. */
   readonly attackEvents?: AttackEventService
+  /** Proposal lifecycle service; when absent no proposals are generated from rule hits. */
+  readonly proposals?: ProposalService
   /** Structured logger. */
   readonly logger?: LoggerPort
 }
@@ -221,6 +225,7 @@ export class RiskLifecycleService {
   private readonly audit: AuditPort
   private readonly config: RiskLifecycleConfigPort
   private readonly attackEvents: AttackEventService | undefined
+  private readonly proposals: ProposalService | undefined
   private readonly logger: LoggerPort | undefined
 
   /**
@@ -234,6 +239,7 @@ export class RiskLifecycleService {
     this.audit = deps.audit
     this.config = deps.config
     this.attackEvents = deps.attackEvents
+    this.proposals = deps.proposals
     this.logger = deps.logger
   }
 
@@ -347,6 +353,9 @@ export class RiskLifecycleService {
           evidence,
           linkedRiskEventId: null,
         })
+        const plannedProposals = this.planProposalChanges(tx, {
+          riskEvent, riskCycle, input, binding, now, evidence,
+        })
         const result = await this.persistence.commitRiskAggregate({
           riskEvent,
           riskCycle,
@@ -355,11 +364,13 @@ export class RiskLifecycleService {
           history: [history],
           attackEvents: planned.attackEvents,
           attackEventLinks: planned.attackEventLinks,
+          proposals: plannedProposals.proposals,
           journal: { actor: 'risk-monitor-evaluator', at: now },
           idempotencyKey: evaluationKey,
         }, tx)
         if (!result.replayed) tx.insertAuditRecord(audit)
         if (!result.replayed) for (const record of planned.audits) tx.insertAuditRecord(record)
+        if (!result.replayed) for (const record of plannedProposals.audits) tx.insertAuditRecord(record)
         if (result.replayed) return this.replayedEvaluation(tx, 'CREATED', riskEventId, riskCycleId)
         return { kind: 'CREATED', riskEvent, riskCycle, transition: null, history, evidence, replayed: false }
       }
@@ -459,6 +470,9 @@ export class RiskLifecycleService {
           evidence,
           linkedRiskEventId: existing.riskEventId,
         })
+        const plannedProposals = this.planProposalChanges(tx, {
+          riskEvent, riskCycle, input, binding, now, evidence,
+        })
         const result = await this.persistence.commitRiskAggregate({
           riskEvent,
           riskCycle,
@@ -467,11 +481,13 @@ export class RiskLifecycleService {
           history: [history],
           attackEvents: planned.attackEvents,
           attackEventLinks: planned.attackEventLinks,
+          proposals: plannedProposals.proposals,
           journal: { actor: 'risk-monitor-evaluator', at: now },
           idempotencyKey: evaluationKey,
         }, tx)
         if (!result.replayed) tx.insertAuditRecord(audit)
         if (!result.replayed) for (const record of planned.audits) tx.insertAuditRecord(record)
+        if (!result.replayed) for (const record of plannedProposals.audits) tx.insertAuditRecord(record)
         if (result.replayed) return this.replayedEvaluation(tx, 'CREATED', existing.riskEventId, riskCycleId)
         return { kind: 'CREATED', riskEvent, riskCycle, transition, history, evidence, replayed: false }
       }
@@ -645,6 +661,9 @@ export class RiskLifecycleService {
         evidence,
         linkedRiskEventId: existing.riskEventId,
       })
+      const plannedProposals = this.planProposalChanges(tx, {
+        riskEvent, riskCycle, input, binding, now, evidence,
+      })
       const result = await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
@@ -653,11 +672,13 @@ export class RiskLifecycleService {
         history: history === null ? [] : [history],
         attackEvents: planned.attackEvents,
         attackEventLinks: planned.attackEventLinks,
+        proposals: plannedProposals.proposals,
         journal: { actor: 'risk-monitor-evaluator', at: now },
         idempotencyKey: evaluationKey,
       }, tx)
       if (!result.replayed) tx.insertAuditRecord(audit)
       if (!result.replayed) for (const record of planned.audits) tx.insertAuditRecord(record)
+      if (!result.replayed) for (const record of plannedProposals.audits) tx.insertAuditRecord(record)
       if (result.replayed) return this.replayedEvaluation(tx, 'UPDATED', existing.riskEventId, active.riskCycleId)
       return { kind: 'UPDATED', riskEvent, riskCycle, transition, history, evidence, replayed: false }
     })
@@ -726,6 +747,36 @@ export class RiskLifecycleService {
       audits.push(...derived.audits)
     }
     return { attackEvents, attackEventLinks, audits }
+  }
+
+  /**
+   * Plan rule-hit proposal generation inside the caller's write transaction.
+   * Only HIT evaluations with evidence and a configured ProposalService can
+   * generate a proposal; the returned rows join the risk-aggregate commit.
+   */
+  private planProposalChanges(
+    tx: PersistenceWriteTransaction,
+    args: {
+      readonly riskEvent: RiskEvent
+      readonly riskCycle: RiskCycle
+      readonly input: RiskEvaluationInput
+      readonly binding: ConfigBinding
+      readonly now: string
+      readonly evidence: Evidence | null
+    },
+  ): { readonly proposals: Proposal[]; readonly audits: AuditRecord[] } {
+    if (this.proposals === undefined || args.evidence === null || args.input.evaluationStatus !== 'HIT') {
+      return { proposals: [], audits: [] }
+    }
+    const plan = this.proposals.planRuleHitProposal(tx, {
+      riskEvent: args.riskEvent,
+      riskCycle: args.riskCycle,
+      input: args.input,
+      binding: args.binding,
+      now: args.now,
+      evidence: args.evidence,
+    })
+    return { proposals: [...plan.proposals], audits: [...plan.audits] }
   }
 
   /**

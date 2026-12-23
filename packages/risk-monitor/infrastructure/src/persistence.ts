@@ -55,6 +55,8 @@ import {
   type Inbox,
   type InspectionCycle,
   type Outbox,
+  type Proposal,
+  type ProposalReviewRecord,
   type RiskCycle,
   type RiskEvent,
   type RiskEventHistory,
@@ -295,6 +297,61 @@ function mapAttackEventLink(row: Row): AttackEventLink {
     validTo,
     source: text(row, 'source') as AttackEventLink['source'],
     invalidated: num(row, 'invalidated') === 1,
+  }
+}
+
+/** Map a task row to the domain object. */
+/** Map a proposal row. */
+function mapProposal(row: Row): Proposal {
+  const createdAt = textOrNull(row, 'created_at') ?? '1970-01-01T00:00:00.000Z'
+  const submittedAt = textOrNull(row, 'submitted_at')
+  const withdrawnAt = textOrNull(row, 'withdrawn_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    updatedAt: withdrawnAt ?? submittedAt ?? createdAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'proposal_id'),
+    proposalId: text(row, 'proposal_id'),
+    riskEventId: text(row, 'risk_event_id'),
+    riskCycleId: text(row, 'risk_cycle_id'),
+    category: text(row, 'category') as Proposal['category'],
+    proposalType: text(row, 'proposal_type') as Proposal['proposalType'],
+    title: text(row, 'title'),
+    summary: text(row, 'summary'),
+    recommendation: text(row, 'recommendation'),
+    reason: text(row, 'reason'),
+    applicableTargets: parseJson<Proposal['applicableTargets']>(row.applicable_targets_json),
+    ruleRefs: parseJson<Proposal['ruleRefs']>(row.rule_refs_json),
+    evidenceRefs: parseJson<Proposal['evidenceRefs']>(row.evidence_refs_json),
+    status: text(row, 'status') as Proposal['status'],
+    version: num(row, 'version'),
+    createdBy: text(row, 'created_by'),
+    createdAt,
+    submittedAt,
+    withdrawnAt,
+    supersededBy: textOrNull(row, 'superseded_by'),
+    expiresAt: textOrNull(row, 'expires_at'),
+    idempotencyKeyHash: text(row, 'idempotency_key_hash'),
+  }
+}
+
+/** Map a proposal_review row. */
+function mapProposalReview(row: Row): ProposalReviewRecord {
+  const recordedAt = text(row, 'recorded_at')
+  const note = textOrNull(row, 'note')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: recordedAt,
+    updatedAt: recordedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'audit_ref'),
+    reviewId: text(row, 'review_id'),
+    proposalId: text(row, 'proposal_id'),
+    proposalVersion: num(row, 'proposal_version'),
+    reviewer: text(row, 'reviewer'),
+    outcome: text(row, 'outcome') as ProposalReviewRecord['outcome'],
+    ...(note === null ? {} : { note }),
+    recordedAt,
   }
 }
 
@@ -871,6 +928,52 @@ function updateAttackEventLinkRow(db: DatabaseSync, link: AttackEventLink): void
   }
 }
 
+/** Insert or update a proposal row. */
+function upsertProposal(db: DatabaseSync, proposal: Proposal): void {
+  db.prepare(
+    'INSERT INTO proposal (proposal_id, risk_event_id, risk_cycle_id, category, proposal_type, title, summary, recommendation, reason, applicable_targets_json, rule_refs_json, evidence_refs_json, status, version, created_by, created_at, submitted_at, withdrawn_at, superseded_by, expires_at, idempotency_key_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(proposal_id) DO UPDATE SET risk_event_id = excluded.risk_event_id, risk_cycle_id = excluded.risk_cycle_id, category = excluded.category, proposal_type = excluded.proposal_type, title = excluded.title, summary = excluded.summary, recommendation = excluded.recommendation, reason = excluded.reason, applicable_targets_json = excluded.applicable_targets_json, rule_refs_json = excluded.rule_refs_json, evidence_refs_json = excluded.evidence_refs_json, status = excluded.status, version = excluded.version, created_by = excluded.created_by, created_at = excluded.created_at, submitted_at = excluded.submitted_at, withdrawn_at = excluded.withdrawn_at, superseded_by = excluded.superseded_by, expires_at = excluded.expires_at, idempotency_key_hash = excluded.idempotency_key_hash',
+  ).run(
+    proposal.proposalId,
+    proposal.riskEventId,
+    proposal.riskCycleId,
+    proposal.category,
+    proposal.proposalType,
+    proposal.title,
+    proposal.summary,
+    proposal.recommendation,
+    proposal.reason,
+    JSON.stringify(proposal.applicableTargets),
+    JSON.stringify(proposal.ruleRefs),
+    JSON.stringify(proposal.evidenceRefs),
+    proposal.status,
+    proposal.version,
+    proposal.createdBy,
+    proposal.createdAt,
+    nullable(proposal.submittedAt),
+    nullable(proposal.withdrawnAt),
+    nullable(proposal.supersededBy),
+    nullable(proposal.expiresAt),
+    proposal.idempotencyKeyHash,
+  )
+}
+
+/** Insert an append-only proposal_review row. */
+function insertProposalReviewRow(db: DatabaseSync, review: ProposalReviewRecord): void {
+  db.prepare(
+    'INSERT INTO proposal_review (review_id, proposal_id, proposal_version, reviewer, outcome, note, recorded_at, audit_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    review.reviewId,
+    review.proposalId,
+    review.proposalVersion,
+    review.reviewer,
+    review.outcome,
+    nullable(review.note),
+    review.recordedAt,
+    review.auditRef,
+  )
+}
+
 /** Insert an outbox row. */
 function insertOutboxRow(db: DatabaseSync, outbox: Outbox): void {
   db.prepare(
@@ -1143,6 +1246,36 @@ function readAttackEventsByType(db: DatabaseSync, attackType: string): AttackEve
   return rows.map(row => mapAttackEvent(toRow(row)))
 }
 
+/** Read a proposal from a database handle. */
+function readProposal(db: DatabaseSync, proposalId: string): Proposal | null {
+  const row = db.prepare('SELECT * FROM proposal WHERE proposal_id = ?').get(proposalId)
+  return row === undefined ? null : mapProposal(toRow(row))
+}
+
+/** List proposals of one risk event in creation order. */
+function readProposalsByRiskEvent(db: DatabaseSync, riskEventId: string): Proposal[] {
+  const rows = db.prepare('SELECT * FROM proposal WHERE risk_event_id = ? ORDER BY created_at, proposal_id').all(riskEventId)
+  return rows.map(row => mapProposal(toRow(row)))
+}
+
+/** List proposals of one risk cycle in creation order. */
+function readProposalsByRiskCycle(db: DatabaseSync, riskCycleId: string): Proposal[] {
+  const rows = db.prepare('SELECT * FROM proposal WHERE risk_cycle_id = ? ORDER BY created_at, proposal_id').all(riskCycleId)
+  return rows.map(row => mapProposal(toRow(row)))
+}
+
+/** List submitted proposals whose expiry time is at or before the given instant. */
+function readExpirableProposals(db: DatabaseSync, now: string): Proposal[] {
+  const rows = db.prepare("SELECT * FROM proposal WHERE status = 'SUBMITTED' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, proposal_id").all(now)
+  return rows.map(row => mapProposal(toRow(row)))
+}
+
+/** List review records of one proposal in append order. */
+function readProposalReviews(db: DatabaseSync, proposalId: string): ProposalReviewRecord[] {
+  const rows = db.prepare('SELECT * FROM proposal_review WHERE proposal_id = ? ORDER BY recorded_at, rowid').all(proposalId)
+  return rows.map(row => mapProposalReview(toRow(row)))
+}
+
 /** Read a task from a database handle. */
 function readTask(db: DatabaseSync, taskId: string): Task | null {
   const row = db.prepare('SELECT * FROM task WHERE task_id = ?').get(taskId)
@@ -1325,6 +1458,34 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     return readAttackEventsByType(this.db, attackType)
   }
 
+  getProposal(proposalId: string): Proposal | null {
+    return readProposal(this.db, proposalId)
+  }
+
+  putProposal(proposal: Proposal): void {
+    upsertProposal(this.db, proposal)
+  }
+
+  listProposalsByRiskEvent(riskEventId: string): Proposal[] {
+    return readProposalsByRiskEvent(this.db, riskEventId)
+  }
+
+  listProposalsByRiskCycle(riskCycleId: string): Proposal[] {
+    return readProposalsByRiskCycle(this.db, riskCycleId)
+  }
+
+  listExpirableProposals(now: string): Proposal[] {
+    return readExpirableProposals(this.db, now)
+  }
+
+  insertProposalReview(review: ProposalReviewRecord): void {
+    insertProposalReviewRow(this.db, review)
+  }
+
+  listProposalReviews(proposalId: string): ProposalReviewRecord[] {
+    return readProposalReviews(this.db, proposalId)
+  }
+
   insertOutbox(outbox: Outbox): void {
     insertOutboxRow(this.db, outbox)
   }
@@ -1473,6 +1634,26 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   listAttackEventsByType(attackType: string): AttackEvent[] {
     return readAttackEventsByType(this.db, attackType)
+  }
+
+  getProposal(proposalId: string): Proposal | null {
+    return readProposal(this.db, proposalId)
+  }
+
+  listProposalsByRiskEvent(riskEventId: string): Proposal[] {
+    return readProposalsByRiskEvent(this.db, riskEventId)
+  }
+
+  listProposalsByRiskCycle(riskCycleId: string): Proposal[] {
+    return readProposalsByRiskCycle(this.db, riskCycleId)
+  }
+
+  listExpirableProposals(now: string): Proposal[] {
+    return readExpirableProposals(this.db, now)
+  }
+
+  listProposalReviews(proposalId: string): ProposalReviewRecord[] {
+    return readProposalReviews(this.db, proposalId)
   }
 
   getTask(taskId: string): Task | null {
@@ -1785,6 +1966,26 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
 
   async listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
     return readAttackEventsByType(this.requireReader(), attackType)
+  }
+
+  async getProposal(proposalId: string): Promise<Proposal | null> {
+    return readProposal(this.requireReader(), proposalId)
+  }
+
+  async listProposalsByRiskEvent(riskEventId: string): Promise<Proposal[]> {
+    return readProposalsByRiskEvent(this.requireReader(), riskEventId)
+  }
+
+  async listProposalsByRiskCycle(riskCycleId: string): Promise<Proposal[]> {
+    return readProposalsByRiskCycle(this.requireReader(), riskCycleId)
+  }
+
+  async listExpirableProposals(now: string): Promise<Proposal[]> {
+    return readExpirableProposals(this.requireReader(), now)
+  }
+
+  async listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
+    return readProposalReviews(this.requireReader(), proposalId)
   }
 
   async getEvent(eventId: string): Promise<RiskMonitorEvent | null> {

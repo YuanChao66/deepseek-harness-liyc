@@ -48,7 +48,7 @@ kind: "package-reference"
 
 `logSources[]` 登记应用日志源。`MYSQL_LOG_TABLE` 源要求 `APPLICATION_LOG` 映射、匹配的 `sourceSchema`，以及指向同一源的查询模板；`SSH_FILE` 源要求已登记的只读 `commandTemplateId` 声明 `keyword` 参数、已配置 SSH 端点，且不得携带采集映射。校验拒绝 `sources` 与 `logSources` 间重复的日志源 id、`fieldWhitelist` 外的列、空条件的 `errorClassMapping` 规则，以及范围、条数、字节或超时超过全局 `queries.limits` 上限的单源 `queryLimits`。`collectApplicationLogsInputSchema` 接受逻辑源 id、可选显式范围与 `WINDOW` 或 `BACKFILL` 模式；`queryApplicationLogsInputSchema` 只接受逻辑源 id 与过滤条件，默认最近一小时，拒绝超过 24 小时的范围，`limit` 默认 100、最大 500，`keyword` 最多 256 字符且只拒绝换行与控制字符。
 
-`businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。可选的 `risk` 块设置恢复所需的 `requiredNoHitWindows`（正整数，默认 2）与 `dataQualityRequired`（字面量 `NORMAL`，默认 `NORMAL`）；省略该块时按默认值解析。可选的 `attackAssociation` 块设置规则命中自动关联的 `attackType`、`basis`、[0, 1] 内的 `confidence` 与作为时长解析的复用 `window`；省略该块时禁用自动关联。
+`businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。可选的 `risk` 块设置恢复所需的 `requiredNoHitWindows`（正整数，默认 2）与 `dataQualityRequired`（字面量 `NORMAL`，默认 `NORMAL`）；省略该块时按默认值解析。可选的 `attackAssociation` 块设置规则命中自动关联的 `attackType`、`basis`、[0, 1] 内的 `confidence` 与作为时长解析的复用 `window`；省略该块时禁用自动关联。`proposalCatalog` 列出每个类别及其允许的 `proposalTypes` 与非空 `allowedTargets`；`proposalExpiry.submittedTtl` 设置已提交 Proposal 的过期时长（默认 `7d`）。
 
 ### 持久化
 

@@ -44,6 +44,10 @@ kind: "package-reference"
 
 `AttackEventService` 维护 AttackEvent 聚合，但不单独执行状态转换。`planRuleHitAssociation` 在固定 `attackAssociation` 配置生效时于评估事务内运行：复用已有效关联到触发 RiskEvent 的 AttackEvent，或窗口内同类型的最新未关闭事件，否则新建事件；风险事件尚未关联时追加 `AUTO` 关联，合并 Evidence 引用与最新 `lastSeenAt`，并根据关联的 RiskEvent 与 RiskCycle 推导状态与严重度。`linkRiskEvent` 追加带依据、置信度、操作者与原因的 `MANUAL` 关联，拒绝重复的有效人工关联，且不改动已有自动关联；`invalidateLink` 用 `validTo` 标记关联失效，并根据剩余有效关联重新推导事件，不改变关联的 RiskEvent 或 RiskCycle。`RiskLifecycleService` 在风险聚合事务中提交计划好的攻击事件变更，并审计 `attack.association`、`attack.link`、`attack.link.invalidate` 与 `attack.derivation` 记录，被拒绝的操作标记为 `REJECTED`；已配置关联但缺少 `AttackEventService` 时以 `RISK_MONITOR_ATTACK_ASSOCIATION_UNAVAILABLE` 失败。
 
+### Proposal 生命周期
+
+`ProposalService` 根据规则命中评估创建 Proposal，并管理其人工审查生命周期。`planRuleHitProposal` 在评估事务内运行：选择带 `proposalType` 的最高优先级命中规则，按固定 `proposalCatalog` 校验类别、类型与主体目标类型，并按风险周期、主体与提案类型去重。`manageProposal` 处理 `CREATE_DRAFT`、`APPEND_VERSION`、`SUBMIT` 与 `WITHDRAW`：`ruleRefs` 由服务端从固定快照的命中规则或配置规则中选出，拒绝 Agent 传入规则引用；`APPEND_VERSION` 仅对同意图替换先前版本，不同意图创建版本 1 的新 Proposal；`SUBMIT` 写入 `submittedAt` 并按 `proposalExpiry.submittedTtl` 计算确定性 `expiresAt`；已提交 Proposal 不得原地覆盖，版本冲突以 `RISK_MONITOR_VERSION_CONFLICT` 失败。`expireDueProposals` 是确定性且幂等的扫描，用 `EXPIRE` 转换使到期的 `SUBMITTED` Proposal 过期。`recordReview` 只追加 `ACKNOWLEDGED`、`DISMISSED` 或 `NEEDS_MORE_INFO` 审查记录，不改变 Proposal、风险周期、分数、严重度或证据；不存在 `APPROVED` 或 `REJECTED` 状态，不执行动作，`NOTIFY` 仅作为建议。接受与拒绝的操作都写审计。
+
 ### 配置快照与热更新
 
 `ConfigService` 通过 `BusinessConfigPort` 加载业务配置，用冻结模式与交叉引用检查校验，为 DSH 运行时配置、业务配置与调度计算规范化 SHA-256 哈希，并通过 `ConfigSnapshotContentPort` 保存不可变的 `ConfigSnapshot` 行及旁路内容。`activateInitialSnapshot` 在存储打开后复用完全相同的活动快照，或创建版本 1。`reload` 校验新配置；校验失败时保留活动快照、记录警告与 `REJECTED` 审计；成功时在配置存储中原子比较 `expectedVersion`，把旧活动快照标为 `SUPERSEDED`，并在同一事务中插入新活动快照与审计记录。`rollback` 校验目标快照保存的内容与凭证引用，然后创建新活动版本并把 `rolledBackFrom` 设为旧活动快照；目标行保持不变，旧活动行变为 `ROLLED_BACK`。`bindNewWork` 与 `resolveBinding` 为新创建的任务和周期固定当前活动快照。每次读取内容都会重新读取旁路文件并把规范化哈希与快照行比较，因此缺失或被篡改的内容会以 `CONFIG_SNAPSHOT_CONTENT_INVALID` 失败，而不是返回缓存数据。可选的 `CredentialReferencePort` 校验会报告缺失的凭证引用。`CredentialAdapter` 在 `CredentialProviderPort` 之上实现该端口：每次访问都解析当前值，通过 `describe` 校验已配置引用而不解析值；当提供者缺失或引用缺失、未配置、为空或无效时，以结构化错误和 `REJECTED` 审计记录失败关闭。DSH 凭证服务不提供过期或撤销信号；适配器支持提供者返回的可选 `expiresAt` 时间戳，对已过期凭证以 `CREDENTIAL_EXPIRED` 拒绝；已撤销或不可用的引用解析不到值，并在下一次访问时失败关闭。轮换审计只记录引用名、签名密钥 id 与变更类型；管理员签名密钥基线在快照激活或重载时建立，已跟踪引用在重载间累积，基线建立失败会在下一个更新事件重试。适配器拒绝签名密钥环中的私钥 PEM 材料。`ConfigService` 从 `sources[].credentialRef`、`targets[].credentialRef`、`notification.webhook.credentialRef` 与 `admin.signingKeyRef` 收集引用；Host 组合提供该适配器。`ConfigService` 还在激活前校验内嵌的源与组件映射，校验失败时以 `RISK_MONITOR_BUSINESS_CONFIG_INVALID` 拒绝且不写入快照，并把已提交快照 id 写到每个源与清单；读取快照时会校验这些绑定。
@@ -120,6 +124,7 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/errors.ts` | 结构化 `HarnessError` 子类、风险生命周期错误码与锁持有者元数据 |
 | `src/risk-lifecycle.ts` | `RiskLifecycleService`：评估到风险映射、恢复计数、周期转换、历史、Evidence 与管理员周期操作 |
 | `src/attack-association.ts` | `AttackEventService`：规则命中关联、人工关联、关联失效、推导状态与严重度及审计 |
+| `src/proposals.ts` | `ProposalService`：规则命中创建提案、草稿与版本管理、提交、撤回、过期扫描、审查记录及审计 |
 | `src/events.ts` | 时间戳规范化、事件 DTO 构造、映射行与指标标准化、幂等、状态与生命周期转换、迟到数据判定 |
 | `src/event-lifecycle.ts` | `EventLifecycleService` 接收、版本化、替代、隔离处置、迟到重算与丢弃告警以及审计记录 |
 | `src/collection-ports.ts` | MySQL 源客户端、连接规格、查询请求/结果与结构化源客户端错误端口 |
