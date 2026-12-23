@@ -586,7 +586,7 @@ describe('business config', () => {
     expect(codes).toContain('UNKNOWN_QUERY_SOURCE')
   })
 
-  it('defers operation registry checks to runtime rule loading', () => {
+  it('rejects unregistered operation references at config load', () => {
     const withOperationRule: BusinessConfig = {
       ...businessConfig,
       ruleProfiles: [
@@ -607,7 +607,15 @@ describe('business config', () => {
         },
       ],
     }
-    expect(validateBusinessConfig(withOperationRule)).toEqual([])
+    expect(validateBusinessConfig(withOperationRule).map(issue => issue.code)).toContain('UNKNOWN_OPERATION')
+    const registered: BusinessConfig = {
+      ...withOperationRule,
+      operationCatalog: [
+        { operationId: 'op-withdraw', name: 'Withdraw' },
+        { operationId: 'op-transfer', name: 'Transfer' },
+      ],
+    }
+    expect(validateBusinessConfig(registered)).toEqual([])
     const metricDefinitions = withOperationRule.metricProfiles.flatMap(profile => profile.metrics)
     const rules = withOperationRule.ruleProfiles.flatMap(profile => profile.rules)
     expect(

@@ -1,0 +1,141 @@
+# R3 rule DSL sample: one rule per AST node kind and the operation catalog they reference.
+# Merge `operationCatalog` and `ruleProfiles` into a business configuration; TBD-003 owns production rule content.
+operationCatalog:
+  - operationId: op-login
+    name: User login
+  - operationId: op-transfer
+    name: Fund transfer
+ruleProfiles:
+  - ruleProfileId: rp-r3-sample
+    version: "1"
+    status: ACTIVE
+    rules:
+      - ruleId: rule-r3-all
+        version: "1"
+        name: All-node sample
+        category: BR-001
+        entityType: RISK_EVENT
+        when:
+          kind: all
+          nodes:
+            - kind: threshold
+              metric: transaction.count
+              op: gt
+              value: 0
+            - kind: compare
+              metric: transaction.count
+              op: gte
+              value: 1
+            - kind: between
+              metric: transaction.count
+              min: 0
+              max: 100
+            - kind: in
+              metric: transaction.count
+              values: [1, 2, 3]
+            - kind: exists
+              metric: transaction.count
+            - kind: windowAggregate
+              metric: transaction.count
+              aggregation: SUM
+              window: 5m
+            - kind: constant
+              value: true
+              type: BOOLEAN
+            - kind: metricRef
+              metricKey: transaction.count
+              version: "1"
+        score: 60
+        priority: 50
+        proposalType: ESCALATE
+        enabled: true
+      - ruleId: rule-r3-any
+        version: "1"
+        name: Any-node sample
+        category: BR-002
+        entityType: RISK_EVENT
+        when:
+          kind: any
+          nodes:
+            - kind: not
+              node:
+                kind: compare
+                metric: transaction.count
+                op: lt
+                value: 0
+            - kind: historicalMean
+              metric: transaction.count
+              baselineWindow: 7d
+              minSamples: 10
+              op: gt
+              multiplier: 1.5
+            - kind: movingAverage
+              metric: transaction.count
+              window: 1h
+              samples: 3
+              minSamples: 2
+              op: gt
+              multiplier: 1.2
+        score: 55
+        priority: 40
+        proposalType: NOTIFY
+        enabled: true
+      - ruleId: rule-r3-sequence
+        version: "1"
+        name: Sequence sample
+        category: BR-003
+        entityType: RISK_EVENT
+        when:
+          kind: sequence
+          events: [LOGIN, TRANSACTION]
+          count: 2
+          window: 5m
+          order: ORDERED
+        score: 70
+        priority: 60
+        proposalType: ESCALATE
+        enabled: true
+      - ruleId: rule-r3-interval
+        version: "1"
+        name: Interval sample
+        category: BR-003
+        entityType: RISK_EVENT
+        when:
+          kind: interval
+          eventType: API_ACCESS
+          fromStage: REQUEST_RECEIVED
+          toStage: BUSINESS_COMPLETED
+          statistic: P95
+          window: 5m
+          op: gt
+          value: 1000
+        score: 50
+        priority: 30
+        proposalType: NOTIFY
+        enabled: true
+      - ruleId: rule-r3-operations
+        version: "1"
+        name: Operation combination and flow sample
+        category: BR-001
+        entityType: RISK_EVENT
+        when:
+          kind: all
+          nodes:
+            - kind: operationCombination
+              operations: [op-login, op-transfer]
+              mode: ALL
+              window: 10m
+              groupBy: [SUBJECT]
+            - kind: operationFlow
+              stages:
+                - operation: op-login
+                  minCount: 1
+                - operation: op-transfer
+                  minCount: 1
+              order: ORDERED
+              window: 10m
+              violation: MISSING_REQUIRED
+        score: 80
+        priority: 70
+        proposalType: ESCALATE
+        enabled: true

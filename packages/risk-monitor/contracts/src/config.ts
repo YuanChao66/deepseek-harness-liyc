@@ -260,6 +260,14 @@ export const proposalCatalogEntrySchema = z.strictObject({
 /** Proposal catalog entry. */
 export type ProposalCatalogEntry = z.infer<typeof proposalCatalogEntrySchema>
 
+/** One registered business-operation identifier referenced by rule ASTs. */
+export const operationCatalogEntrySchema = z.strictObject({
+  operationId: idSchema,
+  name: z.string().min(1),
+})
+/** Registered business-operation entry. */
+export type OperationCatalogEntry = z.infer<typeof operationCatalogEntrySchema>
+
 /** Notification config (§7.2, §9). Webhook endpoint, types, dedupe, retry. */
 export const notificationConfigSchema = z.strictObject({
   types: z.array(z.enum(NOTIFICATION_TYPES)).min(1),
@@ -591,6 +599,8 @@ export const businessConfigSchema = z.strictObject({
   targets: z.array(targetConfigSchema).min(1),
   metricProfiles: z.array(metricProfileConfigSchema).min(1),
   ruleProfiles: z.array(ruleProfileConfigSchema).min(1),
+  /** Operations that rule AST `operationCombination`/`operationFlow` nodes may reference. */
+  operationCatalog: z.array(operationCatalogEntrySchema).optional(),
   scoring: scoringConfigSchema,
   proposalCatalog: z.array(proposalCatalogEntrySchema).min(1),
   notification: notificationConfigSchema,
@@ -1310,14 +1320,25 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     issues.push({ code: issue.code, path: `metricProfiles.${issue.path}`, message: issue.message })
   }
   const ruleProfileIds = new Set<string>()
+  const operationIds = new Set<string>()
+  for (const entry of config.operationCatalog ?? []) {
+    if (operationIds.has(entry.operationId)) {
+      issues.push({ code: 'DUPLICATE_OPERATION_ID', path: `operationCatalog.${entry.operationId}`, message: `Duplicate operation ${entry.operationId}` })
+    }
+    operationIds.add(entry.operationId)
+  }
   for (const profile of config.ruleProfiles) {
     if (ruleProfileIds.has(profile.ruleProfileId)) {
       issues.push({ code: 'DUPLICATE_RULE_PROFILE', path: `ruleProfiles.${profile.ruleProfileId}`, message: `Duplicate rule profile ${profile.ruleProfileId}` })
     }
     ruleProfileIds.add(profile.ruleProfileId)
     const ruleIssues = validateRuleSet(
-      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when })),
-      { metricDefinitions, skipMetricDefinitionValidation: true },
+      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when, score: rule.score, priority: rule.priority })),
+      {
+        metricDefinitions,
+        registeredOperations: (config.operationCatalog ?? []).map(entry => entry.operationId),
+        skipMetricDefinitionValidation: true,
+      },
     )
     for (const issue of ruleIssues) {
       issues.push({ code: issue.code, path: `ruleProfiles.${profile.ruleProfileId}.${issue.path}`, message: issue.message })

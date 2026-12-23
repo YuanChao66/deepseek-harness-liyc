@@ -694,11 +694,22 @@ export function validateRuleAst(
       case 'metricRef':
         checkMetric(node.metricKey, node.version, `${nodePath}.metricKey`)
         break
+      case 'constant': {
+        if (node.type === 'BOOLEAN' && node.value !== true && node.value !== false && node.value !== 'true' && node.value !== 'false') {
+          issues.push({ code: 'CONSTANT_TYPE_MISMATCH', path: `${nodePath}.value`, message: 'BOOLEAN constant must be a boolean or the string "true"/"false"' })
+        }
+        if (node.type === 'NUMBER' && !isNumericLiteral(node.value)) {
+          issues.push({ code: 'CONSTANT_TYPE_MISMATCH', path: `${nodePath}.value`, message: 'NUMBER constant must be a number' })
+        }
+        if (node.type === 'STRING' && typeof node.value !== 'string') {
+          issues.push({ code: 'CONSTANT_TYPE_MISMATCH', path: `${nodePath}.value`, message: 'STRING constant must be a string' })
+        }
+        break
+      }
       case 'all':
       case 'any':
       case 'not':
       case 'sequence':
-      case 'constant':
         break
       default:
         assertNever(node)
@@ -715,7 +726,7 @@ export function validateRuleAst(
  * @returns validation issues; empty when the rule set is valid.
  */
 export function validateRuleSet(
-  rules: readonly { ruleId: string; when: RuleAst }[],
+  rules: readonly { ruleId: string; when: RuleAst; score?: number; priority?: number }[],
   context: RuleValidationContext,
 ): RuleValidationIssue[] {
   const issues: RuleValidationIssue[] = []
@@ -728,11 +739,17 @@ export function validateRuleSet(
       issues.push({ code: 'DUPLICATE_RULE_ID', path: `rules.${rule.ruleId}`, message: `Duplicate rule ID ${rule.ruleId}`, ruleId: rule.ruleId })
     }
     seen.add(rule.ruleId)
+    if (rule.score !== undefined && (!Number.isInteger(rule.score) || rule.score < 1 || rule.score > 100)) {
+      issues.push({ code: 'INVALID_RULE_SCORE', path: `rules.${rule.ruleId}.score`, message: 'Rule score must be an integer from 1 to 100', ruleId: rule.ruleId })
+    }
+    if (rule.priority !== undefined && (!Number.isInteger(rule.priority) || rule.priority < 0 || rule.priority > 100)) {
+      issues.push({ code: 'INVALID_RULE_PRIORITY', path: `rules.${rule.ruleId}.priority`, message: 'Rule priority must be an integer from 0 to 100', ruleId: rule.ruleId })
+    }
     const astIssues = validateRuleAst(
       rule.when,
       context.metricDefinitions,
       `rules.${rule.ruleId}.when`,
-      context.registeredOperations !== undefined ? { registeredOperations: context.registeredOperations } : {},
+      { registeredOperations: context.registeredOperations ?? [] },
     )
     for (const issue of astIssues) issues.push({ ...issue, ruleId: rule.ruleId })
   }
