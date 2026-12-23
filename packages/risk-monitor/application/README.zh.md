@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理配置、补跑、风险生命周期与提案审查命令的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理配置、补跑、风险生命周期与提案审查命令的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、带报告触发 Outbox 规划的只读风险查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -96,6 +96,12 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 
 `CollectApplicationLogsUseCase` 与 `QueryApplicationLogsUseCase` 路由 `collect_application_logs` 与 `query_application_logs`。采集用例创建幂等的异步任务而不打开连接，把 `SSH_FILE` 源作为仅查询源拒绝，并接受 `WINDOW` 或显式 `BACKFILL` 范围；查询用例委托 `ApplicationLogQueryService`，对其他工具名回退到采集用例。
 
+### 风险查询与报告触发
+
+`RiskQueryService.query` 通过固定读快照服务 `query_risks` 的 `RISK_EVENT`、`RISK_CYCLE`、`ATTACK_EVENT` 与 `EVIDENCE_REF` 查询，不改变风险、证据、周期、任务或 Outbox 状态。它用 contracts 模式校验输入与输出，应用 `status`、`severity`、作用于 `updatedAt`（证据为 `computedAt`）的半开 `timeRange`、`subjectType` 与 `subjectId` 过滤，并拒绝 `queries.sortWhitelist` 之外的任何 `sort`。`limit` 默认取 `queries.limits.risksDefault`（即工单的 `defaultLimit`，样例中为 50），上限为 `queries.limits.risksMax`（即工单的 `maxLimit`，样例中为 200）；超过上限时以 `LIMIT_EXCEEDED` 失败。结果用绑定查询类型、排序与过滤条件的键集游标分页；格式错误、来自其他查询或过期的游标以 `CURSOR_INVALID` 失败。`EVIDENCE_REF` 只返回证据摘要，绝不返回证据正文、原始事件、原始日志或 `contentRef`；每条摘要按配置的 `pii` 分类与通用敏感值模式脱敏，并截断到 512 字符。任一返回证据为 `TOKENIZED` 时 `redactionLevel` 为 `TOKENIZED`，任一为 `MASKED` 或脱敏改变了摘要时为 `PARTIAL`，否则为 `NONE`。每次查询写一条 `risk.query` 审计记录，包含查询类型、含游标哈希的参数哈希、结果数量、脱敏级别与错误码，绝不包含原始摘要、PII 或完整过滤值。
+
+`RiskLifecycleService` 在提交生命周期变更的同一个 `RiskAggregateCommit` 事务内写入 `report-requested` Outbox 行。`reportTrigger` 配置可全局或按触发器启停：新 RiskEvent 触发 `newRisk`；自动恢复关闭周期触发 `recovery`，恢复禁用时触发 `cycleCompleted`；人工关闭触发 `manualClose`，人工关闭禁用时触发 `cycleCompleted`；把 `UNKNOWN` 解决为 `RECOVERED` 触发 `cycleCompleted`；重开与状态更新不触发。每个生命周期事件最多写入一行 Outbox，按 `manualClose`、`recovery`、`cycleCompleted`、`newRisk` 顺序取第一个已启用的候选触发器。该行携带确定性 `outboxId`、`report-request` 载荷引用与规范哈希、`configSnapshotId`，以及来自固定配置快照与证据版本的 `sourceVersions`；重复处理同一生命周期事件会复用已有行而不是重复写入。触发器不调用 LLM；报告生成属于 Q1。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -123,6 +129,7 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类、风险生命周期错误码与锁持有者元数据 |
 | `src/risk-lifecycle.ts` | `RiskLifecycleService`：评估到风险映射、恢复计数、周期转换、历史、Evidence 与管理员周期操作 |
+| `src/risk-query.ts` | `RiskQueryService`：只读风险、周期、攻击事件与证据引用查询，含过滤、白名单排序、键集游标、脱敏与审计 |
 | `src/attack-association.ts` | `AttackEventService`：规则命中关联、人工关联、关联失效、推导状态与严重度及审计 |
 | `src/proposals.ts` | `ProposalService`：规则命中创建提案、草稿与版本管理、提交、撤回、过期扫描、审查记录及审计 |
 | `src/events.ts` | 时间戳规范化、事件 DTO 构造、映射行与指标标准化、幂等、状态与生命周期转换、迟到数据判定 |
@@ -184,4 +191,5 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
 - 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验、ACL 执行与结果文件交付属于 P6；本包只提供配置、风险生命周期、提案审查与命令处理器。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
+- `query_risks` 由 `RiskQueryService` 提供服务，但工具 Handler 与 Host 接线属于 A4；从 `report-requested` Outbox 行生成报告属于 Q1，通知投递属于 Q2。schema v3 的 `outbox` 表保存 `configSnapshotId` 与 `sourceVersions`，因此 `report-requested` 行的这两个字段可从 SQLite 读回。
 - 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。迟到重算记录为带版本的审计请求；实际指标重算版本属于 R1。

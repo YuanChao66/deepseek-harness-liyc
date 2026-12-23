@@ -24,6 +24,17 @@ const GENERIC_REDACTIONS: readonly { readonly pattern: RegExp; readonly replacem
 ]
 
 /**
+ * Redact generic sensitive values from text regardless of configured PII classes.
+ * @param text - input text.
+ * @returns text with email addresses, resident identity numbers, mobile numbers, and card numbers replaced by `[REDACTED]`.
+ */
+export function redactGenericSensitiveValues(text: string): string {
+  let redacted = text
+  for (const rule of GENERIC_REDACTIONS) redacted = redacted.replace(rule.pattern, rule.replacement)
+  return redacted
+}
+
+/**
  * Redact configured PII fields and generic sensitive values from a log message.
  * @param message - raw log message text.
  * @param pii - log source PII classification.
@@ -35,7 +46,7 @@ export function redactApplicationLogMessage(message: string, pii: PiiConfig): st
     if (entry.redaction === 'NONE') continue
     for (const field of entry.fields) {
       if (field === 'message' || field === '*') {
-        for (const rule of GENERIC_REDACTIONS) redacted = redacted.replace(rule.pattern, rule.replacement)
+        redacted = redactGenericSensitiveValues(redacted)
       }
       const escaped = field.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
       redacted = redacted.replace(new RegExp(`\\b${escaped}\\s*[=:]\\s*\\S+`, 'gu'), `${field}=[REDACTED]`)

@@ -9,8 +9,8 @@
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: 82dfde5550b90c21
-  zh: 798f0b486956d2ae
+  en: f9e012bfcdf711ef
+  zh: f1464e0afbc458ab
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -66,11 +66,14 @@
   en: 816a029619a560ec
   zh: 0338e7f404117693
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/application-log-collection-and-query:
-  en: 242e958788a1be45
-  zh: b6a8e205983d6728
+  en: a9ca16ff7261e639
+  zh: 3d79c05c908ec12e
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/risk-queries-and-report-triggers:
+  en: f313a04eff0b4d13
+  zh: deb37b005c9e867d
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: be1a8a410295dabb
-  zh: c68e06dab1f4f66e
+  en: 9c1c5d44261bcf5a
+  zh: 1cbd3313253a910b
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
@@ -78,5 +81,5 @@
   en: c576eacab6c72e12
   zh: c0e7fe6461db1a20
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: 712b672d95c3ca44
-  zh: 662f6a5ca770c573
+  en: f84c86c885a099ca
+  zh: f766c133082399db

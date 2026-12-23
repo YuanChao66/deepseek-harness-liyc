@@ -127,7 +127,7 @@ function noHit(): RiskEvaluationInput {
 
 function count(db: DatabaseSync, table: string): number {
   const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()
-  return Number((row as { count?: number } | undefined)?.count ?? 0)
+  return (row as { count?: number } | undefined)?.count ?? 0
 }
 
 function makeHistory(overrides: Partial<RiskEventHistory> = {}): RiskEventHistory {
@@ -285,7 +285,7 @@ describe('risk-monitor L1 lifecycle integration', () => {
     expect(clock.now()).toBe(reopenedClock.now())
   })
 
-  it('migrates an existing v1 database to v2 and serves lifecycle writes', async () => {
+  it('migrates an existing v1 database to the current schema and serves lifecycle writes', async () => {
     const sqlitePath = await tempDbPath()
     const clock = new MutableClock()
     const v1Migrations: readonly SchemaMigration[] = [{ version: 1, name: 'initial', ddl: SCHEMA_V1_DDL }]
@@ -305,7 +305,7 @@ describe('risk-monitor L1 lifecycle integration', () => {
     expect(backupPath).not.toBeNull()
     const db = new DatabaseSync(sqlitePath, { readOnly: true })
     try {
-      expect(db.prepare('SELECT MAX(version) AS version FROM schema_migration').get()).toMatchObject({ version: 2 })
+      expect(db.prepare('SELECT MAX(version) AS version FROM schema_migration').get()).toMatchObject({ version: 3 })
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'risk_event_history'").get()).toBeDefined()
       expect(count(db, 'risk_event')).toBe(1)
       expect(count(db, 'evidence')).toBe(1)

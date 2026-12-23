@@ -155,6 +155,10 @@ export interface PersistenceWriteTransaction {
   insertRiskEventHistory(history: RiskEventHistory): void
   /** List risk cycles belonging to a risk event in creation order. */
   listRiskCycles(riskEventId: string): RiskCycle[]
+  /** List every risk event in creation order. */
+  listAllRiskEvents(): RiskEvent[]
+  /** List every risk cycle in creation order. */
+  listAllRiskCycles(): RiskCycle[]
   /** List history records for a risk event in occurrence order. */
   listRiskEventHistory(riskEventId: string): RiskEventHistory[]
   /** Find a risk event by its unique subject and risk-type scope. */
@@ -175,6 +179,12 @@ export interface PersistenceWriteTransaction {
   putAttackEventLink(link: AttackEventLink): void
   /** List attack events of one attack type. */
   listAttackEventsByType(attackType: string): AttackEvent[]
+  /** List every attack event in creation order. */
+  listAllAttackEvents(): AttackEvent[]
+  /** List every evidence row in insertion order. */
+  listAllEvidence(): Evidence[]
+  /** Read an outbox row inside the transaction. */
+  getOutbox(outboxId: string): Outbox | null
   /** Insert an outbox row. */
   insertOutbox(outbox: Outbox): void
   /** Insert an audit record, including logical Journal records. */
@@ -241,6 +251,10 @@ export interface PersistenceSnapshotReader {
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[]
   /** List risk cycles for a risk event in creation order. */
   listRiskCycles(riskEventId: string): RiskCycle[]
+  /** List every risk event from the snapshot in creation order. */
+  listAllRiskEvents(): RiskEvent[]
+  /** List every risk cycle from the snapshot in creation order. */
+  listAllRiskCycles(): RiskCycle[]
   /** List history records for a risk event in occurrence order. */
   listRiskEventHistory(riskEventId: string): RiskEventHistory[]
   /** Find a risk event by its unique subject and risk-type scope. */
@@ -275,6 +289,10 @@ export interface PersistenceSnapshotReader {
   listAttackEventLinksForRiskEvent(riskEventId: string): AttackEventLink[]
   /** List attack events of one attack type from the snapshot. */
   listAttackEventsByType(attackType: string): AttackEvent[]
+  /** List every attack event from the snapshot in creation order. */
+  listAllAttackEvents(): AttackEvent[]
+  /** List every evidence row from the snapshot in insertion order. */
+  listAllEvidence(): Evidence[]
   /** Read a proposal from the snapshot. */
   getProposal(proposalId: string): Proposal | null
   /** List proposals for a risk event from the snapshot. */
@@ -432,10 +450,16 @@ export interface PersistencePort extends StoragePort {
   getRiskCycle(riskCycleId: string): Promise<RiskCycle | null>
   /** List evidence for a risk event, optionally narrowed to a cycle. */
   listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]>
+  /** List every evidence row in insertion order. */
+  listAllEvidence(): Promise<Evidence[]>
   /** List transitions for a risk cycle in occurrence order. */
   listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]>
   /** List risk cycles for a risk event in creation order. */
   listRiskCycles(riskEventId: string): Promise<RiskCycle[]>
+  /** List every risk event in creation order. */
+  listAllRiskEvents(): Promise<RiskEvent[]>
+  /** List every risk cycle in creation order. */
+  listAllRiskCycles(): Promise<RiskCycle[]>
   /** List history records for a risk event in occurrence order. */
   listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]>
   /** Find a risk event by its unique subject and risk-type scope. */
@@ -450,6 +474,8 @@ export interface PersistencePort extends StoragePort {
   listAttackEventLinksForRiskEvent(riskEventId: string): Promise<AttackEventLink[]>
   /** List attack events of one attack type. */
   listAttackEventsByType(attackType: string): Promise<AttackEvent[]>
+  /** List every attack event in creation order. */
+  listAllAttackEvents(): Promise<AttackEvent[]>
   /** Read a proposal. */
   getProposal(proposalId: string): Promise<Proposal | null>
   /** List proposals for a risk event in creation order. */

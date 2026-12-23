@@ -48,11 +48,13 @@ kind: "package-reference"
 
 `logSources[]` 登记应用日志源。`MYSQL_LOG_TABLE` 源要求 `APPLICATION_LOG` 映射、匹配的 `sourceSchema`，以及指向同一源的查询模板；`SSH_FILE` 源要求已登记的只读 `commandTemplateId` 声明 `keyword` 参数、已配置 SSH 端点，且不得携带采集映射。校验拒绝 `sources` 与 `logSources` 间重复的日志源 id、`fieldWhitelist` 外的列、空条件的 `errorClassMapping` 规则，以及范围、条数、字节或超时超过全局 `queries.limits` 上限的单源 `queryLimits`。`collectApplicationLogsInputSchema` 接受逻辑源 id、可选显式范围与 `WINDOW` 或 `BACKFILL` 模式；`queryApplicationLogsInputSchema` 只接受逻辑源 id 与过滤条件，默认最近一小时，拒绝超过 24 小时的范围，`limit` 默认 100、最大 500，`keyword` 最多 256 字符且只拒绝换行与控制字符。
 
+`queries.sortWhitelist` 限制 `query_risks` 可接受的 `sort` 值；默认包含全部三个 `QUERY_SORTS` 项，并拒绝重复项。`queries.limits.risksDefault` 与 `queries.limits.risksMax` 限定风险查询的条数（样例使用 50 与 200）；默认值超过最大值或最大值超过 200 都会被校验拒绝。`reportTrigger` 可全局及按生命周期触发器启停 `report-requested` Outbox 写入（`newRisk`、`cycleCompleted`、`recovery`、`manualClose`），默认全部启用。
+
 `businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。可选的 `risk` 块设置恢复所需的 `requiredNoHitWindows`（正整数，默认 2）与 `dataQualityRequired`（字面量 `NORMAL`，默认 `NORMAL`）；省略该块时按默认值解析。可选的 `attackAssociation` 块设置规则命中自动关联的 `attackType`、`basis`、[0, 1] 内的 `confidence` 与作为时长解析的复用 `window`；省略该块时禁用自动关联。`proposalCatalog` 列出每个类别及其允许的 `proposalTypes` 与非空 `allowedTargets`；`proposalExpiry.submittedTtl` 设置已提交 Proposal 的过期时长（默认 `7d`）。
 
 ### 持久化
 
-`sqlite.ts` 导出 `SQLITE_SCHEMA_VERSION`（2）、`SCHEMA_V1_TABLES`、`SCHEMA_V2_TABLES`、`ALL_SCHEMA_TABLES`、`SCHEMA_V1_DDL`、`SCHEMA_V2_DDL`、`MIGRATIONS`、`getPendingMigrations`、`findMissingSchemaV1Tables` 与 `findMissingSchemaTables`。v2 新增 `risk_event_history` 及其事件索引；`schema/v1.sql` 是同一份 v1 DDL 的独立文件。
+`sqlite.ts` 导出 `SQLITE_SCHEMA_VERSION`（3）、`SCHEMA_V1_TABLES`、`SCHEMA_V2_TABLES`、`ALL_SCHEMA_TABLES`、`SCHEMA_V1_DDL`、`SCHEMA_V2_DDL`、`SCHEMA_V3_DDL`、`MIGRATIONS`、`getPendingMigrations`、`findMissingSchemaV1Tables` 与 `findMissingSchemaTables`。v2 新增 `risk_event_history` 及其事件索引；v3 为 `outbox` 增加 `config_snapshot_id` 与 `source_versions_json`；`schema/v1.sql` 是同一份 v1 DDL 的独立文件。
 
 ### Fixtures 与样例
 

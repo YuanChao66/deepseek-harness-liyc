@@ -426,6 +426,8 @@ function mapInspectionCycle(row: Row): InspectionCycle {
 function mapOutbox(row: Row): Outbox {
   const nextAttemptAt = text(row, 'next_attempt_at')
   const createdAt = textOrNull(row, 'created_at') ?? nextAttemptAt
+  const configSnapshotId = textOrNull(row, 'config_snapshot_id')
+  const sourceVersions = parseOptionalJson<Record<string, string>>(row.source_versions_json)
   return {
     schemaVersion: CONTRACT_SCHEMA_VERSION,
     createdAt,
@@ -442,6 +444,8 @@ function mapOutbox(row: Row): Outbox {
     attempts: num(row, 'attempts'),
     nextAttemptAt,
     deliveredAt: textOrNull(row, 'delivered_at'),
+    ...(configSnapshotId === null ? {} : { configSnapshotId }),
+    ...(sourceVersions === null ? {} : { sourceVersions }),
   }
 }
 
@@ -977,7 +981,7 @@ function insertProposalReviewRow(db: DatabaseSync, review: ProposalReviewRecord)
 /** Insert an outbox row. */
 function insertOutboxRow(db: DatabaseSync, outbox: Outbox): void {
   db.prepare(
-    'INSERT INTO outbox (outbox_id, aggregate_type, aggregate_id, event_type, payload_ref, payload_hash, status, attempts, next_attempt_at, created_at, delivered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO outbox (outbox_id, aggregate_type, aggregate_id, event_type, payload_ref, payload_hash, status, attempts, next_attempt_at, created_at, delivered_at, config_snapshot_id, source_versions_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     outbox.outboxId,
     outbox.aggregateType,
@@ -990,6 +994,8 @@ function insertOutboxRow(db: DatabaseSync, outbox: Outbox): void {
     outbox.nextAttemptAt,
     outbox.createdAt,
     nullable(outbox.deliveredAt),
+    nullable(outbox.configSnapshotId),
+    nullable(outbox.sourceVersions === undefined ? undefined : JSON.stringify(outbox.sourceVersions)),
   )
 }
 
@@ -1204,6 +1210,24 @@ function readRiskCycles(db: DatabaseSync, riskEventId: string): RiskCycle[] {
   return rows.map(row => mapRiskCycle(toRow(row)))
 }
 
+/** List all risk events in creation order. */
+function readAllRiskEvents(db: DatabaseSync): RiskEvent[] {
+  const rows = db.prepare('SELECT * FROM risk_event ORDER BY created_at, risk_event_id').all()
+  return rows.map(row => mapRiskEvent(toRow(row)))
+}
+
+/** List all risk cycles in creation order. */
+function readAllRiskCycles(db: DatabaseSync): RiskCycle[] {
+  const rows = db.prepare('SELECT * FROM risk_cycle ORDER BY created_at, rowid').all()
+  return rows.map(row => mapRiskCycle(toRow(row)))
+}
+
+/** List all evidence rows in append order. */
+function readAllEvidence(db: DatabaseSync): Evidence[] {
+  const rows = db.prepare('SELECT * FROM evidence ORDER BY appended_at, evidence_id, version').all()
+  return rows.map(row => mapEvidence(toRow(row)))
+}
+
 /** List risk-event history records in occurrence order. */
 function readRiskEventHistory(db: DatabaseSync, riskEventId: string): RiskEventHistory[] {
   const rows = db.prepare('SELECT * FROM risk_event_history WHERE risk_event_id = ? ORDER BY occurred_at, rowid').all(riskEventId)
@@ -1243,6 +1267,12 @@ function readAttackEventLinksForRiskEvent(db: DatabaseSync, riskEventId: string)
 /** List attack events of one attack type in last-seen order. */
 function readAttackEventsByType(db: DatabaseSync, attackType: string): AttackEvent[] {
   const rows = db.prepare('SELECT * FROM attack_event WHERE attack_type = ? ORDER BY last_seen_at, rowid').all(attackType)
+  return rows.map(row => mapAttackEvent(toRow(row)))
+}
+
+/** List all attack events in creation order. */
+function readAllAttackEvents(db: DatabaseSync): AttackEvent[] {
+  const rows = db.prepare('SELECT * FROM attack_event ORDER BY created_at, rowid').all()
   return rows.map(row => mapAttackEvent(toRow(row)))
 }
 
@@ -1418,6 +1448,18 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     return readRiskCycles(this.db, riskEventId)
   }
 
+  listAllRiskEvents(): RiskEvent[] {
+    return readAllRiskEvents(this.db)
+  }
+
+  listAllRiskCycles(): RiskCycle[] {
+    return readAllRiskCycles(this.db)
+  }
+
+  listAllEvidence(): Evidence[] {
+    return readAllEvidence(this.db)
+  }
+
   listRiskEventHistory(riskEventId: string): RiskEventHistory[] {
     return readRiskEventHistory(this.db, riskEventId)
   }
@@ -1458,6 +1500,10 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     return readAttackEventsByType(this.db, attackType)
   }
 
+  listAllAttackEvents(): AttackEvent[] {
+    return readAllAttackEvents(this.db)
+  }
+
   getProposal(proposalId: string): Proposal | null {
     return readProposal(this.db, proposalId)
   }
@@ -1488,6 +1534,10 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
 
   insertOutbox(outbox: Outbox): void {
     insertOutboxRow(this.db, outbox)
+  }
+
+  getOutbox(outboxId: string): Outbox | null {
+    return readOutbox(this.db, outboxId)
   }
 
   insertAuditRecord(record: AuditRecord): void {
@@ -1608,6 +1658,18 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
     return readRiskCycles(this.db, riskEventId)
   }
 
+  listAllRiskEvents(): RiskEvent[] {
+    return readAllRiskEvents(this.db)
+  }
+
+  listAllRiskCycles(): RiskCycle[] {
+    return readAllRiskCycles(this.db)
+  }
+
+  listAllEvidence(): Evidence[] {
+    return readAllEvidence(this.db)
+  }
+
   listRiskEventHistory(riskEventId: string): RiskEventHistory[] {
     return readRiskEventHistory(this.db, riskEventId)
   }
@@ -1634,6 +1696,10 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   listAttackEventsByType(attackType: string): AttackEvent[] {
     return readAttackEventsByType(this.db, attackType)
+  }
+
+  listAllAttackEvents(): AttackEvent[] {
+    return readAllAttackEvents(this.db)
   }
 
   getProposal(proposalId: string): Proposal | null {
@@ -1929,6 +1995,22 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
 
   async listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
     return readEvidence(this.requireReader(), riskEventId, riskCycleId)
+  }
+
+  listAllRiskEvents(): Promise<RiskEvent[]> {
+    return Promise.resolve(readAllRiskEvents(this.requireReader()))
+  }
+
+  listAllRiskCycles(): Promise<RiskCycle[]> {
+    return Promise.resolve(readAllRiskCycles(this.requireReader()))
+  }
+
+  listAllAttackEvents(): Promise<AttackEvent[]> {
+    return Promise.resolve(readAllAttackEvents(this.requireReader()))
+  }
+
+  listAllEvidence(): Promise<Evidence[]> {
+    return Promise.resolve(readAllEvidence(this.requireReader()))
   }
 
   async listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]> {

@@ -27,6 +27,7 @@ import type {
   AttackEvent,
   AttackEventLink,
   Evidence,
+  Outbox,
   Proposal,
   ProposalReviewRecord,
   RiskCycle,
@@ -39,6 +40,7 @@ interface State {
   cycles: Map<string, RiskCycle>
   attackEvents: Map<string, AttackEvent>
   attackLinks: Map<string, AttackEventLink>
+  outbox: Map<string, Outbox>
   proposals: Map<string, Proposal>
   proposalReviews: ProposalReviewRecord[]
   transitions: RiskCycleTransitionRecord[]
@@ -54,6 +56,7 @@ function emptyState(): State {
     cycles: new Map(),
     attackEvents: new Map(),
     attackLinks: new Map(),
+    outbox: new Map(),
     proposals: new Map(),
     proposalReviews: [],
     transitions: [],
@@ -62,6 +65,13 @@ function emptyState(): State {
     audits: [],
     journals: [],
   }
+}
+
+function putOutbox(state: State, outbox: Outbox): void {
+  if (state.outbox.has(outbox.outboxId)) {
+    throw new Error(`Outbox row ${outbox.outboxId} already exists`)
+  }
+  state.outbox.set(outbox.outboxId, outbox)
 }
 
 function isJournalRecord(value: unknown): value is RiskAggregateJournalRecord {
@@ -159,6 +169,12 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   listRiskCycles(riskEventId: string): RiskCycle[] {
     return listCyclesFor(this.state, riskEventId)
   }
+  listAllRiskEvents(): RiskEvent[] {
+    return [...this.state.events.values()]
+  }
+  listAllRiskCycles(): RiskCycle[] {
+    return [...this.state.cycles.values()]
+  }
   listRiskEventHistory(riskEventId: string): RiskEventHistory[] {
     return listHistoryFor(this.state, riskEventId)
   }
@@ -214,6 +230,12 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   listAttackEventsByType(attackType: string): AttackEvent[] {
     return listAttackEventsByType(this.state, attackType)
   }
+  listAllAttackEvents(): AttackEvent[] {
+    return [...this.state.attackEvents.values()]
+  }
+  listAllEvidence(): Evidence[] {
+    return [...this.state.evidence]
+  }
   getProposal(proposalId: string): Proposal | null {
     return this.state.proposals.get(proposalId) ?? null
   }
@@ -238,7 +260,12 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   listProposalReviews(proposalId: string): ProposalReviewRecord[] {
     return listProposalReviews(this.state, proposalId)
   }
-  insertOutbox(): never { return notUsed() }
+  getOutbox(outboxId: string): Outbox | null {
+    return this.state.outbox.get(outboxId) ?? null
+  }
+  insertOutbox(outbox: Outbox): void {
+    putOutbox(this.state, outbox)
+  }
   getTask(): never { return notUsed() }
   putTask(): never { return notUsed() }
   getTaskByIdempotencyKeyHash(): never { return notUsed() }
@@ -255,7 +282,6 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   getEventLifecycle(): never { return notUsed() }
   listEventLifecycles(): never { return notUsed() }
   putEventLifecycle(): never { return notUsed() }
-  getOutbox(): never { return notUsed() }
   getInbox(): never { return notUsed() }
 }
 
@@ -302,6 +328,12 @@ export class MemoryRiskPersistence implements PersistencePort {
   async listRiskCycles(riskEventId: string): Promise<RiskCycle[]> {
     return listCyclesFor(this.state, riskEventId)
   }
+  async listAllRiskEvents(): Promise<RiskEvent[]> {
+    return [...this.state.events.values()]
+  }
+  async listAllRiskCycles(): Promise<RiskCycle[]> {
+    return [...this.state.cycles.values()]
+  }
   async listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]> {
     return listHistoryFor(this.state, riskEventId)
   }
@@ -322,6 +354,12 @@ export class MemoryRiskPersistence implements PersistencePort {
   }
   async listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
     return listAttackEventsByType(this.state, attackType)
+  }
+  async listAllAttackEvents(): Promise<AttackEvent[]> {
+    return [...this.state.attackEvents.values()]
+  }
+  async listAllEvidence(): Promise<Evidence[]> {
+    return [...this.state.evidence]
   }
   async getProposal(proposalId: string): Promise<Proposal | null> {
     return this.state.proposals.get(proposalId) ?? null
@@ -351,9 +389,16 @@ export class MemoryRiskPersistence implements PersistencePort {
   async putTask(): Promise<never> { return notUsed() }
   async getInspectionCycle(): Promise<never> { return notUsed() }
   async putInspectionCycle(): Promise<never> { return notUsed() }
-  async getOutbox(): Promise<never> { return notUsed() }
-  async listOutbox(): Promise<never> { return notUsed() }
-  async enqueueOutbox(): Promise<never> { return notUsed() }
+  async getOutbox(outboxId: string): Promise<Outbox | null> {
+    return this.state.outbox.get(outboxId) ?? null
+  }
+  async listOutbox(aggregateId?: string): Promise<Outbox[]> {
+    const rows = [...this.state.outbox.values()]
+    return aggregateId === undefined ? rows : rows.filter(row => row.aggregateId === aggregateId)
+  }
+  async enqueueOutbox(outbox: Outbox): Promise<void> {
+    putOutbox(this.state, outbox)
+  }
   async getInbox(): Promise<never> { return notUsed() }
   async receiveInbox(_input: InboxReceiveInput): Promise<InboxReceiveResult> { return notUsed() }
   async markInboxProcessed(): Promise<never> { return notUsed() }

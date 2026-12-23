@@ -16,7 +16,9 @@ import {
   evidenceSchema,
   markUnknownInputSchema,
   observeRiskEventInputSchema,
+  outboxSchema,
   reopenRiskCycleInputSchema,
+  reportTriggerConfigSchema,
   resolveUnknownInputSchema,
   riskCycleSchema,
   riskEventHistorySchema,
@@ -31,6 +33,7 @@ import {
   type AuditRecord,
   type DataQuality,
   type Evidence,
+  type Outbox,
   type Proposal,
   type RiskCycle,
   type RiskCycleEvent,
@@ -151,6 +154,78 @@ const EMPTY_RESULT: RiskEvaluationResult = {
 /** Hash a JSON value with the repository canonicalization. */
 function sha256Json(value: unknown): string {
   return createHash('sha256').update(canonicalizeJson(value), 'utf8').digest('hex')
+}
+
+/** Lifecycle triggers that may request a report through the outbox. */
+type ReportTriggerKind = 'newRisk' | 'cycleCompleted' | 'recovery' | 'manualClose'
+
+/**
+ * Build the report-requested outbox row for one lifecycle event, or return null
+ * when disabled, not selected, or already emitted. The first enabled candidate
+ * in precedence order wins, so one transition emits at most one request.
+ */
+function planReportTriggerOutbox(
+  tx: PersistenceWriteTransaction,
+  args: {
+    readonly binding: ConfigBinding | null
+    readonly riskEvent: RiskEvent
+    readonly riskCycle: RiskCycle
+    readonly evidence: Evidence | null
+    readonly now: string
+    readonly closureSource: string | null
+    readonly candidates: readonly ReportTriggerKind[]
+  },
+): Outbox | null {
+  const reportTrigger = args.binding === null
+    ? reportTriggerConfigSchema.parse({})
+    : args.binding.config.reportTrigger
+  if (!reportTrigger.enabled) return null
+  const trigger = args.candidates.find(candidate => reportTrigger.triggers[candidate])
+  if (trigger === undefined) return null
+  const outboxId = `outbox-report-${trigger}-${args.riskEvent.riskEventId}-${args.riskCycle.riskCycleId}`
+  if (tx.getOutbox(outboxId) !== null) return null
+  const snapshot = args.binding?.snapshot ?? null
+  const sourceVersions: Record<string, string> = {}
+  if (snapshot !== null) {
+    sourceVersions.configSnapshotVersion = String(snapshot.version)
+    sourceVersions.businessConfigHash = snapshot.businessConfigHash
+    sourceVersions.scheduleSnapshotHash = snapshot.scheduleSnapshotHash
+  }
+  if (args.evidence !== null) {
+    sourceVersions.ruleSetVersion = args.evidence.ruleSetVersion
+    sourceVersions.scoreFormulaVersion = args.evidence.scoreFormulaVersion
+    sourceVersions.calculationVersion = args.evidence.calculationVersion
+  }
+  const configSnapshotId = snapshot?.configSnapshotId ?? null
+  const payload = {
+    trigger,
+    riskEventId: args.riskEvent.riskEventId,
+    riskCycleId: args.riskCycle.riskCycleId,
+    cycleStatus: args.riskCycle.status,
+    closureSource: args.closureSource,
+    snapshotId: args.riskCycle.snapshotId,
+    configSnapshotId,
+    sourceVersions,
+    occurredAt: args.now,
+  }
+  return outboxSchema.parse({
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: args.now,
+    updatedAt: args.now,
+    piiLevel: 'NONE',
+    auditRef: outboxId,
+    ...(configSnapshotId === null ? {} : { configSnapshotId }),
+    ...(Object.keys(sourceVersions).length === 0 ? {} : { sourceVersions }),
+    outboxId,
+    aggregateType: 'RISK_EVENT',
+    aggregateId: args.riskEvent.riskEventId,
+    eventType: 'report-requested',
+    payloadRef: `report-request:${args.riskEvent.riskEventId}:${args.riskCycle.riskCycleId}:${trigger}`,
+    payloadHash: sha256Json(payload),
+    status: 'PENDING',
+    attempts: 0,
+    nextAttemptAt: args.now,
+  })
 }
 
 /** Format validation issues for an error message. */
@@ -356,6 +431,15 @@ export class RiskLifecycleService {
         const plannedProposals = this.planProposalChanges(tx, {
           riskEvent, riskCycle, input, binding, now, evidence,
         })
+        const reportOutbox = planReportTriggerOutbox(tx, {
+          binding,
+          riskEvent,
+          riskCycle,
+          evidence,
+          now,
+          closureSource: null,
+          candidates: ['newRisk'],
+        })
         const result = await this.persistence.commitRiskAggregate({
           riskEvent,
           riskCycle,
@@ -365,6 +449,7 @@ export class RiskLifecycleService {
           attackEvents: planned.attackEvents,
           attackEventLinks: planned.attackEventLinks,
           proposals: plannedProposals.proposals,
+          outbox: reportOutbox === null ? [] : [reportOutbox],
           journal: { actor: 'risk-monitor-evaluator', at: now },
           idempotencyKey: evaluationKey,
         }, tx)
@@ -664,6 +749,17 @@ export class RiskLifecycleService {
       const plannedProposals = this.planProposalChanges(tx, {
         riskEvent, riskCycle, input, binding, now, evidence,
       })
+      const reportOutbox = closing
+        ? planReportTriggerOutbox(tx, {
+          binding,
+          riskEvent,
+          riskCycle,
+          evidence,
+          now,
+          closureSource: riskCycle.closureSource ?? null,
+          candidates: ['recovery', 'cycleCompleted'],
+        })
+        : null
       const result = await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
@@ -673,6 +769,7 @@ export class RiskLifecycleService {
         attackEvents: planned.attackEvents,
         attackEventLinks: planned.attackEventLinks,
         proposals: plannedProposals.proposals,
+        outbox: reportOutbox === null ? [] : [reportOutbox],
         journal: { actor: 'risk-monitor-evaluator', at: now },
         idempotencyKey: evaluationKey,
       }, tx)
@@ -945,12 +1042,25 @@ export class RiskLifecycleService {
         paramsHash: ctx.paramsHash,
         configSnapshotId: event.configSnapshotId ?? null,
       })
+      const triggerBinding = event.configSnapshotId == null
+        ? null
+        : await this.config.resolveBinding(event.configSnapshotId)
+      const reportOutbox = planReportTriggerOutbox(tx, {
+        binding: triggerBinding,
+        riskEvent,
+        riskCycle,
+        evidence: null,
+        now,
+        closureSource: riskCycle.closureSource ?? 'MANUAL_CLOSE',
+        candidates: ['manualClose', 'cycleCompleted'],
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
         attackEvents: derived.attackEvents,
+        outbox: reportOutbox === null ? [] : [reportOutbox],
         journal: { actor: input.operator, at: now },
       }, tx)
       for (const record of derived.audits) tx.insertAuditRecord(record)
@@ -1255,12 +1365,27 @@ export class RiskLifecycleService {
         paramsHash: ctx.paramsHash,
         configSnapshotId: event.configSnapshotId ?? null,
       })
+      const triggerBinding = closing && event.configSnapshotId != null
+        ? await this.config.resolveBinding(event.configSnapshotId)
+        : null
+      const reportOutbox = closing
+        ? planReportTriggerOutbox(tx, {
+          binding: triggerBinding,
+          riskEvent,
+          riskCycle,
+          evidence: null,
+          now,
+          closureSource: riskCycle.closureSource ?? 'UNKNOWN_RESOLVE',
+          candidates: ['cycleCompleted'],
+        })
+        : null
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
         attackEvents: derived.attackEvents,
+        outbox: reportOutbox === null ? [] : [reportOutbox],
         journal: { actor: input.operator, at: now },
       }, tx)
       for (const record of derived.audits) tx.insertAuditRecord(record)

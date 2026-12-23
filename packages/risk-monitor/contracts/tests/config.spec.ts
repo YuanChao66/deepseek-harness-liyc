@@ -333,6 +333,11 @@ const businessConfig: BusinessConfig = {
       otherSyncMs: 5000,
       asyncCreateMs: 5000,
     },
+    sortWhitelist: ['UPDATED_DESC', 'CREATED_DESC', 'SEVERITY_DESC'],
+  },
+  reportTrigger: {
+    enabled: true,
+    triggers: { newRisk: true, cycleCompleted: true, recovery: true, manualClose: true },
   },
   logSources: [],
 }
@@ -621,6 +626,62 @@ describe('business config', () => {
     const codes = validateBusinessConfig(broken).map(issue => issue.code)
     expect(codes).toContain('DUPLICATE_SOURCE_ID')
     expect(codes).toContain('UNKNOWN_QUERY_SOURCE')
+  })
+
+  it('defaults the query sort whitelist and report trigger flags', () => {
+    const parsed = businessConfigSchema.parse({
+      ...businessConfig,
+      queries: {
+        templates: businessConfig.queries.templates,
+        limits: businessConfig.queries.limits,
+      },
+      reportTrigger: undefined,
+    })
+    expect(parsed.queries.sortWhitelist).toEqual(['UPDATED_DESC', 'CREATED_DESC', 'SEVERITY_DESC'])
+    expect(parsed.reportTrigger).toEqual({
+      enabled: true,
+      triggers: { newRisk: true, cycleCompleted: true, recovery: true, manualClose: true },
+    })
+  })
+
+  it('rejects an empty, duplicate, or unknown query sort whitelist', () => {
+    for (const sortWhitelist of [[], ['UPDATED_DESC', 'UPDATED_DESC'], ['SEVERITY_ASC']]) {
+      const result = businessConfigSchema.safeParse({
+        ...businessConfig,
+        queries: { ...businessConfig.queries, sortWhitelist },
+      })
+      expect(result.success).toBe(false)
+    }
+  })
+
+  it('rejects risk query limits above the hard cap or with default above max', () => {
+    const overDefault = validateBusinessConfig({
+      ...businessConfig,
+      queries: {
+        ...businessConfig.queries,
+        limits: { ...businessConfig.queries.limits, risksDefault: 201 },
+      },
+    })
+    expect(overDefault.map(issue => issue.code)).toContain('RISK_QUERY_LIMIT_INVALID')
+    const overMax = validateBusinessConfig({
+      ...businessConfig,
+      queries: {
+        ...businessConfig.queries,
+        limits: { ...businessConfig.queries.limits, risksMax: 201 },
+      },
+    })
+    expect(overMax.map(issue => issue.code)).toContain('RISK_QUERY_LIMIT_INVALID')
+  })
+
+  it('rejects unknown report trigger flags and keys', () => {
+    expect(businessConfigSchema.safeParse({
+      ...businessConfig,
+      reportTrigger: { enabled: true, triggers: { newRisk: true, extra: true } },
+    }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({
+      ...businessConfig,
+      reportTrigger: { enabled: true, templates: [] },
+    }).success).toBe(false)
   })
 
   it('defers operation registry checks to runtime rule loading', () => {

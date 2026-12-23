@@ -4,7 +4,7 @@
  */
 
 /** Current SQLite schema version. */
-export const SQLITE_SCHEMA_VERSION = 2
+export const SQLITE_SCHEMA_VERSION = 3
 
 /** Tables required by the W0 ticket and 03 §7. */
 export const SCHEMA_V1_TABLES = [
@@ -567,6 +567,12 @@ CREATE TABLE risk_event_history (
 CREATE INDEX idx_risk_event_history_event ON risk_event_history (risk_event_id, occurred_at);
 `
 
+/** DDL for schema v3: the outbox table stores report snapshot and source-version context. */
+export const SCHEMA_V3_DDL = `
+ALTER TABLE outbox ADD COLUMN config_snapshot_id TEXT;
+ALTER TABLE outbox ADD COLUMN source_versions_json TEXT;
+`
+
 /** One schema migration step. */
 export interface SchemaMigration {
   version: number
@@ -578,6 +584,7 @@ export interface SchemaMigration {
 export const MIGRATIONS: readonly SchemaMigration[] = [
   { version: 1, name: 'initial', ddl: SCHEMA_V1_DDL },
   { version: 2, name: 'risk_event_history', ddl: SCHEMA_V2_DDL },
+  { version: 3, name: 'outbox_report_context', ddl: SCHEMA_V3_DDL },
 ]
 
 /**

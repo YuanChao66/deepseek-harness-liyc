@@ -292,7 +292,7 @@ describe('risk-monitor P2 persistence integration', () => {
     ]
     const initial = createAdapter(sqlitePath, () => T0, { migrations: baseMigrations })
     await initial.openAndMigrate()
-    await new PersistenceTransactionCoordinator(initial).commitRiskAggregate(makeCommit())
+    await new PersistenceTransactionCoordinator(initial).commitRiskAggregate({ ...makeCommit(), outbox: [] })
     await initial.close()
     const migrated = createAdapter(sqlitePath, () => T1, { migrations: v2Migrations })
     await migrated.openAndMigrate()
@@ -319,7 +319,7 @@ describe('risk-monitor P2 persistence integration', () => {
     const targetPath = join(dir, 'drill', 'restored.sqlite')
     const drill = await runRecoveryDrill({ backupPath, targetPath, now: () => T1 })
     expect(drill.ok).toBe(true)
-    expect(drill.schemaVersion).toBe(2)
+    expect(drill.schemaVersion).toBe(3)
     expect(drill.integrityCheck).toBe('ok')
     expect(drill.foreignKeyViolations).toBe(0)
     expect(drill.tableCounts.risk_event).toBe(1)
@@ -336,7 +336,7 @@ describe('risk-monitor P2 persistence integration', () => {
     await adapter.openAndMigrate()
     await new PersistenceTransactionCoordinator(adapter).commitRiskAggregate(makeCommit())
     const json = await adapter.exportData({ format: 'json', generatedAt: T0 })
-    expect(json).toMatchObject({ schemaVersion: 2, generatedAt: T0, format: 'json' })
+    expect(json).toMatchObject({ schemaVersion: 3, generatedAt: T0, format: 'json' })
     expect(json.hash).toMatch(/^[0-9a-f]{64}$/u)
     const parsed = JSON.parse(json.content) as {
       schemaVersion: number
@@ -344,7 +344,7 @@ describe('risk-monitor P2 persistence integration', () => {
       hash: string
       tables: Record<string, Array<Record<string, unknown>>>
     }
-    expect(parsed.schemaVersion).toBe(2)
+    expect(parsed.schemaVersion).toBe(3)
     expect(parsed.generatedAt).toBe(T0)
     expect(parsed.hash).toBe(json.hash)
     expect(parsed.tables.risk_event).toHaveLength(1)
@@ -360,7 +360,7 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(jsonl.hash).toBe(json.hash)
     expect(jsonl.content.endsWith('\n')).toBe(true)
     const rows = jsonl.content.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
-    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 2, generatedAt: T0, hash: json.hash })
+    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 3, generatedAt: T0, hash: json.hash })
     const dataRows = rows.slice(1)
     expect(dataRows.some(row => row.type === 'row' && row.table === 'risk_event')).toBe(true)
     expect(dataRows.filter(row => row.type === 'row' && row.table === 'risk_event')).toHaveLength(1)

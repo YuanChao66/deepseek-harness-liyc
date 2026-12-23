@@ -61,7 +61,7 @@ describe('SqliteBootstrapStorageAdapter', () => {
     await adapter.openAndMigrate()
     await withRawDb(sqlitePath, (db) => {
       const rows = db.prepare('SELECT version, name, applied_at, checksum FROM schema_migration').all()
-      expect(rows).toHaveLength(2)
+      expect(rows).toHaveLength(3)
       expect(rows[0]).toMatchObject({
         version: 1,
         name: 'initial',
@@ -70,6 +70,10 @@ describe('SqliteBootstrapStorageAdapter', () => {
       expect(rows[1]).toMatchObject({
         version: 2,
         name: 'risk_event_history',
+      })
+      expect(rows[2]).toMatchObject({
+        version: 3,
+        name: 'outbox_report_context',
       })
       expect(String((rows[0] as { checksum?: unknown }).checksum)).toMatch(/^[0-9a-f]{64}$/u)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()
@@ -81,7 +85,7 @@ describe('SqliteBootstrapStorageAdapter', () => {
     await reopened.openAndMigrate()
     await withRawDb(sqlitePath, (db) => {
       const rows = db.prepare('SELECT version FROM schema_migration').all()
-      expect(rows).toHaveLength(2)
+      expect(rows).toHaveLength(3)
     })
   })
 

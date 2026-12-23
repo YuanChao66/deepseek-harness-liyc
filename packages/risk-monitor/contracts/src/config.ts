@@ -10,6 +10,7 @@ import {
   NOTIFICATION_TYPES,
   PROPOSAL_CATEGORIES,
   PROPOSAL_TYPES_BY_CATEGORY,
+  QUERY_SORTS,
   SEVERITIES,
   SOURCE_TYPES,
   type Component,
@@ -375,9 +376,26 @@ export type QueryLimitsConfig = z.infer<typeof queryLimitsConfigSchema>
 export const queriesConfigSchema = z.strictObject({
   templates: z.array(queryTemplateConfigSchema).min(1),
   limits: queryLimitsConfigSchema,
+  sortWhitelist: z.array(z.enum(QUERY_SORTS)).min(1).refine(
+    sorts => new Set(sorts).size === sorts.length,
+    { message: 'sortWhitelist must not contain duplicates' },
+  ).default([...QUERY_SORTS]),
 })
 /** Queries config. */
 export type QueriesConfig = z.infer<typeof queriesConfigSchema>
+
+/** Report trigger config: lifecycle events that enqueue a report request for Q1 rendering. */
+export const reportTriggerConfigSchema = z.strictObject({
+  enabled: z.boolean().default(true),
+  triggers: z.strictObject({
+    newRisk: z.boolean().default(true),
+    cycleCompleted: z.boolean().default(true),
+    recovery: z.boolean().default(true),
+    manualClose: z.boolean().default(true),
+  }).prefault({}),
+})
+/** Report trigger config. */
+export type ReportTriggerConfig = z.infer<typeof reportTriggerConfigSchema>
 
 /** Parameter value types supported by SSH command templates (§6.3). */
 export const COMMAND_TEMPLATE_PARAMETER_TYPES = ['STRING', 'INTEGER', 'ENUM'] as const
@@ -627,6 +645,7 @@ export const businessConfigSchema = z.strictObject({
   lateData: lateDataConfigSchema.optional(),
   pii: piiConfigSchema,
   queries: queriesConfigSchema,
+  reportTrigger: reportTriggerConfigSchema.prefault({}),
   commandTemplates: z.array(commandTemplateConfigSchema).default([]),
   ssh: sshConfigSchema.optional(),
   httpTemplates: z.array(httpTemplateConfigSchema).default([]),
@@ -1351,6 +1370,12 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
   issues.push(...validateScoringConfig(config.scoring))
   issues.push(...validateProposalCatalog(config.proposalCatalog))
   const queryLimits = config.queries.limits
+  if (queryLimits.risksDefault > queryLimits.risksMax) {
+    issues.push({ code: 'RISK_QUERY_LIMIT_INVALID', path: 'queries.limits.risksDefault', message: 'risksDefault must not exceed risksMax' })
+  }
+  if (queryLimits.risksMax > 200) {
+    issues.push({ code: 'RISK_QUERY_LIMIT_INVALID', path: 'queries.limits.risksMax', message: 'risksMax must not exceed the hard limit of 200' })
+  }
   if (queryLimits.logsDefault > queryLimits.logsMax) {
     issues.push({ code: 'LOG_QUERY_LIMIT_INVALID', path: 'queries.limits.logsDefault', message: 'logsDefault must not exceed logsMax' })
   }

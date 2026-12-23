@@ -4,6 +4,7 @@ import {
   ALL_SCHEMA_TABLES,
   MIGRATIONS,
   MIGRATION_STRATEGY,
+  SCHEMA_V3_DDL,
   SCHEMA_V2_DDL,
   SCHEMA_V2_TABLES,
   SCHEMA_V1_DDL,
@@ -16,7 +17,7 @@ import {
 
 describe('SQLite schema v1', () => {
   it('freezes thirty tables and reports none missing from the DDL', () => {
-    expect(SQLITE_SCHEMA_VERSION).toBe(2)
+    expect(SQLITE_SCHEMA_VERSION).toBe(3)
     expect(SCHEMA_V1_TABLES).toHaveLength(30)
     expect(findMissingSchemaV1Tables()).toEqual([])
     expect(new Set(SCHEMA_V1_TABLES).size).toBe(30)
@@ -78,14 +79,54 @@ describe('SQLite schema v1', () => {
   })
 
   it('records migration strategy and pending migrations', () => {
-    expect(MIGRATIONS.map(migration => migration.version)).toEqual([1, 2])
+    expect(MIGRATIONS.map(migration => migration.version)).toEqual([1, 2, 3])
     expect(MIGRATIONS[0]!.ddl).toBe(SCHEMA_V1_DDL)
     expect(MIGRATIONS[1]!.ddl).toBe(SCHEMA_V2_DDL)
-    expect(getPendingMigrations(0).map(migration => migration.version)).toEqual([1, 2])
-    expect(getPendingMigrations(1).map(migration => migration.version)).toEqual([2])
-    expect(getPendingMigrations(2)).toEqual([])
+    expect(MIGRATIONS[2]!.ddl).toBe(SCHEMA_V3_DDL)
+    expect(getPendingMigrations(0).map(migration => migration.version)).toEqual([1, 2, 3])
+    expect(getPendingMigrations(1).map(migration => migration.version)).toEqual([2, 3])
+    expect(getPendingMigrations(2).map(migration => migration.version)).toEqual([3])
+    expect(getPendingMigrations(3)).toEqual([])
     expect(MIGRATION_STRATEGY.length).toBeGreaterThanOrEqual(5)
     expect(MIGRATION_STRATEGY.join(' ')).toContain('pre-migration')
+  })
+})
+
+describe('SQLite schema v3', () => {
+  it('adds outbox report context columns and accepts rows without them', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(SCHEMA_V1_DDL)
+      db.exec(SCHEMA_V2_DDL)
+      db.exec(SCHEMA_V3_DDL)
+      const columns = db.prepare('PRAGMA table_info(outbox)').all() as { name: string }[]
+      expect(columns.map(column => column.name)).toEqual(expect.arrayContaining(['config_snapshot_id', 'source_versions_json']))
+      const insert = db.prepare(`
+        INSERT INTO outbox (outbox_id, aggregate_type, aggregate_id, event_type, payload_ref, payload_hash,
+          status, attempts, next_attempt_at, created_at, delivered_at, config_snapshot_id, source_versions_json)
+        VALUES (?, 'RISK_EVENT', 're-1', 'report-requested', 'report-request:re-1:rc-1:newRisk', ?, 'PENDING', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL, ?, ?)
+      `)
+      insert.run('outbox-1', 'a'.repeat(64), 'cfg-1', JSON.stringify({ configSnapshotVersion: '1' }))
+      db.prepare(`
+        INSERT INTO outbox (outbox_id, aggregate_type, aggregate_id, event_type, payload_ref, payload_hash,
+          status, attempts, next_attempt_at, created_at, delivered_at)
+        VALUES ('outbox-2', 'RISK_EVENT', 're-1', 'other', 'ref', ?, 'PENDING', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)
+      `).run('b'.repeat(64))
+      const row = db.prepare('SELECT config_snapshot_id, source_versions_json FROM outbox WHERE outbox_id = ?').get('outbox-1') as {
+        config_snapshot_id: string
+        source_versions_json: string
+      }
+      expect(row).toEqual({ config_snapshot_id: 'cfg-1', source_versions_json: JSON.stringify({ configSnapshotVersion: '1' }) })
+      const legacy = db.prepare('SELECT config_snapshot_id, source_versions_json FROM outbox WHERE outbox_id = ?').get('outbox-2') as {
+        config_snapshot_id: string | null
+        source_versions_json: string | null
+      }
+      expect(legacy).toEqual({ config_snapshot_id: null, source_versions_json: null })
+    } finally {
+      db.close()
+    }
   })
 })
 

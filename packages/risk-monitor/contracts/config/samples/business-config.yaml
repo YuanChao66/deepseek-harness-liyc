@@ -526,6 +526,17 @@ queries:
     logsSyncMs: 10000
     otherSyncMs: 5000
     asyncCreateMs: 5000
+  sortWhitelist:
+    - UPDATED_DESC
+    - CREATED_DESC
+    - SEVERITY_DESC
+reportTrigger:
+  enabled: true
+  triggers:
+    newRisk: true
+    cycleCompleted: true
+    recovery: true
+    manualClose: true
 commandTemplates:
   - commandTemplateId: tpl-java-metrics
     version: "1"
