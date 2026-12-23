@@ -48,7 +48,7 @@ kind: "package-reference"
 
 ### MySQL 数据源采集
 
-`MySql2SourceClientFactory` 用 `mysql2/promise` 实现应用层 `MySqlSourceClientFactory` 端口。它把配置的端点引用解析为主机、端口、数据库与可选 TLS，在连接时把凭证值解析为 `user:password` 或 JSON 对象，且不把凭证写入错误、日志或持久化状态。连接固定使用 `multipleStatements: false`、`dateStrings: true` 与以源超时作为连接超时；连接后执行 `SET SESSION TRANSACTION READ ONLY`，会话无法设为只读时以 `READ_ONLY_REQUIRED` 拒绝并关闭连接。每次查询在执行前以 `QUERY_REJECTED` 拒绝多语句、注释、字面量与非 `SELECT` 文本，在 `START TRANSACTION READ ONLY` 中用绑定位置参数执行，超时也会回滚，并按请求的行数与字节上限截断结果并标记 `ROW_LIMIT` 或 `BYTE_LIMIT`。驱动失败映射为带固定脱敏消息的 `QUERY_TIMEOUT`、`AUTHENTICATION_FAILED`、`QUERY_REJECTED` 或 `DATA_SOURCE_UNAVAILABLE`。
+`MySql2SourceClientFactory` 用 `mysql2/promise` 实现应用层 `MySqlSourceClientFactory` 端口。它把配置的端点引用解析为主机、端口、数据库与可选 TLS，在连接时把凭证值解析为 `user:password` 或 JSON 对象，且不把凭证写入错误、日志或持久化状态。连接固定使用 `multipleStatements: false`、`dateStrings: true` 与以源超时作为连接超时；连接后执行 `SET SESSION TRANSACTION READ ONLY`，会话无法设为只读时以 `READ_ONLY_REQUIRED` 拒绝并关闭连接。每次查询在执行前以 `QUERY_REJECTED` 拒绝多语句、注释、字面量与非 `SELECT` 文本，在 `START TRANSACTION READ ONLY` 中用绑定位置参数执行，超时也会回滚，并按请求的行数与字节上限截断结果并标记 `ROW_LIMIT` 或 `BYTE_LIMIT`。驱动失败映射为带固定脱敏消息的 `QUERY_TIMEOUT`、`AUTHENTICATION_FAILED`、`QUERY_REJECTED` 或 `DATA_SOURCE_UNAVAILABLE`。同一工厂为 `MYSQL_LOG_TABLE` 源的 `collect_application_logs` 与 MySQL 日志源的 `query_application_logs` 服务；应用服务把每个过滤条件与时间边界绑定为位置参数，并利用适配器的行数与字节截断报告 `PARTIAL` 结果。
 
 ### 导出与恢复演练
 
@@ -127,5 +127,6 @@ P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StorageP
 - 归档或删除到期记录的保留任务暂缓；保留周期由业务 YAML 承载，Host 配置不引入额外阈值。
 - `DeterministicSchedulerAdapter` 不执行定时采集，`UnavailableToolUseCaseAdapter` 在业务用例实现前对每个业务工具返回结构化 `INTERNAL_ERROR`。
 - `tests/mysql-source.integration.spec.ts` 中的真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未设置变量时跳过；其余单元与集成测试使用注入的假源客户端。生产表与列映射依赖 TBD-001 与 G1，仓库只附带 `TEST_FIXTURE` 样例。
+- 插件运行时构造 `MySql2SourceClientFactory` 时不带部署 MySQL 端点配置（`resolveProfile` 返回 `undefined`），因为运行时配置没有 MySQL 端点块；嵌入方与测试注入工厂。应用日志集成测试用进程内 `ssh2` 服务器覆盖 `SSH_FILE` 查询、用注入的假 MySQL 源客户端覆盖日志表采集；真实 MySQL 测试仍由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，生产日志源映射依赖 TBD-001 与 G1。
 - `tests/ssh-source.integration.spec.ts` 中的 SSH 集成测试用临时 RSA 主机密钥启动进程内 `ssh2` 服务器；生产端点与命令模板依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例，组件解析器属于 C7。
 - `tests/http-source.integration.spec.ts` 中的 HTTP 集成测试用临时自签证书与 `TEST_FIXTURE` 来源启动进程内 `https` 服务器；生产端点依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例，组件解析器属于 C7。

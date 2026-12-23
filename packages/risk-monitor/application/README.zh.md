@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、SSH 组件指标采集、HTTP 组件指标采集，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -72,6 +72,14 @@ kind: "package-reference"
 
 `planMySqlCollectionQuery` 只校验配置的查询模板而不执行模板文本，在 schema 批准的表与字段白名单上生成单条参数化 `SELECT`，绑定带 overlap 窗口与主键并列条件的 `updated_at`（或数值）水位；对非 MySQL 源、非只读源、未授权表或列以及任意 SQL 以结构化错误拒绝。`CollectionService.collect` 在运行时解析凭证引用，通过 `MySqlSourceClientFactory` 打开只读源客户端，把每个映射行标准化为 `TransactionEvent`、`LoginEvent` 或 `ApiAccessEvent`，并把接收委托给 `EventLifecycleService`，从而沿用 C3 的幂等、源版本替代与迟到数据语义。检查点只在所有已处理事件提交后的持久化事务中写入，因此持久化与检查点推进之间崩溃时会从旧水位恢复并幂等重放；增量查询使用带 overlap 的复合水位游标，`RECONCILE` 扫描授权表并在映射的删除语义允许时把缺失行标记为 tombstone。行数、字节与时间上限返回带 `ROW_LIMIT`、`BYTE_LIMIT` 或 `QUERY_TIMEOUT` 原因的 `PARTIAL`，已持久化的行保留；解析失败报告为带 `PARSE_FAILED` 的 `PARTIAL` 而不是空结果；每次开始、完成、失败、检查点、tombstone、健康状态与启停动作都写入审计记录，不含凭证或原始敏感值。`enableSource` 与 `disableSource` 把源状态持久化到审计记录，停用的源在打开连接前以 `SOURCE_DISABLED` 失败关闭。
 
+### 应用日志采集与查询
+
+`ApplicationLogCollectionService.collect` 只处理 `logSources` 中的 `MYSQL_LOG_TABLE` 日志源；`SSH_FILE` 源在打开任何连接前以 `SOURCE_NOT_MYSQL` 失败，因此 V1 从不调度 SSH 文件采集。服务校验配置的表映射、查询模板、字段白名单与水位列，每次运行通过 `CredentialAdapter` 解析凭证引用，执行单条参数化只读 MySQL 查询，把映射行标准化为 `ApplicationLogEvent` 记录，并把接收委托给 `EventLifecycleService`，使重复采集返回重复项而不是新事实。`errorClass` 由配置的级别、logger 前缀与消息子串规则确定性赋值；带 `errorClass` 的已存事件通过审计记录登记一个 `APP_LOG_ERROR` 风险输入，不创建风险事件。`WINDOW` 采集在提交已处理事件的同一事务中推进检查点，`BACKFILL` 从不推进；行数、字节与时间上限返回 `PARTIAL`，每次开始、完成、失败、检查点、健康状态与风险输入动作都写审计，不含凭证、SQL 或原始日志文本。
+
+`ApplicationLogQueryService.query` 只接受逻辑 `logSourceId` 与过滤条件；主机、路径、命令与 SQL 字段被输入模式拒绝。默认范围是 `[now-1h, now)`，应用配置的单源与全局范围上限，超过 24 小时以 `LIMIT_EXCEEDED` 失败；`limit` 默认 100、上限 500。`keyword` 最多 256 字符且只拒绝换行与控制字符：在 MySQL 中绑定为位置参数，在 SSH 中绑定为单个模板参数，从不解释为路径、shell 文本或正则表达式。`levels`、`logger` 与 `traceId` 过滤返回条目；MySQL 用 keyset 游标分页，SSH 用 offset 游标分页，无效或跨源游标以 `CURSOR_INVALID` 失败。轮转、截断、非法编码、解析失败以及字节或行数上限返回 `truncated: true` 与 `PARTIAL` 数据质量，而不是看似完整的结果。消息经脱敏与截断，查询不写文件、事件、检查点或风险变更，审计记录只含逻辑引用与过滤计数，不含 keyword、凭证、路径、命令或原始消息。
+
+`CollectApplicationLogsUseCase` 与 `QueryApplicationLogsUseCase` 路由 `collect_application_logs` 与 `query_application_logs`。采集用例创建幂等的异步任务而不打开连接，把 `SSH_FILE` 源作为仅查询源拒绝，并接受 `WINDOW` 或显式 `BACKFILL` 范围；查询用例委托 `ApplicationLogQueryService`，对其他工具名回退到采集用例。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -107,6 +115,10 @@ kind: "package-reference"
 | `src/ssh-collection.ts` | `bindSshCommand` 模板校验与参数绑定，以及 `SshCollectionService` 快照固定的 SSH 采集、失败路由、指标接收与审计 |
 | `src/http-collection-ports.ts` | HTTP 请求规格、绑定后的 GET 请求、执行结果、源客户端/工厂、解析器注册表与结构化 HTTP 客户端错误端口 |
 | `src/http-collection.ts` | `bindHttpRequest` 模板校验与参数绑定，以及 `HttpCollectionService` 快照固定的 HTTP 采集、失败路由、指标接收与审计 |
+| `src/application-log.ts` | 应用日志消息脱敏与截断、确定性 `errorClass` 映射、带轮转与编码检测的 SSH 日志输出解析，以及 keyword 模板绑定 |
+| `src/application-log-collection.ts` | `planApplicationLogCollectionQuery` 与 `ApplicationLogCollectionService`：白名单 MySQL 日志表采集、带检查点的接收与 `APP_LOG_ERROR` 风险输入登记 |
+| `src/application-log-query.ts` | `ApplicationLogQueryService`：只读 MySQL 与 SSH 日志查询，执行范围与上限、游标、部分结果、脱敏与审计 |
+| `src/application-log-tools.ts` | `CollectApplicationLogsUseCase` 与 `QueryApplicationLogsUseCase` 工具路由与异步任务受理 |
 | `src/index.ts` | 公共再导出 |
 
 编排器只认识端口，从不导入基础设施代码。协调器负责原子的风险聚合写入与 Journal 记录，但把 SQLite 细节留给持久化端口。工具处理只做参数校验、就绪判断、幂等哈希记录、审计与单个用例调用；业务规则留在领域层。
@@ -142,8 +154,9 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 默认用例适配器把 `query_task_status` 路由到 `QueryTaskStatusService`；其余十个业务工具在业务工作流票实现之前仍返回结构化 `INTERNAL_ERROR`。
-- MySQL 采集当前支持 `TRANSACTION`、`LOGIN` 与 `API_ACCESS` 事件的业务表映射；日志表采集属于 C8。生产表与列映射依赖 TBD-001 与 G1，样例配置是 `TEST_FIXTURE` 源。真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未配置 MySQL 测试库时跳过。
+- 默认用例适配器路由 `query_task_status`、`collect_application_logs` 与 `query_application_logs`；其余九个业务工具在业务工作流票实现之前仍返回结构化 `INTERNAL_ERROR`。
+- MySQL 采集支持 `TRANSACTION`、`LOGIN` 与 `API_ACCESS` 事件的业务表映射，以及 C8 的 `MYSQL_LOG_TABLE` 应用日志源。生产表与列映射依赖 TBD-001 与 G1，`errorClass` 字典依赖 TBD-011，样例配置是 `TEST_FIXTURE` 源。真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未配置 MySQL 测试库时跳过。Host 运行时尚未从部署配置解析 MySQL 端点 profile；测试与嵌入调用方提供 `mysqlClientFactory`。
+- `query_application_logs` 只支持配置的 `MYSQL_LOG_TABLE` 与 `SSH_FILE` 逻辑源；`SSH_FILE` 源仅用于查询，会被 `collect_application_logs` 与定时采集拒绝。应用日志风险规则、评分与 Proposal 属于 R3、R4 与 L1，生产 SSH 日志源依赖 TBD-001 与 G1。
 - SSH 采集提供带版本命令模板绑定与服务、基础设施 `ssh2` 适配器与仅测试用命令模板；八类组件的解析器注册表与指标集属于 C7，生产端点与命令模板依赖 TBD-002 与 G1。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - HTTP 采集提供带版本 GET 模板绑定与服务、基础设施 HTTPS 适配器以及仅测试用模板与 fixture；八类组件的解析器注册表与指标集属于 C7，生产端点依赖 TBD-002 与 G1。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。

@@ -503,6 +503,66 @@ export const httpTemplateConfigSchema = z.strictObject({
 /** Predefined read-only HTTP template. */
 export type HttpTemplateConfig = z.infer<typeof httpTemplateConfigSchema>
 
+/** Application log source types (§6.6): MySQL log table collection and SSH file read-only query. */
+export const LOG_SOURCE_TYPES = ['MYSQL_LOG_TABLE', 'SSH_FILE'] as const
+
+/** Per-log-source query limits; each value may only tighten the global queries.limits cap. */
+export const logSourceQueryLimitsSchema = z.strictObject({
+  maxRangeSeconds: z.number().int().positive().optional(),
+  maxLimit: z.number().int().positive().optional(),
+  maxBytes: z.number().int().positive().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+})
+/** Per-log-source query limits. */
+export type LogSourceQueryLimits = z.infer<typeof logSourceQueryLimitsSchema>
+
+/** Deterministic errorClass rule: all declared conditions must match. */
+export const logSourceErrorClassRuleSchema = z.strictObject({
+  errorClass: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/u, 'Expected an uppercase error class token'),
+  level: z.enum(LOG_LEVELS).optional(),
+  loggerPrefix: z.string().min(1).max(128).optional(),
+  messageContains: z.array(z.string().min(1).max(256)).min(1).optional(),
+})
+/** Deterministic errorClass rule. */
+export type LogSourceErrorClassRule = z.infer<typeof logSourceErrorClassRuleSchema>
+
+/** Application log retention: raw log and log-event retention in days. */
+export const logSourceRetentionSchema = z.strictObject({
+  logsDays: z.number().int().positive(),
+})
+/** Application log retention. */
+export type LogSourceRetention = z.infer<typeof logSourceRetentionSchema>
+
+/**
+ * Application log source configuration (§6.6). `MYSQL_LOG_TABLE` sources are
+ * collected on the schedule and carry a table mapping, schema, query template,
+ * and row limits; `SSH_FILE` sources are read-only query sources bound to a
+ * predefined command template and are never scheduled for collection.
+ */
+export const logSourceConfigSchema = z.strictObject({
+  logSourceId: idSchema,
+  type: z.enum(LOG_SOURCE_TYPES),
+  applicationId: idSchema,
+  enabled: z.boolean().default(true),
+  endpointRef: z.string().min(1),
+  commandTemplateId: idSchema.nullable().optional(),
+  credentialRef: credentialRefSchema,
+  queryTemplateId: idSchema.nullable().optional(),
+  mappingId: idSchema.nullable().optional(),
+  mapping: z.lazy(() => sourceMappingManifestSchema).nullable().optional(),
+  sourceSchema: sourceSchemaSchema.nullable().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+  maxRows: z.number().int().positive().optional(),
+  maxBytes: z.number().int().positive().optional(),
+  fieldWhitelist: stringListSchema,
+  errorClassMapping: z.array(logSourceErrorClassRuleSchema).default([]),
+  queryLimits: logSourceQueryLimitsSchema.optional(),
+  retention: logSourceRetentionSchema,
+  pii: piiConfigSchema,
+})
+/** Application log source config. */
+export type LogSourceConfig = z.infer<typeof logSourceConfigSchema>
+
 /**
  * Five task concurrency budgets (§8.5): global and one budget per task type.
  * Values are positive integers and are read by TaskManager on every claim.
@@ -542,6 +602,7 @@ export const businessConfigSchema = z.strictObject({
   ssh: sshConfigSchema.optional(),
   httpTemplates: z.array(httpTemplateConfigSchema).default([]),
   http: httpConfigSchema.optional(),
+  logSources: z.array(logSourceConfigSchema).default([]),
 })
 /** Business risk config. */
 export type BusinessConfig = z.infer<typeof businessConfigSchema>
@@ -949,6 +1010,12 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     }
     sourceIds.add(source.sourceId)
   }
+  for (const logSource of config.logSources) {
+    if (sourceIds.has(logSource.logSourceId)) {
+      issues.push({ code: 'DUPLICATE_LOG_SOURCE_ID', path: `logSources.${logSource.logSourceId}`, message: `Duplicate log source ID ${logSource.logSourceId}` })
+    }
+    sourceIds.add(logSource.logSourceId)
+  }
   const targetIds = new Set<string>()
   for (const target of config.targets) {
     if (targetIds.has(target.targetId)) {
@@ -1015,6 +1082,103 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
       issues.push({ code: 'DUPLICATE_MAPPING_ID', path, message: `Duplicate mapping ID ${mappingId}` })
     }
     mappingIds.add(mappingId)
+  }
+  for (const logSource of config.logSources) {
+    const basePath = `logSources.${logSource.logSourceId}`
+    if (logSource.type === 'SSH_FILE') {
+      if (logSource.mapping !== undefined && logSource.mapping !== null) {
+        issues.push({ code: 'LOG_SOURCE_MAPPING_UNEXPECTED', path: `${basePath}.mapping`, message: 'SSH file log sources are read-only query sources and must not define a collection mapping' })
+      }
+      if (logSource.enabled) {
+        const template = logSource.commandTemplateId === undefined || logSource.commandTemplateId === null
+          ? undefined
+          : commandTemplateById.get(logSource.commandTemplateId)
+        if (template === undefined) {
+          issues.push({ code: 'UNKNOWN_COMMAND_TEMPLATE', path: `${basePath}.commandTemplateId`, message: `Log source ${logSource.logSourceId} references an unregistered SSH command template` })
+        } else if (!(Array.isArray(template.params) ? template.params : []).some(param => param.name === 'keyword')) {
+          issues.push({ code: 'LOG_SOURCE_KEYWORD_PARAM_MISSING', path: `${basePath}.commandTemplateId`, message: `SSH log query template ${template.commandTemplateId} must declare a keyword parameter` })
+        }
+        if (!sshEndpointById.has(logSource.endpointRef)) {
+          issues.push({ code: 'UNKNOWN_SSH_ENDPOINT', path: `${basePath}.endpointRef`, message: `Log source ${logSource.logSourceId} references an unregistered SSH endpoint` })
+        }
+      }
+    } else {
+      if (logSource.commandTemplateId !== undefined && logSource.commandTemplateId !== null) {
+        issues.push({ code: 'LOG_SOURCE_COMMAND_TEMPLATE_UNEXPECTED', path: `${basePath}.commandTemplateId`, message: 'MySQL log table sources must not reference an SSH command template' })
+      }
+      if (logSource.enabled) {
+        if (logSource.mapping === undefined || logSource.mapping === null) {
+          issues.push({ code: 'MISSING_LOG_SOURCE_MAPPING', path: `${basePath}.mapping`, message: `Enabled MySQL log source ${logSource.logSourceId} requires a mapping manifest` })
+        }
+        if (!logSource.sourceSchema) {
+          issues.push({ code: 'SOURCE_SCHEMA_MISSING', path: `${basePath}.sourceSchema`, message: `Enabled MySQL log source ${logSource.logSourceId} requires a source schema` })
+        }
+        if (logSource.queryTemplateId === undefined || logSource.queryTemplateId === null) {
+          issues.push({ code: 'MISSING_LOG_SOURCE_QUERY_TEMPLATE', path: `${basePath}.queryTemplateId`, message: `Enabled MySQL log source ${logSource.logSourceId} requires a query template` })
+        }
+      }
+    }
+    const logMapping = logSource.mapping ?? null
+    if (logMapping !== null) {
+      registerMappingId(logMapping.mappingId, `${basePath}.mapping.mappingId`)
+      if (logMapping.sourceId !== logSource.logSourceId) {
+        issues.push({ code: 'MAPPING_SOURCE_MISMATCH', path: `${basePath}.mapping.sourceId`, message: `Mapping ${logMapping.mappingId} targets source ${logMapping.sourceId}, not ${logSource.logSourceId}` })
+      }
+      if (logSource.mappingId && logSource.mappingId !== logMapping.mappingId) {
+        issues.push({ code: 'MAPPING_ID_MISMATCH', path: `${basePath}.mappingId`, message: `Log source mappingId ${logSource.mappingId} does not match mapping ${logMapping.mappingId}` })
+      }
+      if (logMapping.eventType !== 'APPLICATION_LOG') {
+        issues.push({ code: 'LOG_SOURCE_MAPPING_EVENT_TYPE', path: `${basePath}.mapping.eventType`, message: 'Application log source mappings must declare eventType APPLICATION_LOG' })
+      }
+      const mappingIssues = logSource.sourceSchema
+        ? validateSourceMappingAgainstSchema(logMapping, logSource.sourceSchema).issues
+        : validateSourceMappingManifest(logMapping)
+      for (const issue of mappingIssues) {
+        issues.push({ ...issue, path: `${basePath}.mapping.${issue.path}` })
+      }
+      const whitelist = new Set(logSource.fieldWhitelist)
+      for (const ref of referencedSourceColumns(logMapping)) {
+        if (!whitelist.has(ref.column)) {
+          issues.push({ code: 'SOURCE_COLUMN_NOT_WHITELISTED', path: `${basePath}.fieldWhitelist`, message: `Mapped source column ${ref.column} is not in fieldWhitelist` })
+        }
+      }
+    }
+    if (logSource.queryTemplateId !== undefined && logSource.queryTemplateId !== null) {
+      const template = templateById.get(logSource.queryTemplateId)
+      if (template === undefined) {
+        issues.push({ code: 'UNKNOWN_QUERY_TEMPLATE', path: `${basePath}.queryTemplateId`, message: `Log source references unknown query template ${logSource.queryTemplateId}` })
+      } else if (template.sourceId !== logSource.logSourceId) {
+        issues.push({ code: 'LOG_SOURCE_QUERY_TEMPLATE_MISMATCH', path: `${basePath}.queryTemplateId`, message: `Query template ${template.queryTemplateId} targets source ${template.sourceId}, not ${logSource.logSourceId}` })
+      }
+    }
+    for (const [index, rule] of logSource.errorClassMapping.entries()) {
+      const hasCondition = rule.level !== undefined
+        || rule.loggerPrefix !== undefined
+        || (rule.messageContains !== undefined && rule.messageContains.length > 0)
+      if (!hasCondition) {
+        issues.push({ code: 'LOG_SOURCE_ERROR_CLASS_RULE_EMPTY', path: `${basePath}.errorClassMapping[${index}]`, message: 'errorClass rule requires at least one condition' })
+      }
+    }
+    const limits = logSource.queryLimits
+    if (limits !== undefined) {
+      if (limits.maxRangeSeconds !== undefined && limits.maxRangeSeconds > config.queries.limits.logsMaxRangeSeconds) {
+        issues.push({ code: 'LOG_SOURCE_LIMIT_EXCEEDS_GLOBAL', path: `${basePath}.queryLimits.maxRangeSeconds`, message: 'Log source maxRangeSeconds must not exceed queries.limits.logsMaxRangeSeconds' })
+      }
+      if (limits.maxLimit !== undefined && limits.maxLimit > config.queries.limits.logsMax) {
+        issues.push({ code: 'LOG_SOURCE_LIMIT_EXCEEDS_GLOBAL', path: `${basePath}.queryLimits.maxLimit`, message: 'Log source maxLimit must not exceed queries.limits.logsMax' })
+      }
+      if (limits.maxBytes !== undefined && limits.maxBytes > config.queries.limits.logsMaxBytes) {
+        issues.push({ code: 'LOG_SOURCE_LIMIT_EXCEEDS_GLOBAL', path: `${basePath}.queryLimits.maxBytes`, message: 'Log source maxBytes must not exceed queries.limits.logsMaxBytes' })
+      }
+      if (limits.timeoutMs !== undefined && limits.timeoutMs > config.queries.limits.logsSyncMs) {
+        issues.push({ code: 'LOG_SOURCE_LIMIT_EXCEEDS_GLOBAL', path: `${basePath}.queryLimits.timeoutMs`, message: 'Log source timeoutMs must not exceed queries.limits.logsSyncMs' })
+      }
+    }
+    for (const entry of logSource.pii.classes) {
+      if (entry.fields.length === 0) {
+        issues.push({ code: 'EMPTY_PII_FIELDS', path: `${basePath}.pii.classes.${entry.piiClass}`, message: 'PII class must classify at least one field' })
+      }
+    }
   }
   for (const source of config.sources) {
     const basePath = `sources.${source.sourceId}`
@@ -1157,6 +1321,19 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
   }
   issues.push(...validateScoringConfig(config.scoring))
   issues.push(...validateProposalCatalog(config.proposalCatalog))
+  const queryLimits = config.queries.limits
+  if (queryLimits.logsDefault > queryLimits.logsMax) {
+    issues.push({ code: 'LOG_QUERY_LIMIT_INVALID', path: 'queries.limits.logsDefault', message: 'logsDefault must not exceed logsMax' })
+  }
+  if (queryLimits.logsMax > 500) {
+    issues.push({ code: 'LOG_QUERY_LIMIT_INVALID', path: 'queries.limits.logsMax', message: 'logsMax must not exceed the hard limit of 500' })
+  }
+  if (queryLimits.logsMaxRangeSeconds > 86400) {
+    issues.push({ code: 'LOG_QUERY_LIMIT_INVALID', path: 'queries.limits.logsMaxRangeSeconds', message: 'logsMaxRangeSeconds must not exceed the hard limit of 24 hours' })
+  }
+  if (queryLimits.logsSyncMs > 60000) {
+    issues.push({ code: 'LOG_QUERY_LIMIT_INVALID', path: 'queries.limits.logsSyncMs', message: 'logsSyncMs must not exceed the hard limit of 60 seconds' })
+  }
   for (const entry of config.pii.classes) {
     if (entry.fields.length === 0) {
       issues.push({ code: 'EMPTY_PII_FIELDS', path: `pii.classes.${entry.piiClass}`, message: 'PII class must classify at least one field' })

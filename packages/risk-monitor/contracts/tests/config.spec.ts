@@ -334,6 +334,7 @@ const businessConfig: BusinessConfig = {
       asyncCreateMs: 5000,
     },
   },
+  logSources: [],
 }
 
 const transactionManifest: SourceMappingManifest = {

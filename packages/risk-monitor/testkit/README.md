@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-risk-monitor-testkit` provides the shared test doubles for the risk-monitor packages: `RecordingLifecyclePorts` records every lifecycle port call in order and can simulate a lock conflict, `RecordingToolUseCases` records tool invocations and returns or throws a configured outcome, `FixedClock`, `SequentialIdGenerator`, `RecordingAuditPort`, `RecordingLogger`, and `TestReadiness` give deterministic behavior, and `makeTestRuntimeConfig` and `EMPTY_RECOVERY_SUMMARY` supply valid defaults. It is test support only and is not loaded by the Host plugin.
+`@deepseek-ai/dsh-risk-monitor-testkit` provides the shared test doubles for the risk-monitor packages: `RecordingLifecyclePorts` records every lifecycle port call in order and can simulate a lock conflict, `RecordingToolUseCases` records tool invocations and returns or throws a configured outcome, `FixedClock`, `SequentialIdGenerator`, `RecordingAuditPort`, `RecordingLogger`, and `TestReadiness` give deterministic behavior, and `makeTestRuntimeConfig`, `makeTestBusinessConfig`, and `EMPTY_RECOVERY_SUMMARY` supply valid defaults. It is test support only and is not loaded by the Host plugin.
 
 ## Table of Contents
 
@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-`RecordingLifecyclePorts` implements `LifecyclePorts` from the application package. Its `calls` array contains each port method name in call order, which lets lifecycle tests assert the exact startup and shutdown sequences. Pass `{ lockConflict: true, lockConflictOwner }` to make `lock.acquire` throw `RiskMonitorLockConflictError`, and set `recovery` to a `RecoverySummary` to control what `storage.restore` returns. `makeTestRuntimeConfig(overrides)` returns a schema-valid `DshRuntimeConfig`; `RecordingToolUseCases` records `ToolUseCaseContext` objects and exposes mutable `result` and `error` fields for tool service tests.
+`RecordingLifecyclePorts` implements `LifecyclePorts` from the application package. Its `calls` array contains each port method name in call order, which lets lifecycle tests assert the exact startup and shutdown sequences. Pass `{ lockConflict: true, lockConflictOwner }` to make `lock.acquire` throw `RiskMonitorLockConflictError`, and set `recovery` to a `RecoverySummary` to control what `storage.restore` returns. `makeTestRuntimeConfig(overrides)` returns a schema-valid `DshRuntimeConfig`; `RecordingToolUseCases` records `ToolUseCaseContext` objects and exposes mutable `result` and `error` fields for tool service tests. `makeTestBusinessConfig(overrides)` returns a schema-valid `BusinessConfig` with a MySQL business source, a `MYSQL_LOG_TABLE` log source carrying an `errorClassMapping`, an `SSH_FILE` log source whose command template declares a `keyword` parameter, and the global log query limits.
 
 -----
 

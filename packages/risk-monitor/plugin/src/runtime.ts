@@ -4,6 +4,8 @@ import { errorMessage } from '@deepseek-ai/dsh-error'
 import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   AdminCommandService,
+  ApplicationLogQueryService,
+  CollectApplicationLogsUseCase,
   ConfigService,
   CredentialAdapter,
   InMemoryConfigSnapshotContentPort,
@@ -12,6 +14,7 @@ import {
   InspectionScheduler,
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
+  QueryApplicationLogsUseCase,
   QueryTaskStatusService,
   QueryTaskStatusUseCase,
   RiskMonitorConfigError,
@@ -28,11 +31,13 @@ import {
   type LifecycleState,
   type LifecycleStep,
   type LoggerPort,
+  type MySqlSourceClientFactory,
   type PersistencePort,
   type ReadinessPort,
   type RuntimeConfigPort,
   type SchedulerPort,
   type SchedulerTimers,
+  type SshSourceClientFactory,
   type StoragePort,
   type ToolRegistrarPort,
   type ToolUseCasePort,
@@ -42,10 +47,12 @@ import {
   DeterministicSchedulerAdapter,
   DirectoryLockAdapter,
   LoggingAuditAdapter,
+  MySql2SourceClientFactory,
   NoopAdminWatcherAdapter,
   SqlitePersistenceAdapter,
   RandomIdGeneratorAdapter,
   RuntimeConfigAdapter,
+  Ssh2SourceClientFactory,
   SystemClockAdapter,
   UnavailableToolUseCaseAdapter,
   YamlBusinessConfigAdapter,
@@ -90,6 +97,10 @@ export interface RiskMonitorRuntimeOverrides {
   readonly readiness?: ReadinessPort
   /** Credential provider override; null simulates an unavailable credentials service. */
   readonly credentialProvider?: CredentialProviderPort | null
+  /** MySQL source client factory override for application log collection and query. */
+  readonly mysqlClientFactory?: MySqlSourceClientFactory
+  /** SSH source client factory override for application log queries. */
+  readonly sshClientFactory?: SshSourceClientFactory
 }
 
 /** Runtime construction options. */
@@ -247,8 +258,6 @@ export function createRiskMonitorRuntime(
     current: overrides.persistence ?? (storageAdapter instanceof SqlitePersistenceAdapter ? storageAdapter : null),
   }
   const queryTaskStatus = new QueryTaskStatusService({ getStore: () => persistenceHandle.current })
-  const useCases: ToolUseCasePort = overrides.toolUseCases
-    ?? new QueryTaskStatusUseCase(queryTaskStatus, new UnavailableToolUseCaseAdapter())
   let configService: ConfigService | null = null
   const defaultCredentialResolver = createCredentialProviderResolver(ctx)
   const credentialProviderOverride = overrides.credentialProvider
@@ -260,16 +269,6 @@ export function createRiskMonitorRuntime(
     logger,
     configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
   })
-  const toolService = new ToolService({
-    readiness,
-    useCases,
-    audit,
-    clock,
-    idGenerator,
-    logger,
-    configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
-  })
-
   const configPort: RuntimeConfigPort = {
     async resolve(raw: unknown): Promise<DshRuntimeConfig> {
       const adapter = overrides.config ?? new RuntimeConfigAdapter()
@@ -359,6 +358,45 @@ export function createRiskMonitorRuntime(
   const businessConfigPort: BusinessConfigPort = {
     loadAndValidate: () => service.loadAndValidate(),
   }
+  const mysqlClientFactory: MySqlSourceClientFactory = overrides.mysqlClientFactory
+    ?? new MySql2SourceClientFactory({ resolveProfile: () => undefined })
+  const sshClientFactory: SshSourceClientFactory = overrides.sshClientFactory ?? new Ssh2SourceClientFactory()
+  const collectLogsUseCase = new CollectApplicationLogsUseCase({
+    getPersistence: () => persistenceHandle.current,
+    loadConfig: () => businessConfigPort.loadAndValidate(),
+    getConfigSnapshotId: () => configService.getActiveSnapshotId() ?? null,
+    clock,
+    idGenerator,
+    fallback: new UnavailableToolUseCaseAdapter(),
+  })
+  const queryLogsUseCase = new QueryApplicationLogsUseCase({
+    getService: () => {
+      const persistence = persistenceHandle.current
+      if (persistence === null) return null
+      return new ApplicationLogQueryService({
+        persistence,
+        businessConfig: businessConfigPort,
+        credentials: credentialAdapter,
+        mysqlClientFactory,
+        sshClientFactory,
+        clock,
+        idGenerator,
+        logger,
+      })
+    },
+    fallback: collectLogsUseCase,
+  })
+  const useCases: ToolUseCasePort = overrides.toolUseCases
+    ?? new QueryTaskStatusUseCase(queryTaskStatus, queryLogsUseCase)
+  const toolService = new ToolService({
+    readiness,
+    useCases,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    configSnapshotIdProvider: () => configService.getActiveSnapshotId() ?? null,
+  })
   const cycleCatchUp = new InspectionCycleCatchUpService({
     configService: service,
     store: dynamicStore,

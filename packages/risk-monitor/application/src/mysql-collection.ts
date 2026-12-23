@@ -131,8 +131,13 @@ function assertIdentifier(value: string, code: 'TABLE_NOT_AUTHORIZED' | 'COLUMN_
   }
 }
 
-/** Format an instant as a wall-clock timestamp in the business timezone. */
-function formatTimestampInZone(instant: Date, timezone: string): string {
+/**
+ * Format an instant as a wall-clock timestamp in the business timezone.
+ * @param instant - UTC instant to format.
+ * @param timezone - IANA timezone name.
+ * @returns `YYYY-MM-DD HH:MM:SS.sss` wall-clock text.
+ */
+export function formatTimestampInZone(instant: Date, timezone: string): string {
   let parts: Intl.DateTimeFormatPart[]
   try {
     parts = new Intl.DateTimeFormat('en-CA', {
@@ -153,8 +158,13 @@ function formatTimestampInZone(instant: Date, timezone: string): string {
   return `${pick('year')}-${pick('month')}-${pick('day')} ${pick('hour')}:${pick('minute')}:${pick('second')}.${millis}`
 }
 
-/** Validate that a configured query template is a single read-only SELECT over authorized identifiers. */
-function validateQueryTemplate(template: string, table: string, whitelist: ReadonlySet<string>): void {
+/**
+ * Validate that a configured query template is a single read-only SELECT over authorized identifiers.
+ * @param template - configured SQL template text.
+ * @param table - authorized table name.
+ * @param whitelist - authorized column names.
+ */
+export function validateQueryTemplate(template: string, table: string, whitelist: ReadonlySet<string>): void {
   const text = template.trim()
   if (text.length === 0) {
     throw new RiskMonitorCollectionError('Query template is empty', 'QUERY_REJECTED')
@@ -233,9 +243,6 @@ export function planMySqlCollectionQuery(input: CollectionQueryPlanInput): Colle
   }
   if (mapping.sourceId !== source.sourceId) {
     throw new RiskMonitorCollectionError('Mapping manifest does not belong to this source', 'MAPPING_INVALID')
-  }
-  if (mapping.eventType !== 'TRANSACTION' && mapping.eventType !== 'LOGIN' && mapping.eventType !== 'API_ACCESS') {
-    throw new RiskMonitorCollectionError('Only transaction, login, and API access mappings are business-table sources', 'MAPPING_INVALID')
   }
   if (source.queryTemplateId !== queryTemplate.queryTemplateId || queryTemplate.sourceId !== source.sourceId) {
     throw new RiskMonitorCollectionError('Query template is not authorized for this source', 'QUERY_REJECTED')
