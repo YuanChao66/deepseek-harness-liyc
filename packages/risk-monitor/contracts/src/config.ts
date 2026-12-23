@@ -2,6 +2,8 @@ import { z } from 'zod'
 import {
   ADMIN_AUTH_MODES,
   ADMIN_OPERATION_TYPES,
+  BASELINE_EXCLUSION_POLICIES,
+  BASELINE_FREEZE_POLICIES,
   COLLECTION_MODES,
   COMPONENTS,
   DELIVERY_CHANNELS,
@@ -206,6 +208,8 @@ export const metricBaselineConfigSchema = z.strictObject({
   type: z.enum(['HISTORICAL_MEAN', 'MOVING_AVERAGE']),
   window: durationSchema,
   minSamples: z.number().int().positive(),
+  freezePolicy: z.enum(BASELINE_FREEZE_POLICIES),
+  exclusionPolicy: z.enum(BASELINE_EXCLUSION_POLICIES),
 })
 /** Baseline definition attached to a configured metric. */
 export type MetricBaselineConfig = z.infer<typeof metricBaselineConfigSchema>

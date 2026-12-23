@@ -14,10 +14,11 @@ import {
   type CalculateMetricsInput,
   type DataQuality,
   type Metric,
-  type MetricDefinitionConfig,
+  type MetricProfileConfig,
   type Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { buildAuditRecord } from './audit.ts'
+import { BaselineService } from './baseline.ts'
 import { createDataQuality, normalizeToUtc } from './events.ts'
 import { calculateMetrics, resolveMetricSelection } from './metric-calculation.ts'
 import type { LateDataAlertSink } from './event-lifecycle.ts'
@@ -112,6 +113,7 @@ function combineDataQuality(metrics: readonly Metric[], computedAt: string): Dat
  */
 export class CalculateMetricsUseCase implements ToolUseCasePort {
   private readonly deps: CalculateMetricsUseCaseDeps
+  private readonly baselineService: BaselineService
 
   /**
    * Create the routing use case.
@@ -119,6 +121,12 @@ export class CalculateMetricsUseCase implements ToolUseCasePort {
    */
   constructor(deps: CalculateMetricsUseCaseDeps) {
     this.deps = deps
+    this.baselineService = new BaselineService({
+      getPersistence: () => deps.getPersistence(),
+      loadConfig: () => deps.loadConfig(),
+      clock: deps.clock,
+      getConfigSnapshotId: () => deps.getConfigSnapshotId(),
+    })
   }
 
   /**
@@ -191,7 +199,28 @@ export class CalculateMetricsUseCase implements ToolUseCasePort {
         configSnapshotId,
       })
       const metrics: Metric[] = []
-      for (const metric of calculation.metrics) {
+      for (const calculated of calculation.metrics) {
+        let metric = calculated
+        let baselineVersion: string | null = null
+        const definition = definitions.find(candidate => candidate.metricKey === metric.metricKey)
+        const baseline = definition?.baseline ?? null
+        if (baseline !== null) {
+          const baselineResult = this.baselineService.evaluateInTransaction(tx, config, {
+            ...(input.metricProfileId === undefined ? {} : { metricProfileId: input.metricProfileId }),
+            metricKey: metric.metricKey,
+            subjectType: metric.subjectType,
+            subjectId: metric.subjectId,
+            dimensions: metric.dimensions,
+            currentWindow: metric.window,
+          }, computedAt)
+          baselineVersion = baselineResult.baselineVersion
+          if (baselineVersion !== null) {
+            metric = {
+              ...metric,
+              sourceVersions: { ...metric.sourceVersions, [`baseline:${metric.metricKey}`]: baselineVersion },
+            }
+          }
+        }
         const validated = metricSchema.safeParse(metric)
         if (!validated.success) {
           throw new HarnessError(
@@ -237,7 +266,7 @@ export class CalculateMetricsUseCase implements ToolUseCasePort {
           requestId: context.requestId,
           configSnapshotId,
           beforeState: prior === undefined ? null : { ...prior },
-          afterState: { ...metric, retainedVersions },
+          afterState: { ...metric, retainedVersions, baselineVersion },
         })
         tx.insertAuditRecord(audit)
         tx.putMetric(metric)
@@ -302,7 +331,7 @@ export class CalculateMetricsUseCase implements ToolUseCasePort {
     }
   }
 
-  private selectDefinitions(config: BusinessConfig, input: CalculateMetricsInput): readonly MetricDefinitionConfig[] {
+  private selectDefinitions(config: BusinessConfig, input: CalculateMetricsInput): ReadonlyArray<MetricProfileConfig['metrics'][number]> {
     if (input.metricProfileId !== undefined) {
       const profile = config.metricProfiles.find(candidate => candidate.metricProfileId === input.metricProfileId)
       if (profile === undefined) {

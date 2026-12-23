@@ -1117,6 +1117,14 @@ function readRiskCycle(db: DatabaseSync, riskCycleId: string): RiskCycle | null 
   return row === undefined ? null : mapRiskCycle(toRow(row))
 }
 
+/** List every risk cycle for the risk events of one subject in creation order. */
+function listRiskCyclesForSubject(db: DatabaseSync, subjectType: string, subjectId: string): RiskCycle[] {
+  const rows = db.prepare(
+    'SELECT c.* FROM risk_cycle c JOIN risk_event e ON e.risk_event_id = c.risk_event_id WHERE e.subject_type = ? AND e.subject_id = ? ORDER BY c.created_at, c.risk_cycle_id',
+  ).all(subjectType, subjectId)
+  return rows.map(row => mapRiskCycle(toRow(row)))
+}
+
 /** Read evidence rows from a database handle. */
 function readEvidence(db: DatabaseSync, riskEventId: string, riskCycleId?: string): Evidence[] {
   const rows = riskCycleId === undefined
@@ -1218,6 +1226,22 @@ function listMetricsBySeries(
   const rows = db.prepare(
     'SELECT * FROM metric WHERE metric_key = ? AND subject_type = ? AND subject_id = ? AND window_start = ? AND window_end = ? ORDER BY computed_at, metric_id',
   ).all(metricKey, subjectType, subjectId, window.start, window.end)
+  const expected = canonicalizeJson(dimensions)
+  return rows.map(row => mapMetric(toRow(row))).filter(metric => canonicalizeJson(metric.dimensions) === expected)
+}
+
+/** List metric versions whose windows lie fully inside a half-open range, ordered by window then computation order. */
+function listMetricsInWindowRange(
+  db: DatabaseSync,
+  metricKey: string,
+  subjectType: string,
+  subjectId: string,
+  range: Window,
+  dimensions: Readonly<Record<string, string>>,
+): Metric[] {
+  const rows = db.prepare(
+    'SELECT * FROM metric WHERE metric_key = ? AND subject_type = ? AND subject_id = ? AND window_start >= ? AND window_end <= ? ORDER BY window_start, computed_at, metric_id',
+  ).all(metricKey, subjectType, subjectId, range.start, range.end)
   const expected = canonicalizeJson(dimensions)
   return rows.map(row => mapMetric(toRow(row))).filter(metric => canonicalizeJson(metric.dimensions) === expected)
 }
@@ -1412,6 +1436,20 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     return listMetricsBySeries(this.db, metricKey, subjectType, subjectId, window, dimensions)
   }
 
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsInWindowRange(this.db, metricKey, subjectType, subjectId, range, dimensions)
+  }
+
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[] {
+    return listRiskCyclesForSubject(this.db, subjectType, subjectId)
+  }
+
   putMetric(metric: Metric): void {
     upsertMetricRow(this.db, metric)
   }
@@ -1501,6 +1539,20 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
     dimensions: Readonly<Record<string, string>>,
   ): Metric[] {
     return listMetricsBySeries(this.db, metricKey, subjectType, subjectId, window, dimensions)
+  }
+
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsInWindowRange(this.db, metricKey, subjectType, subjectId, range, dimensions)
+  }
+
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[] {
+    return listRiskCyclesForSubject(this.db, subjectType, subjectId)
   }
 
   listEventsInWindow(window: Window): RiskMonitorEvent[] {
@@ -1778,6 +1830,20 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     dimensions: Readonly<Record<string, string>>,
   ): Promise<Metric[]> {
     return Promise.resolve(listMetricsBySeries(this.requireReader(), metricKey, subjectType, subjectId, window, dimensions))
+  }
+
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]> {
+    return Promise.resolve(listMetricsInWindowRange(this.requireReader(), metricKey, subjectType, subjectId, range, dimensions))
+  }
+
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): Promise<RiskCycle[]> {
+    return Promise.resolve(listRiskCyclesForSubject(this.requireReader(), subjectType, subjectId))
   }
 
   async putMetric(metric: Metric): Promise<void> {

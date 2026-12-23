@@ -64,6 +64,8 @@ kind: "package-reference"
 
 `calculateMetrics` 从半开 `[start, end)` UTC 窗口内已接受的标准化事件计算 `Metric` 行；`normalizeToUtc` 用配置的业务时区解析本地墙钟窗口边界。非派生指标匹配 `event:<EVENT_TYPE>[.<field>]` 输入引用；`COUNT` 与 `RATE` 统计匹配事件数，`RATIO` 用前两个引用的计数相除，其余聚合（`SUM`、`AVG`、`MAX`、`MIN`、`P50`、`P90`、`P95`、`P99`）以精确十进制运算读取声明的数值字段。缺失输入产生 `value: null` 与 `PARTIAL` 质量而不是零，除零产生 `INVALID` 质量，声明 `valueFormat: DECIMAL_STRING`（或读取十进制字符串字段）的指标按声明精度保存定点字符串。每个结果记录 `sampleCount`、`dataQuality`、`calculationId`、`calculationVersion` 与 `sourceVersions`；派生指标在输入指标上求值 `formulaRef`，并以 `metric:<key>` 源版本记录血缘。`lateData.threshold` 内的事件被纳入并推进计算版本，超过阈值的事件被排除并产生警告与 `LATE_DATA_DROPPED` 告警。`CalculateMetricsUseCase` 路由 `calculate_metrics`：校验窗口与引用，解析指标 profile 与依赖闭包，在单个事务中写入每个指标及审计记录，对相同计算幂等重放而不新增行，保留当前版本加 `lateData.recalcVersionRetention` 个历史版本，写入 `metric.recalculated` 与 `metric.version_pruned` 审计记录，并把其他工具名委托给回退用例。生产指标公式仍属 TBD-003。
 
+`BaselineService` 从已持久化的 `Metric` 行计算单个指标序列的带版本简单历史均值。其配置（`window`、`minSamples`、`freezePolicy`、`exclusionPolicy`）位于指标定义的 `baseline` 块。历史窗口在当前窗口开始之前结束；质量非 `NORMAL` 的样本、缺失值，以及在 `EXCLUDE_FLAGGED_ABNORMAL` 下与 `TRIGGERED`、`ONGOING` 或 `RECOVERED` 的 `RiskCycle` 重叠的样本被排除。在 `FREEZE_ON_ACTIVE_RISK` 下，活动 `RiskCycle` 把历史窗口冻结在该周期最早的 `createdAt`，冻结点之后计算的迟到样本被忽略。纳入样本少于 `minSamples` 时返回 `UNKNOWN` 与 `value: null`，且没有版本。版本对算法、序列标识、配置、历史窗口、冻结点与纳入样本做哈希。`calculate_metrics` 把可用版本记为 `sourceVersions['baseline:<metricKey>']` 并写入 `baseline.calculated` 审计记录；规则级基线比较仍属 R3。
+
 ### SSH 组件指标采集
 
 `SshCollectionService.collect` 只接受逻辑标识（目标 id、组件、可选固定快照 id 与已声明模板参数值），解析该工作固定的配置快照，并使用目标映射中登记的带版本命令模板。`bindSshCommand` 按类型、枚举、模式与长度校验已声明参数，拒绝 shell 元字符、路径穿越与未声明占位符，并渲染单引号 argv 词元；不安全模板在建立任何连接前被拒绝。服务每次运行通过 `CredentialAdapter` 重新解析凭证引用，用固定端点构造 `SshConnectionSpec`，取映射与模板超时和字节上限的较小值，并把传输委托给 `SshSourceClientFactory`。主机密钥不匹配任何已配置指纹时以 `HOST_KEY_MISMATCH` 失败。连接、超时、输出上限与解析失败按映射的 `failureMapping` 路由到 `TASK_ERROR` 或 `DATA_QUALITY`；`DATA_QUALITY` 的输出上限失败返回带 `BYTE_LIMIT` 的 `PARTIAL` 且不调用解析器，`DATA_QUALITY` 的解析失败或解析器缺失、版本不匹配、抛错、空结果返回带 `PARSE_FAILED` 的 `PARTIAL` 而不是空成功。成功输出按精确的 `parserId` 与 `parserVersion` 解析，并通过 `EventLifecycleService` 标准化为系统指标事件。开始、完成、失败与目标健康审计记录携带模板与解析器版本及主机密钥校验结果，但不含凭证、原始输出或主机地址。
@@ -118,6 +120,7 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/event-lifecycle.ts` | `EventLifecycleService` 接收、版本化、替代、隔离处置、迟到重算与丢弃告警以及审计记录 |
 | `src/metric-calculation.ts` | `resolveMetricSelection` 与 `calculateMetrics`：事件窗口指标计算、十进制聚合、派生公式、数据质量、血缘与迟到事件排除 |
 | `src/metric-tools.ts` | `CalculateMetricsUseCase`：`calculate_metrics` 校验、幂等持久化、版本保留、审计记录与丢弃告警 |
+| `src/baseline.ts` | `BaselineService`、历史窗口选择、异常样本排除、活动风险冻结、版本哈希与基线审计记录 |
 | `src/collection-ports.ts` | MySQL 源客户端、连接规格、查询请求/结果与结构化源客户端错误端口 |
 | `src/mysql-collection.ts` | `planMySqlCollectionQuery` 表与列授权、模板校验、参数化 SQL 生成与复合水位游标处理 |
 | `src/collection-service.ts` | `CollectionService` 增量与对账采集、持久化后检查点、行上限、tombstone、源启停、健康状态与审计记录 |
@@ -175,4 +178,4 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
 - 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
-- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。`metric` 表同样没有 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions` 列，因此指标读回把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为 `calculationId`，并从 `computedAt` 推导 `createdAt`/`updatedAt`。指标计算只覆盖事件引用与派生指标；基线比较属于 R2，规则求值属于 R3，评分属于 R4，Evidence 聚合属于 R5，评估编排属于 R6。
+- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。`metric` 表同样没有 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions` 列，因此指标读回把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为 `calculationId`，并从 `computedAt` 推导 `createdAt`/`updatedAt`。指标计算覆盖事件引用与派生指标；`BaselineService` 不设专用表，直接从已持久化指标行推导简单历史均值，而规则级基线比较属于 R3，评分属于 R4，Evidence 聚合属于 R5，评估编排属于 R6。`BaselineService` 只实现 `HISTORICAL_MEAN`；`MOVING_AVERAGE` 与规则 DSL 基线节点仍属 R3。

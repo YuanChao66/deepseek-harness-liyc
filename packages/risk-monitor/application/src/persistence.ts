@@ -192,6 +192,16 @@ export interface PersistenceWriteTransaction {
     window: Window,
     dimensions: Readonly<Record<string, string>>,
   ): Metric[]
+  /** List metric versions whose windows lie fully inside the half-open range, ordered by window then calculation order. */
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[]
+  /** List every risk cycle recorded for the subject, ordered by creation time then cycle identifier. */
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[]
   /** Insert a metric; replacing an existing series version requires an audit record referencing it. */
   putMetric(metric: Metric): void
   /** Delete one metric row by identifier. */
@@ -238,6 +248,16 @@ export interface PersistenceSnapshotReader {
     window: Window,
     dimensions: Readonly<Record<string, string>>,
   ): Metric[]
+  /** List metric versions whose windows lie fully inside the half-open range from the snapshot. */
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[]
+  /** List every risk cycle recorded for the subject from the snapshot. */
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[]
   /** List standardized events in the half-open window from the snapshot. */
   listEventsInWindow(window: Window): RiskMonitorEvent[]
 }
@@ -433,6 +453,16 @@ export interface PersistencePort extends StoragePort {
     window: Window,
     dimensions: Readonly<Record<string, string>>,
   ): Promise<Metric[]>
+  /** List metric versions whose windows lie fully inside the half-open range, ordered by window then calculation order. */
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]>
+  /** List every risk cycle recorded for the subject, ordered by creation time then cycle identifier. */
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): Promise<RiskCycle[]>
   /** Insert a metric; replacing an existing series version requires an audit record referencing it. */
   putMetric(metric: Metric): Promise<void>
   /** Delete one metric row by identifier. */
