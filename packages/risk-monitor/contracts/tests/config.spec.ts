@@ -572,7 +572,7 @@ describe('business config', () => {
   })
 
   it('defaults the proposal expiry policy and requires allowed targets in the catalog', () => {
-    expect(businessConfigSchema.parse(businessConfig).proposalExpiry).toEqual({ submittedTtl: '7d' })
+    expect(businessConfigSchema.parse(businessConfig).proposalExpiry).toEqual({ submittedTtl: '7d', sweepInterval: '1m' })
     expect(() =>
       businessConfigSchema.parse({
         ...businessConfig,

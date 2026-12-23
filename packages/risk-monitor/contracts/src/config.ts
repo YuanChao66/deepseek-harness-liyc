@@ -283,6 +283,7 @@ export type ProposalCatalogEntry = z.infer<typeof proposalCatalogEntrySchema>
 /** Proposal expiry policy: submitted proposals expire after the submitted TTL. */
 export const proposalExpiryConfigSchema = z.strictObject({
   submittedTtl: durationSchema.default('7d'),
+  sweepInterval: durationSchema.default('1m'),
 })
 /** Proposal expiry policy. */
 export type ProposalExpiryConfig = z.infer<typeof proposalExpiryConfigSchema>

@@ -154,6 +154,15 @@ describe('RiskLifecycleService evaluation', () => {
     expect(again.riskEvent?.lastDetectedAt).toBe(clock.now())
   })
 
+  it('rejects a HIT evaluation without matched rules', async () => {
+    const { service, persistence } = await setup()
+    await expectRiskError(
+      service.applyEvaluation(evaluation({ matchedRules: [] })),
+      'RISK_MONITOR_RISK_INPUT_INVALID',
+    )
+    expect(await persistence.listAllRiskEvents()).toHaveLength(0)
+  })
+
   it('recovers after two consecutive NO_HIT windows with NORMAL data quality', async () => {
     const { service, persistence, clock } = await setup()
     const created = await service.applyEvaluation(evaluation())

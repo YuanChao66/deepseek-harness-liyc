@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import {
   canonicalizeJson,
   queryRisksInputSchema,
@@ -305,11 +306,9 @@ function evidenceRow(
     ? redacted.slice(0, EVIDENCE_SUMMARY_MAX_CHARS)
     : redacted
   const piiTokenized = evidence.piiLevel === 'TOKENIZED'
-  const redaction: RedactionLevel = piiTokenized
-    ? 'TOKENIZED'
-    : evidence.piiLevel === 'MASKED' || redacted !== evidence.summary
-      ? 'PARTIAL'
-      : 'NONE'
+  let redaction: RedactionLevel = 'NONE'
+  if (piiTokenized) redaction = 'TOKENIZED'
+  else if (evidence.piiLevel === 'MASKED' || redacted !== evidence.summary) redaction = 'PARTIAL'
   const item: EvidenceSummaryItem = {
     evidenceId: evidence.evidenceId,
     riskEventId: evidence.riskEventId,
@@ -352,6 +351,8 @@ function buildRows(
       return data.attackEvents.map(attackEvent => attackEventRow(attackEvent, events))
     case 'EVIDENCE_REF':
       return data.evidence.map(evidence => evidenceRow(evidence, config, events, cycles))
+    default:
+      return assertNever(input.queryType)
   }
 }
 

@@ -5,6 +5,7 @@ import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-mon
 import {
   AdminCommandService,
   ApplicationLogQueryService,
+  AttackEventService,
   CollectApplicationLogsUseCase,
   ConfigService,
   CredentialAdapter,
@@ -15,7 +16,9 @@ import {
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
   ProposalService,
+  ProposalExpiryScheduler,
   QueryApplicationLogsUseCase,
+  RiskQueryService,
   QueryTaskStatusService,
   QueryTaskStatusUseCase,
   RiskMonitorConfigError,
@@ -391,7 +394,28 @@ export function createRiskMonitorRuntime(
     fallback: collectLogsUseCase,
   })
   const useCases: ToolUseCasePort = overrides.toolUseCases
-    ?? new QueryTaskStatusUseCase(queryTaskStatus, queryLogsUseCase)
+    ?? new QueryTaskStatusUseCase(queryTaskStatus, {
+      async execute(context) {
+        if (context.toolName !== 'query_risks') return queryLogsUseCase.execute(context)
+        const persistence = persistenceHandle.current
+        if (persistence === null) {
+          throw new HarnessError('Risk-monitor persistence is not open for risk queries', 'PERSISTENCE_ERROR')
+        }
+        const service = new RiskQueryService({
+          persistence,
+          businessConfig: businessConfigPort,
+          clock,
+          idGenerator,
+          logger,
+        })
+        const output = await service.query(context.input, {
+          sessionId: context.sessionId,
+          requestId: context.requestId,
+          traceId: context.requestId,
+        })
+        return { output: { ...output } }
+      },
+    })
   const toolService = new ToolService({
     readiness,
     useCases,
@@ -427,6 +451,13 @@ export function createRiskMonitorRuntime(
         config: service,
         logger,
       })
+      const attackEvents = new AttackEventService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        logger,
+      })
       const lifecycle = new RiskLifecycleService({
         persistence: transactions,
         clock,
@@ -434,6 +465,7 @@ export function createRiskMonitorRuntime(
         audit,
         config: service,
         proposals,
+        attackEvents,
         logger,
       })
       adminRiskServices = { persistence, lifecycle, proposals }
@@ -449,6 +481,12 @@ export function createRiskMonitorRuntime(
   const proposalReviewHandler: AdminProposalReviewHandler = {
     recordReview: (input, actor) => resolveAdminRiskServices().proposals.recordReview(input, actor),
   }
+  const proposalExpiry = new ProposalExpiryScheduler({
+    configService: service,
+    proposals: () => resolveAdminRiskServices().proposals,
+    logger,
+    ...(overrides.schedulerTimers === undefined ? {} : { timers: overrides.schedulerTimers }),
+  })
   const adminCommands = new AdminCommandService({
     configService: service,
     store: dynamicStore,
@@ -514,10 +552,23 @@ export function createRiskMonitorRuntime(
   const baseScheduler: SchedulerPort = overrides.scheduler ?? defaultScheduler ?? new DeterministicSchedulerAdapter()
   const schedulerEnabled = (): boolean => resolvedConfig?.scheduler.enabled !== false
   const scheduler: SchedulerPort = {
-    start: () => schedulerEnabled() ? baseScheduler.start() : Promise.resolve(),
-    stopAcceptingSchedules: () => schedulerEnabled() ? baseScheduler.stopAcceptingSchedules() : Promise.resolve(),
-    stopClaimingTasks: () => schedulerEnabled() ? baseScheduler.stopClaimingTasks() : Promise.resolve(),
-    drainInFlightOrReleaseLeases: () => schedulerEnabled() ? baseScheduler.drainInFlightOrReleaseLeases() : Promise.resolve(),
+    async start() {
+      if (!schedulerEnabled()) return
+      await baseScheduler.start()
+      await proposalExpiry.start()
+    },
+    stopAcceptingSchedules() {
+      void proposalExpiry.stop()
+      return schedulerEnabled() ? baseScheduler.stopAcceptingSchedules() : Promise.resolve()
+    },
+    stopClaimingTasks() {
+      return schedulerEnabled() ? baseScheduler.stopClaimingTasks() : Promise.resolve()
+    },
+    drainInFlightOrReleaseLeases() {
+      const expiryStop = proposalExpiry.stop()
+      const baseStop = schedulerEnabled() ? baseScheduler.drainInFlightOrReleaseLeases() : Promise.resolve()
+      return Promise.all([expiryStop, baseStop]).then(() => undefined)
+    },
   }
   const admin: AdminWatcherPort = overrides.admin ?? new NoopAdminWatcherAdapter()
 

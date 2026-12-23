@@ -462,6 +462,7 @@ proposalCatalog:
       - ACCOUNT
 proposalExpiry:
   submittedTtl: 7d
+  sweepInterval: 1m
 notification:
   types:
     - CYCLE_COMPLETED

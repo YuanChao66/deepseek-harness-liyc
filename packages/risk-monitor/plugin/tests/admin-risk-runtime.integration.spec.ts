@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {
   AdminOperationTypeValue,
@@ -16,11 +16,12 @@ import {
   ProposalService,
   RiskLifecycleService,
   type ClockPort,
+  type SchedulerTimers,
+  type ToolUseCasePort,
 } from '@deepseek-ai/dsh-risk-monitor-application'
 import {
   RecordingAuditPort,
   RecordingLogger,
-  RecordingToolUseCases,
   SequentialIdGenerator,
   makeTestRuntimeConfig,
 } from '@deepseek-ai/dsh-risk-monitor-testkit'
@@ -74,6 +75,42 @@ class MutableClock implements ClockPort {
   }
 }
 
+class ManualTimers implements SchedulerTimers {
+  private nextHandle = 1
+  private readonly scheduled = new Map<number, { callback: () => void; delayMs: number }>()
+
+  schedule(callback: () => void, delayMs: number): unknown {
+    const handle = this.nextHandle
+    this.nextHandle += 1
+    this.scheduled.set(handle, { callback, delayMs })
+    return handle
+  }
+
+  cancel(handle: unknown): void {
+    if (typeof handle === 'number') this.scheduled.delete(handle)
+  }
+
+  get count(): number {
+    return this.scheduled.size
+  }
+
+  runAll(): void {
+    for (const [handle, entry] of [...this.scheduled.entries()]) {
+      if (!this.scheduled.has(handle)) continue
+      this.scheduled.delete(handle)
+      entry.callback()
+    }
+  }
+
+  runDelay(delayMs: number): void {
+    for (const [handle, entry] of [...this.scheduled.entries()]) {
+      if (!this.scheduled.has(handle) || entry.delayMs !== delayMs) continue
+      this.scheduled.delete(handle)
+      entry.callback()
+    }
+  }
+}
+
 function sha256Json(value: unknown): string {
   return createHash('sha256').update(canonicalizeJson(value), 'utf8').digest('hex')
 }
@@ -108,12 +145,12 @@ function adminCommand(
   }
 }
 
-function realConfig(dir: string) {
+function realConfig(dir: string, options: { schedulerEnabled?: boolean } = {}) {
   return makeTestRuntimeConfig({
     dataDir: dir,
     sqlitePath: join(dir, 'risk-monitor.sqlite'),
     businessConfigPath: SAMPLE_BUSINESS_CONFIG,
-    scheduler: { enabled: false },
+    scheduler: { enabled: options.schedulerEnabled ?? false },
     admin: {
       authMode: 'OS_ACL',
       commandDir: join(dir, 'admin'),
@@ -140,6 +177,9 @@ async function startRuntime(options: {
   ids: SequentialIdGenerator
   audit: RecordingAuditPort
   logger: RecordingLogger
+  timers?: SchedulerTimers
+  toolUseCases?: ToolUseCasePort
+  schedulerEnabled?: boolean
 }) {
   const ctx = new Context()
   await ctx.plugin(MemoryCredentials, {
@@ -150,11 +190,14 @@ async function startRuntime(options: {
     audit: options.audit,
     logger: options.logger,
     tools: recordingRegistrar(),
-    toolUseCases: new RecordingToolUseCases(),
+    ...(options.toolUseCases === undefined
+      ? {}
+      : { toolUseCases: options.toolUseCases }),
+    ...(options.timers === undefined ? {} : { schedulerTimers: options.timers }),
     clock: options.clock,
     idGenerator: options.ids,
   })
-  await runtime.start(realConfig(options.dir))
+  await runtime.start(realConfig(options.dir, options.schedulerEnabled === undefined ? {} : { schedulerEnabled: options.schedulerEnabled }))
   let stopped = false
   const stop = async () => {
     if (stopped) return
@@ -231,7 +274,7 @@ async function seedRisk(options: {
   const generated = await persistence.listProposalsByRiskCycle(result.riskCycle.riskCycleId)
   const proposal = generated[0]
   if (proposal === undefined) throw new Error('expected generated proposal')
-  return { persistence, service, event: result.riskEvent, cycle: result.riskCycle, proposal }
+  return { persistence, service, proposals, event: result.riskEvent, cycle: result.riskCycle, proposal }
 }
 
 function readAdminCommand(sqlitePath: string, commandId: string): Record<string, unknown> | undefined {
@@ -518,6 +561,58 @@ describe('risk-monitor administrator risk commands through runtime', () => {
     const rejectedAudit = (await seeded.persistence.listAuditRecords('admin.command.rejected'))[0]
     expect(rejectedAudit).toMatchObject({ actorType: 'ADMIN', actorId: 'admin-1', resultStatus: 'REJECTED' })
     expect(rejectedAudit?.afterState).toMatchObject({ code: 'RISK_MONITOR_VERSION_CONFLICT', toolCode: 'CONFLICT' })
+    await stop()
+  })
+
+  it('expires due submitted proposals through the runtime expiry scheduler', async () => {
+    const dir = await makeTempDir()
+    const clock = new MutableClock(T0)
+    const ids = new SequentialIdGenerator()
+    const audit = new RecordingAuditPort()
+    const logger = new RecordingLogger()
+    const timers = new ManualTimers()
+    const { runtime, stop } = await startRuntime({ dir, clock, ids, audit, logger, timers, schedulerEnabled: true })
+    const seeded = await seedRisk({ runtime, clock, ids, audit, logger })
+    const proposalId = seeded.proposal.proposalId
+    const submitted = await seeded.proposals.manageProposal({
+      operationType: 'SUBMIT',
+      proposalId,
+      expectedVersion: 1,
+    }, { actorType: 'AGENT', actorId: 'session-1' })
+    expect(submitted.status).toBe('SUBMITTED')
+    expect(timers.count).toBe(2)
+
+    clock.set('2026-01-09T00:00:00.000Z')
+    timers.runDelay(60_000)
+    await vi.waitFor(async () => {
+      expect(await seeded.persistence.getProposal(proposalId)).toMatchObject({ status: 'EXPIRED' })
+    })
+    expect(await seeded.persistence.listAuditRecords('proposal.expire')).toHaveLength(1)
+    await stop()
+    expect(timers.count).toBe(0)
+  })
+
+  it('serves query_risks through the runtime tool service', async () => {
+    const dir = await makeTempDir()
+    const clock = new MutableClock(T0)
+    const ids = new SequentialIdGenerator()
+    const audit = new RecordingAuditPort()
+    const logger = new RecordingLogger()
+    const { runtime, stop } = await startRuntime({ dir, clock, ids, audit, logger })
+    const seeded = await seedRisk({ runtime, clock, ids, audit, logger })
+    const envelope = await runtime.toolService.invoke('query_risks', { queryType: 'RISK_EVENT' }, 'session-1')
+    expect(envelope.ok).toBe(true)
+    const data = envelope.data as { items: unknown[]; redactionLevel: string }
+    expect(data.items).toHaveLength(1)
+    expect(data.items[0]).toMatchObject({ riskEventId: seeded.event.riskEventId })
+    expect(data.redactionLevel).toBe('NONE')
+
+    const evidenceEnvelope = await runtime.toolService.invoke('query_risks', { queryType: 'EVIDENCE_REF' }, 'session-1')
+    expect(evidenceEnvelope.ok).toBe(true)
+    const evidenceData = evidenceEnvelope.data as { items: unknown[]; evidenceSummaries: unknown[] }
+    expect(evidenceData.items).toHaveLength(1)
+    expect(evidenceData.evidenceSummaries[0]).toMatchObject({ riskEventId: seeded.event.riskEventId })
+    expect(await seeded.persistence.listAuditRecords('risk.query')).toHaveLength(2)
     await stop()
   })
 })

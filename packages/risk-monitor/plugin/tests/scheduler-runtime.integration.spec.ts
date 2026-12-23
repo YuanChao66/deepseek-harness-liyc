@@ -89,7 +89,7 @@ type CycleRow = Record<string, unknown>
 function readCycles(sqlitePath: string): CycleRow[] {
   const db = new DatabaseSync(sqlitePath)
   try {
-    return db.prepare('SELECT * FROM inspection_cycle ORDER BY window_start, cycle_id').all() as CycleRow[]
+    return db.prepare('SELECT * FROM inspection_cycle ORDER BY window_start, cycle_id').all()
   } finally {
     db.close()
   }
@@ -212,7 +212,7 @@ describe('risk-monitor scheduler runtime integration', () => {
     await runtime.start(realConfig(dir))
     expect(runtime.state).toBe('ready')
     expect(Reflect.has(ctx, 'schedule')).toBe(false)
-    expect(timers.count).toBe(1)
+    expect(timers.count).toBe(2)
     const snapshot = await runtime.getActiveSnapshot()
     const cycles = readCycles(join(dir, 'risk-monitor.sqlite'))
     expect(cycles).toHaveLength(1)
@@ -460,7 +460,7 @@ describe('risk-monitor scheduler runtime integration', () => {
     await starting
     expect(runtime.state).toBe('ready')
     expect(readCycles(sqlitePath)).toHaveLength(1)
-    expect(timers.count).toBe(1)
+    expect(timers.count).toBe(2)
     await runtime.stop()
   })
 
@@ -492,7 +492,7 @@ describe('risk-monitor scheduler runtime integration', () => {
     const { runtime } = await createRuntime({ clock, timers })
     await runtime.start(realConfig(dir, { businessConfigPath: configPath }))
     expect(readCycles(join(dir, 'risk-monitor.sqlite'))).toHaveLength(0)
-    expect(timers.count).toBe(1)
+    expect(timers.count).toBe(2)
     expect(timers.firstDelayMs()).toBe(Date.parse('2026-03-09T06:30:00.000Z') - Date.parse('2026-03-08T12:00:00.000Z'))
     await runtime.stop()
   })

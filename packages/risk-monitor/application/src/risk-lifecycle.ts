@@ -330,6 +330,9 @@ export class RiskLifecycleService {
       throw new RiskMonitorRiskError(`Invalid risk evaluation input: ${formatIssues(parsed.error)}`, 'RISK_MONITOR_RISK_INPUT_INVALID')
     }
     const input = parsed.data
+    if (input.evaluationStatus === 'HIT' && input.matchedRules.length === 0) {
+      throw new RiskMonitorRiskError('HIT evaluation requires at least one matched rule', 'RISK_MONITOR_RISK_INPUT_INVALID')
+    }
     const binding = await this.config.resolveBinding(input.configSnapshotId)
     const requiredNoHitWindows = binding.config.risk.requiredNoHitWindows
     const dataQualityRequired = binding.config.risk.dataQualityRequired

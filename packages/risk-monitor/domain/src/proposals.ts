@@ -4,7 +4,7 @@
  * in PROPOSAL_TRANSITIONS.
  */
 import {
-  PROPOSAL_CATEGORIES,
+  PROPOSAL_CATEGORY_BY_TYPE,
   PROPOSAL_TYPES_BY_CATEGORY,
   type ProposalCategory,
   type ProposalOperationType,
@@ -35,11 +35,7 @@ const TERMINAL_PROPOSAL_STATUSES: ReadonlySet<ProposalStatus> = new Set(['WITHDR
  * @returns the owning category.
  */
 export function proposalCategoryOf(proposalType: ProposalType): ProposalCategory {
-  for (const category of PROPOSAL_CATEGORIES) {
-    if (PROPOSAL_TYPES_BY_CATEGORY[category].includes(proposalType)) return category
-  }
-  // The closed table covers every ProposalType; an unmapped value is unreachable.
-  throw new Error(`Unmapped proposal type: ${proposalType}`)
+  return PROPOSAL_CATEGORY_BY_TYPE[proposalType]
 }
 
 /**

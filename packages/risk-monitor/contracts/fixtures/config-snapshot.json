@@ -886,7 +886,8 @@
       }
     ],
     "proposalExpiry": {
-      "submittedTtl": "7d"
+      "submittedTtl": "7d",
+      "sweepInterval": "1m"
     },
     "notification": {
       "types": [
