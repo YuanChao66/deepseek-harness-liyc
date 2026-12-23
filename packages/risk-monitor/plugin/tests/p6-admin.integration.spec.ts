@@ -30,7 +30,8 @@ import {
   type RiskEvent,
   type Task,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
-import type { AdminAclPort, AdminIdentityPort, ToolRegistrarPort } from '@deepseek-ai/dsh-risk-monitor-application'
+import type { ToolRegistrarPort } from '@deepseek-ai/dsh-risk-monitor-application'
+import type { AdminAclPort, AdminIdentityPort, SqlitePersistenceAdapter } from '@deepseek-ai/dsh-risk-monitor-infrastructure'
 import {
   FixedClock,
   RecordingLogger,
@@ -500,7 +501,7 @@ describe('P6 administrator channel runtime integration', () => {
     await writeFile(configPath, await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8'), 'utf8')
     const first = await createRuntime({ dir, businessConfigPath: configPath, pollIntervalMs: 0 })
     await first.start(realConfig(dir, { businessConfigPath: configPath }))
-    const persistence = first.persistence
+    const persistence = first.persistence as SqlitePersistenceAdapter | null
     if (persistence === null) throw new Error('persistence missing')
     const snapshot = await first.getActiveSnapshot()
     if (snapshot === null) throw new Error('active snapshot missing')
@@ -541,7 +542,7 @@ describe('P6 administrator channel runtime integration', () => {
     if (commandDir === undefined) throw new Error('commandDir missing')
     const result = JSON.parse(await waitForFile(join(commandDir, 'outbox', `${command.commandId}.json`))) as Record<string, unknown>
     expect(result).toMatchObject({ commandId: command.commandId, status: 'UNKNOWN', error: { code: 'UNKNOWN' } })
-    const secondPersistence = second.persistence
+    const secondPersistence = second.persistence as SqlitePersistenceAdapter | null
     if (secondPersistence === null) throw new Error('persistence missing')
     expect((await secondPersistence.getAdminCommand(command.commandId))?.status).toBe('UNKNOWN')
     expect((await secondPersistence.getTask('task-1'))?.status).toBe('QUEUED')

@@ -425,7 +425,7 @@ export class AdminCommandAdapter implements AdminWatcherPort {
         if (this.started) this.schedule()
       })
     }, this.pollIntervalMs)
-    this.timer.unref?.()
+    this.timer.unref()
   }
 
   private prepareDirectories(commandDir: string): void {
@@ -734,9 +734,10 @@ export class NoopAdminWatcherAdapter implements AdminWatcherPort {
   }
 
   /** Start the watcher lifecycle. */
-  async start(): Promise<void> {
-    if (this.started) throw new HarnessError('Risk-monitor admin watcher is already started', 'RISK_MONITOR_LIFECYCLE_FAILED')
+  start(): Promise<void> {
+    if (this.started) return Promise.reject(new HarnessError('Risk-monitor admin watcher is already started', 'RISK_MONITOR_LIFECYCLE_FAILED'))
     this.started = true
+    return Promise.resolve()
   }
 
   /** Stop the watcher lifecycle. */

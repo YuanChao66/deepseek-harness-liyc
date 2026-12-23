@@ -34,7 +34,7 @@ function exec(name: string): ToolRunContext {
   return {
     callId,
     rootCallId: callId,
-    token: brandString<ToolExecutionToken>('token-1'),
+    token: Symbol('token-1') as ToolExecutionToken,
     name,
     arguments: {},
     signal: new AbortController().signal,

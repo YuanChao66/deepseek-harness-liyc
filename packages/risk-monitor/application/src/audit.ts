@@ -42,7 +42,8 @@ function canonicalJson(value: unknown): string {
     const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right))
     return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
   }
-  return JSON.stringify(value) ?? 'null'
+  if (value === undefined) return 'null'
+  return JSON.stringify(value)
 }
 
 /**

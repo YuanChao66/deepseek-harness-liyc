@@ -11,7 +11,7 @@ import {
   InspectionCycleBindingService,
   type ToolRegistrarPort,
 } from '@deepseek-ai/dsh-risk-monitor-application'
-import { canonicalizeJson, toolEnvelopeSchema } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { canonicalizeJson, toolEnvelopeSchema, type AdminOperationType } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { SqlitePersistenceAdapter } from '@deepseek-ai/dsh-risk-monitor-infrastructure'
 import {
   FixedClock,
@@ -47,7 +47,7 @@ afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
-function realConfig(dir: string, businessConfigPath = SAMPLE_BUSINESS_CONFIG, allowedCommands: readonly string[] = ['CONFIG_RELOAD']) {
+function realConfig(dir: string, businessConfigPath = SAMPLE_BUSINESS_CONFIG, allowedCommands: readonly AdminOperationType[] = ['CONFIG_RELOAD']) {
   return makeTestRuntimeConfig({
     dataDir: dir,
     sqlitePath: join(dir, 'risk-monitor.sqlite'),

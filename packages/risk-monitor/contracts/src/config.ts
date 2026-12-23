@@ -14,7 +14,6 @@ import {
   SOURCE_TYPES,
   type Component,
   type ProposalCategory,
-  type ProposalType,
   type Severity,
 } from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
@@ -28,7 +27,6 @@ import {
 } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
-import type { RuleAst } from '@deepseek-ai/dsh-risk-monitor-domain'
 
 /** A config validation issue. */
 export interface ConfigValidationIssue {
@@ -212,7 +210,7 @@ export type ScoringConfig = z.infer<typeof scoringConfigSchema>
 /** Proposal catalog entry: closed category and its allowed proposal types. */
 export const proposalCatalogEntrySchema = z.strictObject({
   category: z.enum(PROPOSAL_CATEGORIES),
-  proposalTypes: z.array(z.enum(Object.values(PROPOSAL_TYPES_BY_CATEGORY).flat() as ProposalType[])).min(1),
+  proposalTypes: z.array(z.enum(Object.values(PROPOSAL_TYPES_BY_CATEGORY).flat())).min(1),
 })
 /** Proposal catalog entry. */
 export type ProposalCatalogEntry = z.infer<typeof proposalCatalogEntrySchema>
@@ -446,7 +444,7 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
     }
     ruleProfileIds.add(profile.ruleProfileId)
     const ruleIssues = validateRuleSet(
-      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when as RuleAst })),
+      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when })),
       { metricDefinitions },
     )
     for (const issue of ruleIssues) {

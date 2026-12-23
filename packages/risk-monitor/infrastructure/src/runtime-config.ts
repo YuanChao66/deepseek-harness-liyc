@@ -13,15 +13,15 @@ export class RuntimeConfigAdapter implements RuntimeConfigPort {
    * @param raw - configuration supplied by Cordis.
    * @returns validated DSH runtime configuration.
    */
-  async resolve(raw: unknown): Promise<DshRuntimeConfig> {
+  resolve(raw: unknown): Promise<DshRuntimeConfig> {
     const parsed = dshRuntimeConfigSchema.safeParse(raw)
     if (!parsed.success) {
       const issues = parsed.error.issues.map((issue) => {
         const path = issue.path.length === 0 ? '$' : issue.path.join('.')
         return `${path}: ${issue.message}`
       })
-      throw new RiskMonitorConfigError(issues)
+      return Promise.reject(new RiskMonitorConfigError(issues))
     }
-    return parsed.data
+    return Promise.resolve(parsed.data)
   }
 }

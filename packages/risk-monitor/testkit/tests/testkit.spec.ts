@@ -48,7 +48,13 @@ describe('risk-monitor testkit', () => {
   it('throws a structured lock conflict when configured', async () => {
     const ports = new RecordingLifecyclePorts({
       lockConflict: true,
-      lockConflictOwner: { pid: 42, instanceId: 'instance-9', acquiredAt: '2026-01-01T00:00:00.000Z' },
+      lockConflictOwner: {
+        pid: 42,
+        instanceId: 'instance-9',
+        acquiredAt: '2026-01-01T00:00:00.000Z',
+        heartbeatAt: '2026-01-01T00:00:00.000Z',
+        leaseExpiresAt: '2026-01-01T00:01:00.000Z',
+      },
     })
     const error = await ports.lock.acquire().catch((caught: unknown) => caught)
     expect(error).toBeInstanceOf(RiskMonitorLockConflictError)

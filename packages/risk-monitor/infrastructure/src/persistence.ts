@@ -75,12 +75,22 @@ function toRow(value: object): Row {
   return Object.fromEntries(Object.entries(value))
 }
 
+/** Convert a synchronous SQLite operation into a promise, preserving failures as rejections. */
+function syncPromise<T>(operation: () => T): Promise<T> {
+  try {
+    return Promise.resolve(operation())
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+  }
+}
+
 /** Read a text column, coercing null to an empty string. */
 function text(row: Row, key: string): string {
   const value = row[key]
   if (typeof value === 'string') return value
   if (value === null || value === undefined) return ''
-  return String(value)
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value)
+  return ''
 }
 
 /** Read a nullable text column. */
@@ -111,6 +121,7 @@ function bool(row: Row, key: string): boolean {
 }
 
 /** Parse a required JSON column. */
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- callers type the JSON column they own
 function parseJson<T>(value: unknown): T {
   if (typeof value !== 'string') {
     throw new HarnessError('Expected JSON text in risk-monitor SQLite row', 'RISK_MONITOR_STORAGE_ERROR')
@@ -119,6 +130,7 @@ function parseJson<T>(value: unknown): T {
 }
 
 /** Parse a nullable JSON column. */
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- callers type the JSON column they own
 function parseOptionalJson<T>(value: unknown): T | null {
   if (typeof value !== 'string' || value.length === 0) return null
   return JSON.parse(value) as T
@@ -133,7 +145,8 @@ function canonicalJson(value: unknown): string {
       .sort(([left], [right]) => left.localeCompare(right))
     return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
   }
-  return JSON.stringify(value) ?? 'null'
+  if (value === undefined) return 'null'
+  return JSON.stringify(value)
 }
 
 /** Compare two audit records for field equality. */
@@ -1275,6 +1288,7 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
    * pending migrations in one transaction, rebuild indexes, and verify integrity.
    * @returns completion when the schema is at the current version.
    */
+  // oxlint-disable-next-line typescript/require-await -- async keeps open and migration failures as promise rejections
   async openAndMigrate(): Promise<void> {
     if (this.db !== null) return
     let db: DatabaseSync | null = null
@@ -1459,77 +1473,81 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     }
   }
 
-  async getRiskEvent(riskEventId: string): Promise<RiskEvent | null> {
-    return readRiskEvent(this.requireReader(), riskEventId)
+  getRiskEvent(riskEventId: string): Promise<RiskEvent | null> {
+    return syncPromise(() => readRiskEvent(this.requireReader(), riskEventId))
   }
 
-  async getRiskCycle(riskCycleId: string): Promise<RiskCycle | null> {
-    return readRiskCycle(this.requireReader(), riskCycleId)
+  getRiskCycle(riskCycleId: string): Promise<RiskCycle | null> {
+    return syncPromise(() => readRiskCycle(this.requireReader(), riskCycleId))
   }
 
-  async getRiskCycleVersion(riskCycleId: string): Promise<number | null> {
-    return readRiskCycleVersion(this.requireReader(), riskCycleId)
+  getRiskCycleVersion(riskCycleId: string): Promise<number | null> {
+    return syncPromise(() => readRiskCycleVersion(this.requireReader(), riskCycleId))
   }
 
-  async listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
-    return readEvidence(this.requireReader(), riskEventId, riskCycleId)
+  listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
+    return syncPromise(() => readEvidence(this.requireReader(), riskEventId, riskCycleId))
   }
 
-  async listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]> {
-    const rows = this.requireReader().prepare('SELECT * FROM risk_cycle_transition WHERE risk_cycle_id = ? ORDER BY occurred_at, transition_id').all(riskCycleId)
-    return rows.map(row => mapTransition(toRow(row)))
+  listRiskCycleTransitions(riskCycleId: string): Promise<RiskCycleTransitionRecord[]> {
+    return syncPromise(() => {
+      const rows = this.requireReader().prepare('SELECT * FROM risk_cycle_transition WHERE risk_cycle_id = ? ORDER BY occurred_at, transition_id').all(riskCycleId)
+      return rows.map(row => mapTransition(toRow(row)))
+    })
   }
 
-  async getTask(taskId: string): Promise<Task | null> {
-    return readTask(this.requireReader(), taskId)
+  getTask(taskId: string): Promise<Task | null> {
+    return syncPromise(() => readTask(this.requireReader(), taskId))
   }
 
   async putTask(task: Task): Promise<void> {
     await this.enqueueWrite(() => {
       const db = this.requireDb()
-      this.withSyncTransaction(db, () => upsertTaskRow(db, task))
+      this.withSyncTransaction(db, () => { upsertTaskRow(db, task) })
     })
   }
 
-  async getProposal(proposalId: string): Promise<Proposal | null> {
-    return readProposal(this.requireReader(), proposalId)
+  getProposal(proposalId: string): Promise<Proposal | null> {
+    return syncPromise(() => readProposal(this.requireReader(), proposalId))
   }
 
-  async listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
-    return readProposalReviews(this.requireReader(), proposalId)
+  listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
+    return syncPromise(() => readProposalReviews(this.requireReader(), proposalId))
   }
 
-  async getInspectionCycle(cycleId: string): Promise<InspectionCycle | null> {
-    return readInspectionCycle(this.requireReader(), cycleId)
+  getInspectionCycle(cycleId: string): Promise<InspectionCycle | null> {
+    return syncPromise(() => readInspectionCycle(this.requireReader(), cycleId))
   }
 
   async putInspectionCycle(cycle: InspectionCycle): Promise<void> {
     await this.enqueueWrite(() => {
       const db = this.requireDb()
-      this.withSyncTransaction(db, () => upsertInspectionCycleRow(db, cycle))
+      this.withSyncTransaction(db, () => { upsertInspectionCycleRow(db, cycle) })
     })
   }
 
-  async getOutbox(outboxId: string): Promise<Outbox | null> {
-    return readOutbox(this.requireReader(), outboxId)
+  getOutbox(outboxId: string): Promise<Outbox | null> {
+    return syncPromise(() => readOutbox(this.requireReader(), outboxId))
   }
 
-  async listOutbox(aggregateId?: string): Promise<Outbox[]> {
-    const rows = aggregateId === undefined
-      ? this.requireReader().prepare('SELECT * FROM outbox ORDER BY created_at, outbox_id').all()
-      : this.requireReader().prepare('SELECT * FROM outbox WHERE aggregate_id = ? ORDER BY created_at, outbox_id').all(aggregateId)
-    return rows.map(row => mapOutbox(toRow(row)))
+  listOutbox(aggregateId?: string): Promise<Outbox[]> {
+    return syncPromise(() => {
+      const rows = aggregateId === undefined
+        ? this.requireReader().prepare('SELECT * FROM outbox ORDER BY created_at, outbox_id').all()
+        : this.requireReader().prepare('SELECT * FROM outbox WHERE aggregate_id = ? ORDER BY created_at, outbox_id').all(aggregateId)
+      return rows.map(row => mapOutbox(toRow(row)))
+    })
   }
 
   async enqueueOutbox(outbox: Outbox): Promise<void> {
     await this.enqueueWrite(() => {
       const db = this.requireDb()
-      this.withSyncTransaction(db, () => insertOutboxRow(db, outbox))
+      this.withSyncTransaction(db, () => { insertOutboxRow(db, outbox) })
     })
   }
 
-  async getInbox(inboxId: string): Promise<Inbox | null> {
-    return readInbox(this.requireReader(), inboxId)
+  getInbox(inboxId: string): Promise<Inbox | null> {
+    return syncPromise(() => readInbox(this.requireReader(), inboxId))
   }
 
   async receiveInbox(input: InboxReceiveInput): Promise<InboxReceiveResult> {
@@ -1610,23 +1628,23 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     })
   }
 
-  async listAuditRecords(action?: string): Promise<AuditRecord[]> {
-    return readAuditRecords(this.requireReader(), action)
+  listAuditRecords(action?: string): Promise<AuditRecord[]> {
+    return syncPromise(() => readAuditRecords(this.requireReader(), action))
   }
 
   async appendAuditRecord(record: AuditRecord): Promise<void> {
     await this.enqueueWrite(() => {
       const db = this.requireDb()
-      this.withSyncTransaction(db, () => insertAuditRowIdempotent(db, record))
+      this.withSyncTransaction(db, () => { insertAuditRowIdempotent(db, record) })
     })
   }
 
-  async queryAuditRecords(filter: AuditQueryFilter = {}): Promise<AuditRecord[]> {
-    return readAuditRecordsFiltered(this.requireReader(), filter)
+  queryAuditRecords(filter: AuditQueryFilter = {}): Promise<AuditRecord[]> {
+    return syncPromise(() => readAuditRecordsFiltered(this.requireReader(), filter))
   }
 
-  async listEvidenceOlderThan(cutoff: string, limit?: number): Promise<Evidence[]> {
-    return readEvidenceOlderThan(this.requireReader(), cutoff, limit)
+  listEvidenceOlderThan(cutoff: string, limit?: number): Promise<Evidence[]> {
+    return syncPromise(() => readEvidenceOlderThan(this.requireReader(), cutoff, limit))
   }
 
   async deleteEvidenceWithAudit(evidenceId: string, version: number, audit: AuditRecord): Promise<boolean> {
@@ -1642,8 +1660,8 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     })
   }
 
-  async replayJournal(): Promise<RiskAggregateJournalRecord[]> {
-    return readJournal(this.requireReader())
+  replayJournal(): Promise<RiskAggregateJournalRecord[]> {
+    return syncPromise(() => readJournal(this.requireReader()))
   }
 
   async claimTaskLease(request: TaskLeaseClaimRequest): Promise<TaskLeaseClaimResult> {
@@ -1737,11 +1755,9 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
         if (task === null) return
         if (task.leaseOwner !== owner) return
         db.prepare('DELETE FROM task_lease WHERE task_id = ?').run(taskId)
-        if (task.leaseOwner !== null && task.leaseOwner !== undefined) {
-          const at = this.now()
-          upsertTaskRow(db, { ...task, leaseOwner: null, leaseExpiresAt: null, version: task.version + 1, updatedAt: at })
-          insertAuditRow(db, makeSystemAudit('task.lease_released', 'task', taskId, { leaseOwner: task.leaseOwner }, { leaseOwner: null }, at))
-        }
+        const at = this.now()
+        upsertTaskRow(db, { ...task, leaseOwner: null, leaseExpiresAt: null, version: task.version + 1, updatedAt: at })
+        insertAuditRow(db, makeSystemAudit('task.lease_released', 'task', taskId, { leaseOwner: task.leaseOwner }, { leaseOwner: null }, at))
       })
     })
   }
@@ -1917,9 +1933,11 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
    * @param options - format and timestamp options.
    * @returns export document.
    */
-  async exportData(options: ExportOptions = {}): Promise<ExportDocument> {
-    this.requireDb()
-    return exportRiskMonitorDatabase(this.sqlitePath, options)
+  exportData(options: ExportOptions = {}): Promise<ExportDocument> {
+    return syncPromise(() => {
+      this.requireDb()
+      return exportRiskMonitorDatabase(this.sqlitePath, options)
+    })
   }
 
   /**
@@ -1956,21 +1974,23 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     })
   }
 
-  async listConfigSnapshots(): Promise<ConfigSnapshot[]> {
-    const rows = this.requireReader().prepare('SELECT * FROM config_snapshot ORDER BY version ASC').all()
-    return rows.map(row => mapConfigSnapshot(toRow(row)))
+  listConfigSnapshots(): Promise<ConfigSnapshot[]> {
+    return syncPromise(() => {
+      const rows = this.requireReader().prepare('SELECT * FROM config_snapshot ORDER BY version ASC').all()
+      return rows.map(row => mapConfigSnapshot(toRow(row)))
+    })
   }
 
-  async getConfigSnapshot(configSnapshotId: string): Promise<ConfigSnapshot | null> {
-    return readConfigSnapshot(this.requireReader(), configSnapshotId)
+  getConfigSnapshot(configSnapshotId: string): Promise<ConfigSnapshot | null> {
+    return syncPromise(() => readConfigSnapshot(this.requireReader(), configSnapshotId))
   }
 
-  async getConfigSnapshotByVersion(version: number): Promise<ConfigSnapshot | null> {
-    return readConfigSnapshotByVersion(this.requireReader(), version)
+  getConfigSnapshotByVersion(version: number): Promise<ConfigSnapshot | null> {
+    return syncPromise(() => readConfigSnapshotByVersion(this.requireReader(), version))
   }
 
-  async getActiveConfigSnapshot(): Promise<ConfigSnapshot | null> {
-    return readActiveConfigSnapshot(this.requireReader())
+  getActiveConfigSnapshot(): Promise<ConfigSnapshot | null> {
+    return syncPromise(() => readActiveConfigSnapshot(this.requireReader()))
   }
 
   async commitConfigSnapshot(commit: ConfigSnapshotCommit): Promise<void> {
@@ -2009,30 +2029,34 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     await this.appendAuditRecord(record)
   }
 
-  async findAuditRefByRequestId(requestId: string): Promise<string | null> {
-    const row = this.requireReader()
-      .prepare('SELECT audit_id FROM audit_log WHERE request_id = ? ORDER BY at DESC, rowid DESC LIMIT 1')
-      .get(requestId)
-    return row === undefined ? null : text(toRow(row), 'audit_id')
+  findAuditRefByRequestId(requestId: string): Promise<string | null> {
+    return syncPromise(() => {
+      const row = this.requireReader()
+        .prepare('SELECT audit_id FROM audit_log WHERE request_id = ? ORDER BY at DESC, rowid DESC LIMIT 1')
+        .get(requestId)
+      return row === undefined ? null : text(toRow(row), 'audit_id')
+    })
   }
 
-  async findAuditRefByRequestIdPrefix(requestIdPrefix: string): Promise<string | null> {
-    const row = this.requireReader()
-      .prepare('SELECT audit_id FROM audit_log WHERE substr(request_id, 1, length(?)) = ? ORDER BY at ASC, rowid ASC LIMIT 1')
-      .get(requestIdPrefix, requestIdPrefix)
-    return row === undefined ? null : text(toRow(row), 'audit_id')
+  findAuditRefByRequestIdPrefix(requestIdPrefix: string): Promise<string | null> {
+    return syncPromise(() => {
+      const row = this.requireReader()
+        .prepare('SELECT audit_id FROM audit_log WHERE substr(request_id, 1, length(?)) = ? ORDER BY at ASC, rowid ASC LIMIT 1')
+        .get(requestIdPrefix, requestIdPrefix)
+      return row === undefined ? null : text(toRow(row), 'audit_id')
+    })
   }
 
-  async getAdminCommand(commandId: string): Promise<AdminCommand | null> {
-    return readAdminCommand(this.requireReader(), commandId)
+  getAdminCommand(commandId: string): Promise<AdminCommand | null> {
+    return syncPromise(() => readAdminCommand(this.requireReader(), commandId))
   }
 
-  async getAdminNonce(operator: string, nonce: string): Promise<AdminNonce | null> {
-    return readAdminNonce(this.requireReader(), operator, nonce)
+  getAdminNonce(operator: string, nonce: string): Promise<AdminNonce | null> {
+    return syncPromise(() => readAdminNonce(this.requireReader(), operator, nonce))
   }
 
-  async listAdminCommands(): Promise<AdminCommand[]> {
-    return readAllAdminCommands(this.requireReader())
+  listAdminCommands(): Promise<AdminCommand[]> {
+    return syncPromise(() => readAllAdminCommands(this.requireReader()))
   }
 
   async saveAdminCommand(command: AdminCommand): Promise<AdminCommand> {
@@ -2124,8 +2148,8 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     })
   }
 
-  async getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): Promise<InspectionCycle | null> {
-    return readInspectionCycleByIdempotencyKey(this.requireReader(), idempotencyKeyHash)
+  getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): Promise<InspectionCycle | null> {
+    return syncPromise(() => readInspectionCycleByIdempotencyKey(this.requireReader(), idempotencyKeyHash))
   }
 
   async createInspectionCycleIfAbsent(cycle: InspectionCycle): Promise<InspectionCycleInsertResult> {

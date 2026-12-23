@@ -110,8 +110,8 @@ function fixture(name: string): Fixture {
   return JSON.parse(readFileSync(join(fixturesDir, `${name}.json`), 'utf8')) as Fixture
 }
 
-function sample<T>(name: string): T {
-  return load(readFileSync(join(samplesDir, name), 'utf8')) as T
+function sample(name: string): unknown {
+  return load(readFileSync(join(samplesDir, name), 'utf8'))
 }
 
 function issueCodes(issues: readonly { code: string }[]): string[] {
@@ -176,7 +176,7 @@ describe('risk-monitor contract fixtures', () => {
     const hashB = computeIdempotencyKeyHash(data.idempotencyKind as never, fieldsB)
     expect(hashA).toBe(hashB)
     const existing: IdempotencyRecord = { hash: hashA, state: data.existing?.state as IdempotencyRecord['state'] }
-    if (data.existing?.resultRef !== undefined) existing.resultRef = data.existing.resultRef as string
+    if (data.existing?.resultRef !== undefined) existing.resultRef = data.existing.resultRef
     const decision = resolveIdempotency(existing, hashA)
     expect(decision.kind).toBe(data.expectedDecision)
   })
@@ -189,7 +189,7 @@ describe('risk-monitor contract fixtures', () => {
     const hashB = computeIdempotencyKeyHash(data.idempotencyKind as never, fieldsB)
     expect(hashA).not.toBe(hashB)
     const existing: IdempotencyRecord = { hash: hashA, state: data.existing?.state as IdempotencyRecord['state'] }
-    if (data.existing?.resultRef !== undefined) existing.resultRef = data.existing.resultRef as string
+    if (data.existing?.resultRef !== undefined) existing.resultRef = data.existing.resultRef
     const decision = resolveIdempotency(existing, hashB)
     expect(decision.kind).toBe(data.expectedDecision)
   })
@@ -283,18 +283,18 @@ describe('risk-monitor contract fixtures', () => {
   })
 
   it('validates the YAML config samples', () => {
-    const patch = sample<{ insert?: { id: string; config: unknown }[] }[]>('cordis.patch.yml')
+    const patch = sample('cordis.patch.yml') as { insert?: { id: string; config: unknown }[] }[]
     const entry = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'risk-monitor')
     expect(entry).toBeDefined()
     dshRuntimeConfigSchema.parse(entry?.config)
 
-    const business = businessConfigSchema.parse(sample<unknown>('business-config.yaml'))
+    const business = businessConfigSchema.parse(sample('business-config.yaml'))
     expect(validateBusinessConfig(business)).toEqual([])
 
-    const sourceMapping = sourceMappingManifestSchema.parse(sample<unknown>('source-mapping.yaml'))
+    const sourceMapping = sourceMappingManifestSchema.parse(sample('source-mapping.yaml'))
     expect(validateSourceMappingManifest(sourceMapping, ['SUCCESS', 'FAILED'])).toEqual([])
 
-    const componentMappings = (sample<unknown[]>('component-mappings.yaml') ?? []).map(entry => componentMappingManifestSchema.parse(entry))
+    const componentMappings = (sample('component-mappings.yaml') as unknown[] ?? []).map(entry => componentMappingManifestSchema.parse(entry))
     expect(validateComponentMappingSet(componentMappings)).toEqual([])
   })
 })

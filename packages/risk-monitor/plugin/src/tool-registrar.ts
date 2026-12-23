@@ -42,9 +42,9 @@ export class ToolRegistrar implements ToolRegistrarPort {
    * Register every business tool in declaration order.
    * @returns completion after all tools are registered.
    */
-  async registerAll(): Promise<void> {
+  registerAll(): Promise<void> {
     if (this.registered) {
-      throw new HarnessError('Risk-monitor tools are already registered', 'RISK_MONITOR_LIFECYCLE_FAILED')
+      return Promise.reject(new HarnessError('Risk-monitor tools are already registered', 'RISK_MONITOR_LIFECYCLE_FAILED'))
     }
     const disposers: (() => void)[] = []
     try {
@@ -61,11 +61,12 @@ export class ToolRegistrar implements ToolRegistrarPort {
           })
         }
       }
-      throw error
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)))
     }
     this.disposers = disposers
     this.registered = true
     this.logger.info('risk-monitor tools registered', { count: this.disposers.length })
+    return Promise.resolve()
   }
 
   /**

@@ -103,7 +103,7 @@ describe('StructuredJsonlLoggerAdapter', () => {
     for (const file of files) {
       const content = await readFile(join(dataDir, 'logs', file), 'utf8')
       for (const line of content.trim().split('\n')) {
-        expect(() => JSON.parse(line)).not.toThrow()
+        expect(() => { JSON.parse(line) }).not.toThrow()
       }
       expect(Buffer.byteLength(content, 'utf8')).toBeLessThanOrEqual(rotation.maxFileBytes)
     }

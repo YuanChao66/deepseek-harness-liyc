@@ -109,7 +109,7 @@ async function setup(options: {
   }
 }
 
-function withBothCommands() {
+function withBothCommands(): ReturnType<typeof makeTestRuntimeConfig> {
   const config = makeTestRuntimeConfig()
   return { ...config, admin: { ...config.admin, allowedCommands: ['CONFIG_RELOAD', 'CONFIG_ROLLBACK'] } }
 }

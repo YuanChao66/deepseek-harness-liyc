@@ -164,9 +164,9 @@ function collectCredentialRefs(config: BusinessConfig, runtimeConfig: DshRuntime
   for (const target of targets) {
     if (typeof target.credentialRef === 'string' && target.credentialRef.length > 0) refs.add(target.credentialRef)
   }
-  const webhookRef = config.notification?.webhook?.credentialRef
+  const webhookRef = config.notification.webhook.credentialRef
   if (typeof webhookRef === 'string' && webhookRef.length > 0) refs.add(webhookRef)
-  const signingKeyRef = runtimeConfig?.admin?.signingKeyRef
+  const signingKeyRef = runtimeConfig?.admin.signingKeyRef
   if (typeof signingKeyRef === 'string' && signingKeyRef.length > 0) refs.add(signingKeyRef)
   return [...refs].sort()
 }
@@ -254,7 +254,7 @@ export class ConfigService {
       config,
       credentialRefs,
       businessConfigHash: sha256Json(config),
-      scheduleSnapshotHash: sha256Json(config.schedule ?? null),
+      scheduleSnapshotHash: sha256Json(config.schedule),
     }
     return config
   }
@@ -663,11 +663,11 @@ export class ConfigService {
         await check(target.credentialRef, `targets.${target.targetId}.credentialRef`)
       }
     }
-    const webhookRef = config.notification?.webhook?.credentialRef
+    const webhookRef = config.notification.webhook.credentialRef
     if (typeof webhookRef === 'string' && webhookRef.length > 0) {
       await check(webhookRef, 'notification.webhook.credentialRef')
     }
-    const signingKeyRef = this.runtimeConfig()?.admin?.signingKeyRef
+    const signingKeyRef = this.runtimeConfig()?.admin.signingKeyRef
     if (typeof signingKeyRef === 'string' && signingKeyRef.length > 0) {
       await check(signingKeyRef, 'admin.signingKeyRef')
     }
@@ -686,7 +686,7 @@ export class ConfigService {
   }
 
   private async trackActiveCredentials(credentialRefs: readonly string[]): Promise<void> {
-    const signingKeyRef = this.runtimeConfig()?.admin?.signingKeyRef ?? null
+    const signingKeyRef = this.runtimeConfig()?.admin.signingKeyRef ?? null
     await this.credentialReferences?.trackActiveCredentials?.(credentialRefs, signingKeyRef)
   }
 

@@ -997,7 +997,7 @@ describe('AdminCommandAdapter', () => {
       commandId: command.commandId,
       status: 'UNKNOWN',
       result: null,
-      error: { code: 'UNKNOWN', message: 'interrupted' },
+      error: { code: 'UNKNOWN', message: 'interrupted', reasons: [] },
       completedAt: AT,
     }, record)).rejects.toThrow()
     expect((await h.persistence.getAdminCommand(command.commandId))?.status).toBe('PROCESSING')
@@ -1032,12 +1032,13 @@ describe('AdminCommandAdapter', () => {
     const commandDir = join(dir, 'commands')
     await mkdir(commandDir, { recursive: true, mode: 0o755 })
     await chmod(commandDir, 0o755)
-    const result = await new PlatformAdminAclAdapter().check({ directory: commandDir, acl: commandDir })
+    const result = await new PlatformAdminAclAdapter().check({ directory: commandDir, acl: commandDir, authMode: 'OS_ACL' })
     expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('expected a POSIX ACL rejection')
     expect(result.reason).toContain('grants group or other permissions')
     expect((await stat(commandDir)).mode & 0o777).toBe(0o755)
     await chmod(commandDir, 0o700)
-    expect(await new PlatformAdminAclAdapter().check({ directory: commandDir, acl: commandDir })).toEqual({ ok: true })
+    expect(await new PlatformAdminAclAdapter().check({ directory: commandDir, acl: commandDir, authMode: 'OS_ACL' })).toEqual({ ok: true })
   })
 
   it.skipIf(process.platform !== 'win32')('rejects a Windows administrator directory that grants broad write access', async () => {
@@ -1045,8 +1046,9 @@ describe('AdminCommandAdapter', () => {
     const commandDir = join(dir, 'commands')
     await mkdir(commandDir, { recursive: true })
     execFileSync('icacls', [commandDir, '/grant', '*S-1-1-0:(OI)(CI)(W)', '/Q'])
-    const result = await new PlatformAdminAclAdapter().check({ directory: commandDir, acl: commandDir })
+    const result = await new PlatformAdminAclAdapter().check({ directory: commandDir, acl: commandDir, authMode: 'OS_ACL' })
     expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('expected a Windows ACL rejection')
     expect(result.reason).toContain('broad principal')
   })
 })

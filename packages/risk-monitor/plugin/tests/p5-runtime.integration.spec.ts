@@ -11,6 +11,7 @@ import { Context } from '@deepseek-ai/cordis'
 import {
   TOOL_OUTPUT_SCHEMAS,
   toolEnvelopeSchema,
+  type DataQuality,
   type Evidence,
   type RiskCycle,
   type RiskEvent,
@@ -28,7 +29,7 @@ import { createRiskMonitorRuntime } from '../src/runtime.ts'
 const SAMPLE_BUSINESS_CONFIG = fileURLToPath(new URL('../../contracts/config/samples/business-config.yaml', import.meta.url))
 const T0 = '2026-01-01T00:00:00.000Z'
 const RETENTION_NOW = '2026-07-01T00:00:00.000Z'
-const DATA_QUALITY = {
+const DATA_QUALITY: DataQuality = {
   status: 'NORMAL',
   completeness: 1,
   freshness: null,
@@ -36,7 +37,7 @@ const DATA_QUALITY = {
   missingFields: [],
   reasons: [],
   sampledAt: T0,
-} as const
+}
 
 const tempDirs: string[] = []
 

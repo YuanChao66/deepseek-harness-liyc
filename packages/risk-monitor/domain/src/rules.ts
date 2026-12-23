@@ -21,7 +21,6 @@ import {
   type OperationFlowViolation,
   type OperationGroupBy,
   type RequestStage,
-  type RuleAstNodeType,
   type SequenceOrder,
   type WindowAggregation,
 } from './enums.ts'
@@ -414,7 +413,7 @@ function walkAst(node: RuleAst, path: string, visit: (node: RuleAst, path: strin
   switch (node.kind) {
     case 'all':
     case 'any':
-      node.nodes.forEach((child, index) => walkAst(child, `${path}.nodes[${index}]`, visit))
+      node.nodes.forEach((child, index) => { walkAst(child, `${path}.nodes[${index}]`, visit) })
       break
     case 'not':
       walkAst(node.node, `${path}.node`, visit)
@@ -557,8 +556,8 @@ export function validateRuleAst(
     return definition
   }
   walkAst(ast, path, (node, nodePath) => {
-    if (!RULE_AST_NODE_TYPES.includes(node.kind as RuleAstNodeType)) {
-      issues.push({ code: 'UNKNOWN_AST_NODE', path: nodePath, message: `Unknown AST node type ${String(node.kind)}` })
+    if (!RULE_AST_NODE_TYPES.includes(node.kind)) {
+      issues.push({ code: 'UNKNOWN_AST_NODE', path: nodePath, message: `Unknown AST node type ${node.kind}` })
       return
     }
     switch (node.kind) {

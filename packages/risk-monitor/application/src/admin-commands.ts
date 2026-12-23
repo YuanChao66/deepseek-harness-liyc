@@ -284,7 +284,7 @@ export class AdminCommandService {
     }
     try {
       const claim = await this.store.claimAdminCommand(processing, nonce)
-      if (claim.kind === 'EXISTING') return this.resultForExisting(claim.command)
+      if (claim.kind === 'EXISTING') return await this.resultForExisting(claim.command)
     } catch (error) {
       if (error instanceof HarnessError && error.code === 'REPLAY_DETECTED') {
         return this.rejectAndPersist(command, 'REPLAY_DETECTED', 'Administrator command nonce was already used')

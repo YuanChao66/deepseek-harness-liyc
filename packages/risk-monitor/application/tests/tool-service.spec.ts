@@ -153,7 +153,15 @@ function makeService(redactor?: PiiRedactorPort) {
       return `${prefix}_${counter}`
     },
   }
-  const service = new ToolService({ readiness, useCases, audit, clock, idGenerator, logger, redactor })
+  const service = new ToolService({
+    readiness,
+    useCases,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    ...(redactor === undefined ? {} : { redactor }),
+  })
   return { service, readiness, audit, logger, useCases }
 }
 

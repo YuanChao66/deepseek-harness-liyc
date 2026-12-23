@@ -97,7 +97,7 @@ describe('PiiVaultAdapter', () => {
     expect(adapter.redactText('Authorization: Bearer abcdefgh12345678')).not.toContain('abcdefgh12345678')
     expect(adapter.redactText('password=hunter2')).not.toContain('hunter2')
     expect(adapter.redactText('key sk-abcdefghijk')).toBe('key [REDACTED]')
-    expect(() => adapter.assertSafe(redacted, 'test')).not.toThrow()
+    expect(() => { adapter.assertSafe(redacted, 'test') }).not.toThrow()
   })
 
   it('redacts access tokens, refresh tokens, secret keys, and client secrets in fields and free text', async () => {
@@ -121,22 +121,22 @@ describe('PiiVaultAdapter', () => {
     for (const secret of ['SECRET_TOKEN', 'SECRET_CLIENT', 'SECRET_KEY', 'SECRET_COOKIE']) {
       expect(note).not.toContain(secret)
     }
-    expect(() => adapter.assertSafe(probe, 'log')).toThrow(/Plaintext credential field/u)
-    expect(() => adapter.assertSafe({ note: 'token=SECRET_TOKEN' }, 'log')).toThrow(/Plaintext PII or credential pattern/u)
-    expect(() => adapter.assertSafe({ sourceIp: 12345 }, 'log')).toThrow(/Plaintext PII field/u)
-    expect(() => adapter.assertSafe({ email: 'ab***cd' }, 'log')).not.toThrow()
-    expect(() => adapter.assertSafe({ email: '***not-a-mask' }, 'log')).toThrow(/Plaintext PII field/u)
-    expect(() => adapter.assertSafe({ email: '****' }, 'log')).toThrow(/Plaintext PII field/u)
-    expect(() => adapter.assertSafe({ email: 'a***' }, 'log')).toThrow(/Plaintext PII field/u)
+    expect(() => { adapter.assertSafe(probe, 'log') }).toThrow(/Plaintext credential field/u)
+    expect(() => { adapter.assertSafe({ note: 'token=SECRET_TOKEN' }, 'log') }).toThrow(/Plaintext PII or credential pattern/u)
+    expect(() => { adapter.assertSafe({ sourceIp: 12345 }, 'log') }).toThrow(/Plaintext PII field/u)
+    expect(() => { adapter.assertSafe({ email: 'ab***cd' }, 'log') }).not.toThrow()
+    expect(() => { adapter.assertSafe({ email: '***not-a-mask' }, 'log') }).toThrow(/Plaintext PII field/u)
+    expect(() => { adapter.assertSafe({ email: '****' }, 'log') }).toThrow(/Plaintext PII field/u)
+    expect(() => { adapter.assertSafe({ email: 'a***' }, 'log') }).toThrow(/Plaintext PII field/u)
   })
 
   it('rejects plaintext credentials and configured PII when asserting safety', async () => {
     const dataDir = await tempDir()
     const adapter = new PiiVaultAdapter({ dataDir: () => dataDir, config: () => configWithClasses(), clock: { now: () => '2026-01-01T00:00:00.000Z' } })
-    expect(() => adapter.assertSafe({ password: 'secret' }, 'log')).toThrow(/Plaintext credential field/u)
-    expect(() => adapter.assertSafe({ customerId: 'customer-1' }, 'evidence')).toThrow(/Plaintext PII field/u)
-    expect(() => adapter.assertSafe({ note: 'mail alice@example.com' }, 'report')).toThrow(/Plaintext PII or credential pattern/u)
-    expect(() => adapter.assertSafe('Bearer abcdefgh12345678', 'tool output')).toThrow(/Plaintext PII or credential pattern/u)
+    expect(() => { adapter.assertSafe({ password: 'secret' }, 'log') }).toThrow(/Plaintext credential field/u)
+    expect(() => { adapter.assertSafe({ customerId: 'customer-1' }, 'evidence') }).toThrow(/Plaintext PII field/u)
+    expect(() => { adapter.assertSafe({ note: 'mail alice@example.com' }, 'report') }).toThrow(/Plaintext PII or credential pattern/u)
+    expect(() => { adapter.assertSafe('Bearer abcdefgh12345678', 'tool output') }).toThrow(/Plaintext PII or credential pattern/u)
   })
 
   it('expires tokens by retention days and purges expired vault entries', async () => {

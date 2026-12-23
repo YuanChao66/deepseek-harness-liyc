@@ -141,7 +141,7 @@ describe('risk-monitor runtime lifecycle', () => {
 
   it('stops accepting schedules and tools immediately while shutdown drains in-flight work', async () => {
     const ports = new RecordingLifecyclePorts()
-    let releaseDrain: (() => void) | null = null
+    let releaseDrain: () => void = () => {}
     const drain = new Promise<void>((resolve) => { releaseDrain = resolve })
     const scheduler: SchedulerPort = {
       ...ports.scheduler,
@@ -177,7 +177,7 @@ describe('risk-monitor runtime lifecycle', () => {
     const notReady = toolEnvelopeSchema.parse(await runtime.toolService.invoke('get_monitor_health', {}, 'session-1'))
     expect(notReady.ok).toBe(false)
     expect(notReady.error).toMatchObject({ code: 'PLUGIN_NOT_READY', retryable: true })
-    if (releaseDrain !== null) releaseDrain()
+    releaseDrain()
     await stopping
     expect(runtime.state).toBe('stopped')
   })
@@ -421,15 +421,15 @@ describe('risk-monitor runtime readiness', () => {
 
   it('returns PLUGIN_NOT_READY and audits while restore is still in progress', async () => {
     const ports = new RecordingLifecyclePorts()
-    let enterRestore: (() => void) | null = null
-    let releaseRestore: (() => void) | null = null
+    let enterRestore: () => void = () => {}
+    let releaseRestore: () => void = () => {}
     const restoreEntered = new Promise<void>((resolve) => { enterRestore = resolve })
     const restoreGate = new Promise<void>((resolve) => { releaseRestore = resolve })
     const storage: StoragePort = {
       ...ports.storage,
       restore: async () => {
         ports.calls.push('storage.restore')
-        if (enterRestore !== null) enterRestore()
+        enterRestore()
         await restoreGate
         return { pendingTaskIds: [], pendingOutboxIds: [], pendingInboxIds: [], pendingCycleIds: [], expiredLeaseTaskIds: [] }
       },
@@ -460,7 +460,7 @@ describe('risk-monitor runtime readiness', () => {
       action: 'get_monitor_health',
       resultStatus: 'REJECTED',
     })
-    if (releaseRestore !== null) releaseRestore()
+    releaseRestore()
     await starting
     expect(runtime.state).toBe('ready')
     expect(ports.calls).toContain('tools.registerAll')

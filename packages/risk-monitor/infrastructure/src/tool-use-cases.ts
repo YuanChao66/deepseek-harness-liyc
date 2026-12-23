@@ -12,10 +12,10 @@ export class UnavailableToolUseCaseAdapter implements ToolUseCasePort {
    * @param context - invocation context.
    * @returns never; throws a structured error.
    */
-  async execute(context: ToolUseCaseContext): Promise<ToolUseCaseResult> {
-    throw new HarnessError(
+  execute(context: ToolUseCaseContext): Promise<ToolUseCaseResult> {
+    return Promise.reject(new HarnessError(
       `Business use case for ${context.toolName} is not implemented in the P1 lifecycle baseline`,
       'INTERNAL_ERROR',
-    )
+    ))
   }
 }

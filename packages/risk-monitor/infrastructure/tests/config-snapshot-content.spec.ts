@@ -64,15 +64,13 @@ describe('FileConfigSnapshotContentAdapter', () => {
     await adapter.write('config-1', makeTestBusinessConfig())
     const file = join(dataDir, 'config-snapshots', `${createHash('sha256').update('config-1').digest('hex')}.json`)
     await writeFile(file, '{"schemaVersion":"1.0"}', 'utf8')
-    await expect(adapter.read('config-1')).rejects.toMatchObject({
-      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
-      issues: expect.arrayContaining([expect.objectContaining({ code: 'SCHEMA_INVALID' })]),
-    })
+    const invalidContent = await adapter.read('config-1').catch((error: unknown) => error)
+    expect(invalidContent).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect((invalidContent as { issues?: { code?: string }[] }).issues?.map(issue => issue.code)).toContain('SCHEMA_INVALID')
     await writeFile(file, 'not json', 'utf8')
-    await expect(adapter.read('config-1')).rejects.toMatchObject({
-      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
-      issues: expect.arrayContaining([expect.objectContaining({ code: 'SCHEMA_INVALID' })]),
-    })
+    const corruptedContent = await adapter.read('config-1').catch((error: unknown) => error)
+    expect(corruptedContent).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect((corruptedContent as { issues?: { code?: string }[] }).issues?.map(issue => issue.code)).toContain('SCHEMA_INVALID')
   })
 
   it('stores only credential references, never plaintext secrets', async () => {

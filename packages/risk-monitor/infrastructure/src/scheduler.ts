@@ -33,12 +33,13 @@ export class DeterministicSchedulerAdapter implements SchedulerPort {
   }
 
   /** Start the scheduler lifecycle. */
-  async start(): Promise<void> {
-    if (this.started) throw new HarnessError('Risk-monitor scheduler is already started', 'RISK_MONITOR_LIFECYCLE_FAILED')
+  start(): Promise<void> {
+    if (this.started) return Promise.reject(new HarnessError('Risk-monitor scheduler is already started', 'RISK_MONITOR_LIFECYCLE_FAILED'))
     this.started = true
     this.accepting = true
     this.claiming = true
     this.drained = false
+    return Promise.resolve()
   }
 
   /** Stop accepting new schedules. */

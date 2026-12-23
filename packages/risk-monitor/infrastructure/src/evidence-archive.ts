@@ -29,19 +29,23 @@ export class EvidenceArchiveAdapter implements EvidenceArchivePort {
    * @param generatedAt - UTC ISO timestamp used in the file name and header.
    * @returns archive path, hash, and count.
    */
-  async archiveEvidence(records: readonly Evidence[], generatedAt: string): Promise<RetentionArchiveResult> {
-    const directory = join(this.options.dataDir(), 'archive')
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    const stamp = generatedAt.replace(/[:.]/gu, '-')
-    const path = join(directory, `evidence-archive-${stamp}.jsonl`)
-    const lines = records.map(record => JSON.stringify({
-      schemaVersion: CONTRACT_SCHEMA_VERSION,
-      archivedAt: generatedAt,
-      evidence: record,
-    }))
-    const content = `${lines.join('\n')}\n`
-    writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 })
-    const hash = createHash('sha256').update(content).digest('hex')
-    return { path, hash, count: records.length }
+  archiveEvidence(records: readonly Evidence[], generatedAt: string): Promise<RetentionArchiveResult> {
+    try {
+      const directory = join(this.options.dataDir(), 'archive')
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      const stamp = generatedAt.replace(/[:.]/gu, '-')
+      const path = join(directory, `evidence-archive-${stamp}.jsonl`)
+      const lines = records.map(record => JSON.stringify({
+        schemaVersion: CONTRACT_SCHEMA_VERSION,
+        archivedAt: generatedAt,
+        evidence: record,
+      }))
+      const content = `${lines.join('\n')}\n`
+      writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 })
+      const hash = createHash('sha256').update(content).digest('hex')
+      return Promise.resolve({ path, hash, count: records.length })
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+    }
   }
 }

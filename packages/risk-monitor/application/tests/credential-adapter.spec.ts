@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { signAdminCommand } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { signAdminCommand, type AdminCommandFile } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   CredentialAdapter,
   RiskMonitorCredentialError,
@@ -219,7 +219,7 @@ describe('credential adapter', () => {
     provider.values.set(ADMIN_REF, JSON.stringify({ keys: { 'admin-key-1': firstPem } }))
     const { adapter, audit, logger } = createAdapter(provider)
     await adapter.trackActiveCredentials([ADMIN_REF], ADMIN_REF)
-    const command = {
+    const command: AdminCommandFile = {
       commandId: 'cmd-1',
       schemaVersion: '1.0',
       operationType: 'RISK_CYCLE_CLOSE',

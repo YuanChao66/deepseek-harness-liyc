@@ -191,6 +191,15 @@ function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
+/** Run a synchronous store operation as a promise, preserving failures as rejections. */
+function syncPromise<T>(operation: () => T): Promise<T> {
+  try {
+    return Promise.resolve(operation())
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+  }
+}
+
 /** In-memory configuration store for tests and non-persistent runtime wiring. */
 export class InMemoryConfigStore implements ConfigStorePort {
   private readonly snapshots = new Map<string, ConfigSnapshot>()
@@ -200,26 +209,32 @@ export class InMemoryConfigStore implements ConfigStorePort {
   private readonly cyclesByHash = new Map<string, InspectionCycle>()
 
   /** @returns snapshots ordered by version. */
-  async listConfigSnapshots(): Promise<ConfigSnapshot[]> {
-    return [...this.snapshots.values()].map(clone).sort((left, right) => left.version - right.version)
+  listConfigSnapshots(): Promise<ConfigSnapshot[]> {
+    return syncPromise(() => [...this.snapshots.values()].map(clone).sort((left, right) => left.version - right.version))
   }
 
   /** @param configSnapshotId - snapshot identifier. @returns snapshot or null. */
-  async getConfigSnapshot(configSnapshotId: string): Promise<ConfigSnapshot | null> {
-    const found = this.snapshots.get(configSnapshotId)
-    return found === undefined ? null : clone(found)
+  getConfigSnapshot(configSnapshotId: string): Promise<ConfigSnapshot | null> {
+    return syncPromise(() => {
+      const found = this.snapshots.get(configSnapshotId)
+      return found === undefined ? null : clone(found)
+    })
   }
 
   /** @param version - snapshot version. @returns snapshot or null. */
-  async getConfigSnapshotByVersion(version: number): Promise<ConfigSnapshot | null> {
-    const found = [...this.snapshots.values()].find(snapshot => snapshot.version === version)
-    return found === undefined ? null : clone(found)
+  getConfigSnapshotByVersion(version: number): Promise<ConfigSnapshot | null> {
+    return syncPromise(() => {
+      const found = [...this.snapshots.values()].find(snapshot => snapshot.version === version)
+      return found === undefined ? null : clone(found)
+    })
   }
 
   /** @returns active snapshot or null. */
-  async getActiveConfigSnapshot(): Promise<ConfigSnapshot | null> {
-    const found = [...this.snapshots.values()].find(snapshot => snapshot.status === 'ACTIVE')
-    return found === undefined ? null : clone(found)
+  getActiveConfigSnapshot(): Promise<ConfigSnapshot | null> {
+    return syncPromise(() => {
+      const found = [...this.snapshots.values()].find(snapshot => snapshot.status === 'ACTIVE')
+      return found === undefined ? null : clone(found)
+    })
   }
 
   /**
@@ -227,73 +242,87 @@ export class InMemoryConfigStore implements ConfigStorePort {
    * @param commit - atomic commit description.
    * @returns completion after commit.
    */
-  async commitConfigSnapshot(commit: ConfigSnapshotCommit): Promise<void> {
-    const next = configSnapshotSchema.parse(commit.next)
-    const active = [...this.snapshots.values()].find(snapshot => snapshot.status === 'ACTIVE')
-    if ((active?.version ?? null) !== commit.expectedActiveVersion) {
-      throw new HarnessError('Configuration snapshot version conflict', 'CONFLICT')
-    }
-    if (this.snapshots.has(next.configSnapshotId) || [...this.snapshots.values()].some(snapshot => snapshot.version === next.version)) {
-      throw new HarnessError('Configuration snapshot version already exists', 'CONFLICT')
-    }
-    if (active !== undefined) {
-      if (commit.previousActiveStatus === null) {
-        throw new HarnessError('Previous active snapshot status is required', 'CONFLICT')
+  commitConfigSnapshot(commit: ConfigSnapshotCommit): Promise<void> {
+    return syncPromise(() => {
+      const next = configSnapshotSchema.parse(commit.next)
+      const active = [...this.snapshots.values()].find(snapshot => snapshot.status === 'ACTIVE')
+      if ((active?.version ?? null) !== commit.expectedActiveVersion) {
+        throw new HarnessError('Configuration snapshot version conflict', 'CONFLICT')
       }
-      this.snapshots.set(active.configSnapshotId, clone({ ...active, status: commit.previousActiveStatus }))
-    } else if (commit.previousActiveStatus !== null) {
-      throw new HarnessError('Previous active snapshot does not exist', 'CONFLICT')
-    }
-    this.snapshots.set(next.configSnapshotId, clone(next))
-    this.audits.push(clone(commit.audit))
+      if (this.snapshots.has(next.configSnapshotId) || [...this.snapshots.values()].some(snapshot => snapshot.version === next.version)) {
+        throw new HarnessError('Configuration snapshot version already exists', 'CONFLICT')
+      }
+      if (active !== undefined) {
+        if (commit.previousActiveStatus === null) {
+          throw new HarnessError('Previous active snapshot status is required', 'CONFLICT')
+        }
+        this.snapshots.set(active.configSnapshotId, clone({ ...active, status: commit.previousActiveStatus }))
+      } else if (commit.previousActiveStatus !== null) {
+        throw new HarnessError('Previous active snapshot does not exist', 'CONFLICT')
+      }
+      this.snapshots.set(next.configSnapshotId, clone(next))
+      this.audits.push(clone(commit.audit))
+    })
   }
 
   /** @param record - audit record. @returns completion after persistence. */
-  async recordConfigAudit(record: AuditRecord): Promise<void> {
-    this.audits.push(clone(record))
+  recordConfigAudit(record: AuditRecord): Promise<void> {
+    return syncPromise(() => {
+      this.audits.push(clone(record))
+    })
   }
 
   /** @param requestId - request identifier. @returns latest matching audit id or null. */
-  async findAuditRefByRequestId(requestId: string): Promise<string | null> {
-    for (let index = this.audits.length - 1; index >= 0; index -= 1) {
-      const record = this.audits[index]
-      if (record !== undefined && record.requestId === requestId) return record.auditId
-    }
-    return null
+  findAuditRefByRequestId(requestId: string): Promise<string | null> {
+    return syncPromise(() => {
+      for (let index = this.audits.length - 1; index >= 0; index -= 1) {
+        const record = this.audits[index]
+        if (record !== undefined && record.requestId === requestId) return record.auditId
+      }
+      return null
+    })
   }
 
   /** @param requestIdPrefix - request identifier prefix. @returns earliest matching audit id or null. */
-  async findAuditRefByRequestIdPrefix(requestIdPrefix: string): Promise<string | null> {
-    for (const record of this.audits) {
-      if (record.requestId.startsWith(requestIdPrefix)) return record.auditId
-    }
-    return null
+  findAuditRefByRequestIdPrefix(requestIdPrefix: string): Promise<string | null> {
+    return syncPromise(() => {
+      for (const record of this.audits) {
+        if (record.requestId.startsWith(requestIdPrefix)) return record.auditId
+      }
+      return null
+    })
   }
 
   /** @param commandId - command identifier. @returns command or null. */
-  async getAdminCommand(commandId: string): Promise<AdminCommand | null> {
-    const found = this.commands.get(commandId)
-    return found === undefined ? null : clone(found)
+  getAdminCommand(commandId: string): Promise<AdminCommand | null> {
+    return syncPromise(() => {
+      const found = this.commands.get(commandId)
+      return found === undefined ? null : clone(found)
+    })
   }
 
   /** @returns every stored administrator command in insertion order. */
-  async listAdminCommands(): Promise<AdminCommand[]> {
-    return [...this.commands.values()].map(clone)
+  listAdminCommands(): Promise<AdminCommand[]> {
+    return syncPromise(() => [...this.commands.values()].map(clone))
   }
 
   /** @param operator - operator id. @param nonce - nonce. @returns nonce row or null. */
-  async getAdminNonce(operator: string, nonce: string): Promise<AdminNonce | null> {
-    const found = this.nonces.get(`${operator}\u0000${nonce}`)
-    return found === undefined ? null : clone(found)
+  getAdminNonce(operator: string, nonce: string): Promise<AdminNonce | null> {
+    return syncPromise(() => {
+      const found = this.nonces.get(`${operator}\u0000${nonce}`)
+      return found === undefined ? null : clone(found)
+    })
   }
 
   /** @param command - command row. @returns stored command. */
-  async saveAdminCommand(command: AdminCommand): Promise<AdminCommand> {
-    const existing = this.commands.get(command.commandId)
-    if (existing !== undefined) return clone(existing)
-    const stored = adminCommandSchema.parse(command)
-    this.commands.set(stored.commandId, clone(stored))
-    return clone(stored)
+  saveAdminCommand(command: AdminCommand): Promise<AdminCommand> {
+    return syncPromise(() => {
+      const existing = this.commands.get(command.commandId)
+      if (existing !== undefined) return clone(existing)
+      const stored = adminCommandSchema.parse(command)
+      this.commands.set(stored.commandId, clone(stored))
+      return clone(stored)
+    })
   }
 
   /**
@@ -302,16 +331,18 @@ export class InMemoryConfigStore implements ConfigStorePort {
    * @param audit - rejection audit record.
    * @returns stored command and whether this call inserted it.
    */
-  async recordRejectedAdminCommand(
+  recordRejectedAdminCommand(
     command: AdminCommand,
     audit: AuditRecord,
   ): Promise<{ readonly stored: AdminCommand; readonly inserted: boolean }> {
-    const existing = this.commands.get(command.commandId)
-    this.audits.push(clone(audit))
-    if (existing !== undefined) return { stored: clone(existing), inserted: false }
-    const stored = adminCommandSchema.parse(command)
-    this.commands.set(stored.commandId, clone(stored))
-    return { stored: clone(stored), inserted: true }
+    return syncPromise(() => {
+      const existing = this.commands.get(command.commandId)
+      this.audits.push(clone(audit))
+      if (existing !== undefined) return { stored: clone(existing), inserted: false }
+      const stored = adminCommandSchema.parse(command)
+      this.commands.set(stored.commandId, clone(stored))
+      return { stored: clone(stored), inserted: true }
+    })
   }
 
   /**
@@ -320,63 +351,73 @@ export class InMemoryConfigStore implements ConfigStorePort {
    * @param audit - recovery audit record.
    * @returns finalized command.
    */
-  async recoverAdminCommand(update: AdminCommandFinalize, audit: AuditRecord): Promise<AdminCommand> {
-    const existing = this.commands.get(update.commandId)
-    if (existing === undefined) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
-    const stored = adminCommandSchema.parse({
-      ...existing,
-      status: update.status,
-      result: update.result,
-      error: update.error,
-      completedAt: update.completedAt,
+  recoverAdminCommand(update: AdminCommandFinalize, audit: AuditRecord): Promise<AdminCommand> {
+    return syncPromise(() => {
+      const existing = this.commands.get(update.commandId)
+      if (existing === undefined) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+      const stored = adminCommandSchema.parse({
+        ...existing,
+        status: update.status,
+        result: update.result,
+        error: update.error,
+        completedAt: update.completedAt,
+      })
+      this.commands.set(stored.commandId, clone(stored))
+      this.audits.push(clone(audit))
+      return clone(stored)
     })
-    this.commands.set(stored.commandId, clone(stored))
-    this.audits.push(clone(audit))
-    return clone(stored)
   }
 
   /** @param command - PROCESSING command row. @param nonce - nonce row. @returns claim outcome. */
-  async claimAdminCommand(command: AdminCommand, nonce: AdminNonce): Promise<AdminCommandClaimResult> {
-    const existing = this.commands.get(command.commandId)
-    if (existing !== undefined) return { kind: 'EXISTING', command: clone(existing) }
-    const nonceKey = `${nonce.operator}\u0000${nonce.nonce}`
-    if (this.nonces.has(nonceKey)) {
-      throw new HarnessError('Administrator command nonce was already used', 'REPLAY_DETECTED')
-    }
-    const stored = adminCommandSchema.parse(command)
-    this.commands.set(stored.commandId, clone(stored))
-    this.nonces.set(nonceKey, clone(nonce))
-    return { kind: 'CLAIMED', command: clone(stored) }
+  claimAdminCommand(command: AdminCommand, nonce: AdminNonce): Promise<AdminCommandClaimResult> {
+    return syncPromise(() => {
+      const existing = this.commands.get(command.commandId)
+      if (existing !== undefined) return { kind: 'EXISTING', command: clone(existing) }
+      const nonceKey = `${nonce.operator}\u0000${nonce.nonce}`
+      if (this.nonces.has(nonceKey)) {
+        throw new HarnessError('Administrator command nonce was already used', 'REPLAY_DETECTED')
+      }
+      const stored = adminCommandSchema.parse(command)
+      this.commands.set(stored.commandId, clone(stored))
+      this.nonces.set(nonceKey, clone(nonce))
+      return { kind: 'CLAIMED', command: clone(stored) }
+    })
   }
 
   /** @param update - terminal state update. @returns finalized command. */
-  async finalizeAdminCommand(update: AdminCommandFinalize): Promise<AdminCommand> {
-    const existing = this.commands.get(update.commandId)
-    if (existing === undefined) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
-    const stored = adminCommandSchema.parse({
-      ...existing,
-      status: update.status,
-      result: update.result,
-      error: update.error,
-      completedAt: update.completedAt,
+  finalizeAdminCommand(update: AdminCommandFinalize): Promise<AdminCommand> {
+    return syncPromise(() => {
+      const existing = this.commands.get(update.commandId)
+      if (existing === undefined) throw new HarnessError('Administrator command not found', 'NOT_FOUND')
+      const stored = adminCommandSchema.parse({
+        ...existing,
+        status: update.status,
+        result: update.result,
+        error: update.error,
+        completedAt: update.completedAt,
+      })
+      this.commands.set(stored.commandId, clone(stored))
+      return clone(stored)
     })
-    this.commands.set(stored.commandId, clone(stored))
-    return clone(stored)
   }
 
   /** @param idempotencyKeyHash - canonical hash. @returns cycle or null. */
-  async getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): Promise<InspectionCycle | null> {
-    const found = this.cyclesByHash.get(idempotencyKeyHash)
-    return found === undefined ? null : clone(found)
+  getInspectionCycleByIdempotencyKey(idempotencyKeyHash: string): Promise<InspectionCycle | null> {
+    return syncPromise(() => {
+      const found = this.cyclesByHash.get(idempotencyKeyHash)
+      return found === undefined ? null : clone(found)
+    })
   }
 
   /** @param cycle - cycle to insert. @returns stored cycle and insert flag. */
-  async createInspectionCycleIfAbsent(cycle: InspectionCycle): Promise<InspectionCycleInsertResult> {
-    const existing = this.cyclesByHash.get(cycle.idempotencyKeyHash)
-    if (existing !== undefined) return { cycle: clone(existing), created: false }
-    const stored = inspectionCycleSchema.parse(cycle)
-    this.cyclesByHash.set(stored.idempotencyKeyHash, clone(stored))
-    return { cycle: clone(stored), created: true }
+  createInspectionCycleIfAbsent(cycle: InspectionCycle): Promise<InspectionCycleInsertResult> {
+    return syncPromise(() => {
+      const existing = this.cyclesByHash.get(cycle.idempotencyKeyHash)
+      if (existing !== undefined) return { cycle: clone(existing), created: false }
+      const stored = inspectionCycleSchema.parse(cycle)
+      this.cyclesByHash.set(stored.idempotencyKeyHash, clone(stored))
+      return { cycle: clone(stored), created: true }
+    })
   }
 }
 
@@ -390,15 +431,17 @@ export class InMemoryConfigSnapshotContentPort {
    * @param config - parsed business configuration.
    * @returns completion after storage.
    */
-  async write(configSnapshotId: string, config: BusinessConfig): Promise<void> {
-    const existing = this.contents.get(configSnapshotId)
-    if (existing !== undefined) {
-      if (JSON.stringify(existing) !== JSON.stringify(config)) {
-        throw new HarnessError('Config snapshot content already exists with different content', 'RISK_MONITOR_CONFIG_SNAPSHOT_CONFLICT')
+  write(configSnapshotId: string, config: BusinessConfig): Promise<void> {
+    return syncPromise(() => {
+      const existing = this.contents.get(configSnapshotId)
+      if (existing !== undefined) {
+        if (JSON.stringify(existing) !== JSON.stringify(config)) {
+          throw new HarnessError('Config snapshot content already exists with different content', 'RISK_MONITOR_CONFIG_SNAPSHOT_CONFLICT')
+        }
+        return
       }
-      return
-    }
-    this.contents.set(configSnapshotId, clone(config))
+      this.contents.set(configSnapshotId, clone(config))
+    })
   }
 
   /**
@@ -406,9 +449,11 @@ export class InMemoryConfigSnapshotContentPort {
    * @param configSnapshotId - snapshot identifier.
    * @returns stored business configuration.
    */
-  async read(configSnapshotId: string): Promise<BusinessConfig> {
-    const found = this.contents.get(configSnapshotId)
-    if (found === undefined) throw new HarnessError('Config snapshot content not found', 'NOT_FOUND')
-    return clone(found)
+  read(configSnapshotId: string): Promise<BusinessConfig> {
+    return syncPromise(() => {
+      const found = this.contents.get(configSnapshotId)
+      if (found === undefined) throw new HarnessError('Config snapshot content not found', 'NOT_FOUND')
+      return clone(found)
+    })
   }
 }
