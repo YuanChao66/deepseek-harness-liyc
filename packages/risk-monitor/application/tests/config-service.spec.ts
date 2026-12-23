@@ -47,6 +47,13 @@ async function activate(service: ConfigService): Promise<void> {
   await service.activateInitialSnapshot()
 }
 
+async function expectBusinessConfigError(promise: Promise<unknown>): Promise<RiskMonitorBusinessConfigError> {
+  const error = await promise.then(() => null, (reason: unknown) => reason)
+  expect(error).toBeInstanceOf(RiskMonitorBusinessConfigError)
+  if (!(error instanceof RiskMonitorBusinessConfigError)) throw new Error('expected RiskMonitorBusinessConfigError')
+  return error
+}
+
 describe('ConfigService snapshots', () => {
   it('activates an immutable initial snapshot with hashes, credential references, and audit', async () => {
     const { service, audit } = createService(async () => makeTestBusinessConfig())
@@ -341,12 +348,11 @@ describe('ConfigService credential references', () => {
     await activate(service)
     const binding = await service.bindNewWork()
     tamper = true
-    await expect(service.resolveBinding(binding.snapshot.configSnapshotId)).rejects.toMatchObject({
-      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
-      issues: expect.arrayContaining([
-        expect.objectContaining({ code: 'CONFIG_SNAPSHOT_BINDING_MISMATCH', path: 'sources.src-mysql.mapping.configSnapshotId' }),
-      ]),
-    })
+    const error = await expectBusinessConfigError(service.resolveBinding(binding.snapshot.configSnapshotId))
+    expect(error).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(error.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'CONFIG_SNAPSHOT_BINDING_MISMATCH', path: 'sources.src-mysql.mapping.configSnapshotId' }),
+    ]))
   })
 
   it('rejects invalid mappings during load and activation without committing a snapshot', async () => {
@@ -372,11 +378,40 @@ describe('ConfigService credential references', () => {
     const production = structuredClone(subset)
     production.provenance = 'PRODUCTION'
     const rejected = createService(async () => production)
-    await expect(rejected.service.loadAndValidate()).rejects.toMatchObject({
-      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
-      issues: expect.arrayContaining([expect.objectContaining({ code: 'MISSING_COMPONENT_MAPPING' })]),
-    })
+    const missing = await expectBusinessConfigError(rejected.service.loadAndValidate())
+    expect(missing).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(missing.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'MISSING_COMPONENT_MAPPING' })]))
     expect(await rejected.service.listSnapshots()).toEqual([])
+  })
+
+  it('rejects production configurations whose mappings are still test fixtures', async () => {
+    const production = makeTestBusinessConfig()
+    production.provenance = 'PRODUCTION'
+    const { service } = createService(async () => production)
+    const error = await expectBusinessConfigError(service.loadAndValidate())
+    expect(error).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(error.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'TEST_FIXTURE_COMPONENT_MAPPING' })]))
+    expect(await service.listSnapshots()).toEqual([])
+  })
+
+  it('rejects persisted production content that still uses fixture mappings', async () => {
+    const backing = new InMemoryConfigSnapshotContentPort()
+    let tamper = false
+    const content: ConfigSnapshotContentPort = {
+      write: async (id, config) => backing.write(id, config),
+      read: async (id) => {
+        const config = await backing.read(id)
+        if (tamper) config.provenance = 'PRODUCTION'
+        return config
+      },
+    }
+    const { service } = createService(async () => makeTestBusinessConfig(), undefined, content)
+    await activate(service)
+    const binding = await service.bindNewWork()
+    tamper = true
+    const error = await expectBusinessConfigError(service.resolveBinding(binding.snapshot.configSnapshotId))
+    expect(error).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(error.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'TEST_FIXTURE_COMPONENT_MAPPING' })]))
   })
 
   it('allows a disabled source without mapping and schema while keeping it disabled', async () => {

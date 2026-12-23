@@ -1633,6 +1633,18 @@ export const COMPONENT_REQUIRED_METRICS: Readonly<Record<Component, readonly str
   APACHE: ['QPS', 'Connection', 'ResponseTime', '5xx'],
 }
 
+/** Collection modes allowed per component by the §6.5 minimal metric table. */
+export const COMPONENT_COLLECTION_MODES: Readonly<Record<Component, readonly ('SSH' | 'HTTP')[]>> = {
+  JAVA: ['SSH', 'HTTP'],
+  TOMCAT: ['SSH', 'HTTP'],
+  REDIS: ['SSH'],
+  MYSQL: ['SSH'],
+  NGINX: ['SSH', 'HTTP'],
+  DOCKER: ['SSH'],
+  ZOOKEEPER: ['SSH'],
+  APACHE: ['SSH', 'HTTP'],
+}
+
 /** Required metric entry of a component mapping manifest. */
 export const componentRequiredMetricSchema = z.strictObject({
   metricKey: z.string().min(1),
@@ -1724,6 +1736,13 @@ function validateHttpEndpointRef(endpointRef: string): ConfigValidationIssue[] {
  */
 export function validateComponentMappingManifest(manifest: ComponentMappingManifest): ConfigValidationIssue[] {
   const issues: ConfigValidationIssue[] = []
+  if (!COMPONENT_COLLECTION_MODES[manifest.component].includes(manifest.collectionMode)) {
+    issues.push({
+      code: 'COMPONENT_COLLECTION_MODE_NOT_ALLOWED',
+      path: 'collectionMode',
+      message: `Component ${manifest.component} does not allow ${manifest.collectionMode} collection in the §6.5 minimal metric table`,
+    })
+  }
   if (manifest.collectionMode === 'SSH' && !manifest.commandTemplateId) {
     issues.push({ code: 'MISSING_COMMAND_TEMPLATE', path: 'commandTemplateId', message: 'SSH mapping requires commandTemplateId' })
   }

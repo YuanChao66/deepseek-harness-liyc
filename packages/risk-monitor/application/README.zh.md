@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -68,6 +68,10 @@ kind: "package-reference"
 
 `HttpCollectionService.collect` 只接受逻辑标识与已声明模板参数值，解析该工作固定的配置快照，并使用目标映射中登记的带版本只读 HTTP GET 模板。`bindHttpRequest` 按类型、枚举、模式与长度校验已声明参数，拒绝不安全值、路径穿越与未声明占位符，并对参数值做百分号编码；不是 `GET` 且未声明 `readOnly: true` 的模板在任何请求前被拒绝。服务每次运行通过 `CredentialAdapter` 重新解析凭证引用，用固定端点构造 `HttpRequestSpec`，取映射、模板与端点超时、字节与速率限制的最小值，并把传输委托给 `HttpSourceClientFactory`。只有配置的 HTTPS 端点主机与地址白名单内的目标可用；基础设施适配器执行 TLS 校验，每次尝试解析并固定已校验地址，拒绝重定向，并阻止回环、私有、链路本地与元数据地址，只有 `TEST_FIXTURE` 来源放宽回环与私有地址。超时、速率限制、状态码、TLS、地址、重定向、输出上限与解析失败按映射的 `failureMapping` 路由到 `TASK_ERROR` 或 `DATA_QUALITY`；`DATA_QUALITY` 的输出上限失败返回带 `BYTE_LIMIT` 的 `PARTIAL` 且不调用解析器，`DATA_QUALITY` 的解析失败或解析器缺失、版本不匹配、抛错、空结果返回带 `PARSE_FAILED` 的 `PARTIAL` 而不是空成功。成功输出按精确的 `parserId` 与 `parserVersion` 解析，并通过 `EventLifecycleService` 标准化为系统指标事件；响应原文不离开解析器，也从不进入模型或 Agent。开始、完成、失败与目标健康审计记录携带模板与解析器版本、TLS 校验结果与计数，但不含 URL、Header、凭证或响应体。
 
+### 八类组件指标映射
+
+contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`、`MYSQL`、`NGINX`、`DOCKER`、`ZOOKEEPER` 与 `APACHE` 的最小指标集；`JAVA`、`TOMCAT`、`NGINX` 与 `APACHE` 接受 `SSH` 或 `HTTP` 采集，`REDIS`、`MYSQL`、`DOCKER` 与 `ZOOKEEPER` 只接受 `SSH`。`createTestFixtureComponentMetricParserRegistry` 为形如 `{ "metrics": { ... } }` 的 `TEST_FIXTURE` JSON 文档注册 `parser-<component>@1` SSH 与 HTTP 解析器；缺失的必需指标会被省略，因此事件标准化存储 `null` 值并标记 `PARTIAL` 质量与 `METRIC_MISSING`，而不是零。`evaluateComponentCoverage` 从已持久化的系统指标观测推导 `ComponentCoverage`，不做探测：没有映射时为 `NOT_CONFIGURED`，目标停用时为 `NOT_ENABLED`，记录了失败或必需指标缺失、非 `NORMAL` 时为 `COLLECTION_FAILED`，没有近期成功观测时为 `STALE`，只有全部必需指标存在、为 `NORMAL` 且新鲜时才为 `NORMAL`。`evaluateComponentMappingGate` 与 `validateProductionComponentMappings` 拒绝 `TEST_FIXTURE` 来源、测试夹具解析器、模板或源标识、缺失映射、停用映射与无效清单；`ConfigService` 在加载、重载、回滚与读取快照时执行生产门禁。生产端点、模板、解析器与字段映射仍属于 TBD-002/G1 工作，测试夹具不能替代生产验收。
+
 ### MySQL 业务数据采集
 
 `planMySqlCollectionQuery` 只校验配置的查询模板而不执行模板文本，在 schema 批准的表与字段白名单上生成单条参数化 `SELECT`，绑定带 overlap 窗口与主键并列条件的 `updated_at`（或数值）水位；对非 MySQL 源、非只读源、未授权表或列以及任意 SQL 以结构化错误拒绝。`CollectionService.collect` 在运行时解析凭证引用，通过 `MySqlSourceClientFactory` 打开只读源客户端，把每个映射行标准化为 `TransactionEvent`、`LoginEvent` 或 `ApiAccessEvent`，并把接收委托给 `EventLifecycleService`，从而沿用 C3 的幂等、源版本替代与迟到数据语义。检查点只在所有已处理事件提交后的持久化事务中写入，因此持久化与检查点推进之间崩溃时会从旧水位恢复并幂等重放；增量查询使用带 overlap 的复合水位游标，`RECONCILE` 扫描授权表并在映射的删除语义允许时把缺失行标记为 tombstone。行数、字节与时间上限返回带 `ROW_LIMIT`、`BYTE_LIMIT` 或 `QUERY_TIMEOUT` 原因的 `PARTIAL`，已持久化的行保留；解析失败报告为带 `PARSE_FAILED` 的 `PARTIAL` 而不是空结果；每次开始、完成、失败、检查点、tombstone、健康状态与启停动作都写入审计记录，不含凭证或原始敏感值。`enableSource` 与 `disableSource` 把源状态持久化到审计记录，停用的源在打开连接前以 `SOURCE_DISABLED` 失败关闭。
@@ -115,6 +119,9 @@ kind: "package-reference"
 | `src/ssh-collection.ts` | `bindSshCommand` 模板校验与参数绑定，以及 `SshCollectionService` 快照固定的 SSH 采集、失败路由、指标接收与审计 |
 | `src/http-collection-ports.ts` | HTTP 请求规格、绑定后的 GET 请求、执行结果、源客户端/工厂、解析器注册表与结构化 HTTP 客户端错误端口 |
 | `src/http-collection.ts` | `bindHttpRequest` 模板校验与参数绑定，以及 `HttpCollectionService` 快照固定的 HTTP 采集、失败路由、指标接收与审计 |
+| `src/component-metric-parsers.ts` | 八类组件的 `TEST_FIXTURE` 指标解析器与合并的 SSH/HTTP 解析器注册表 |
+| `src/component-coverage.ts` | `evaluateComponentCoverage` 从已持久化系统指标观测推导 `ComponentCoverage` |
+| `src/component-mapping-gate.ts` | `evaluateComponentMappingGate` 与 `validateProductionComponentMappings`，拒绝测试夹具与不完整生产映射 |
 | `src/application-log.ts` | 应用日志消息脱敏与截断、确定性 `errorClass` 映射、带轮转与编码检测的 SSH 日志输出解析，以及 keyword 模板绑定 |
 | `src/application-log-collection.ts` | `planApplicationLogCollectionQuery` 与 `ApplicationLogCollectionService`：白名单 MySQL 日志表采集、带检查点的接收与 `APP_LOG_ERROR` 风险输入登记 |
 | `src/application-log-query.ts` | `ApplicationLogQueryService`：只读 MySQL 与 SSH 日志查询，执行范围与上限、游标、部分结果、脱敏与审计 |
@@ -157,8 +164,8 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 - 默认用例适配器路由 `query_task_status`、`collect_application_logs` 与 `query_application_logs`；其余九个业务工具在业务工作流票实现之前仍返回结构化 `INTERNAL_ERROR`。
 - MySQL 采集支持 `TRANSACTION`、`LOGIN` 与 `API_ACCESS` 事件的业务表映射，以及 C8 的 `MYSQL_LOG_TABLE` 应用日志源。生产表与列映射依赖 TBD-001 与 G1，`errorClass` 字典依赖 TBD-011，样例配置是 `TEST_FIXTURE` 源。真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未配置 MySQL 测试库时跳过。Host 运行时尚未从部署配置解析 MySQL 端点 profile；测试与嵌入调用方提供 `mysqlClientFactory`。
 - `query_application_logs` 只支持配置的 `MYSQL_LOG_TABLE` 与 `SSH_FILE` 逻辑源；`SSH_FILE` 源仅用于查询，会被 `collect_application_logs` 与定时采集拒绝。应用日志风险规则、评分与 Proposal 属于 R3、R4 与 L1，生产 SSH 日志源依赖 TBD-001 与 G1。
-- SSH 采集提供带版本命令模板绑定与服务、基础设施 `ssh2` 适配器与仅测试用命令模板；八类组件的解析器注册表与指标集属于 C7，生产端点与命令模板依赖 TBD-002 与 G1。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
-- HTTP 采集提供带版本 GET 模板绑定与服务、基础设施 HTTPS 适配器以及仅测试用模板与 fixture；八类组件的解析器注册表与指标集属于 C7，生产端点依赖 TBD-002 与 G1。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
+- SSH 采集提供带版本命令模板绑定与服务、基础设施 `ssh2` 适配器与仅测试用命令模板；C7 提供八类组件最小指标集、测试夹具指标解析器、覆盖率评估与生产映射门禁。生产端点、命令模板、解析器与字段映射依赖 TBD-002 与 G1，`TEST_FIXTURE` 测试夹具不能替代生产验收。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
+- HTTP 采集提供带版本 GET 模板绑定与服务、基础设施 HTTPS 适配器以及仅测试用模板与 fixture；C7 提供八类组件最小指标集、测试夹具指标解析器、覆盖率评估与生产映射门禁。生产端点、HTTP 模板、解析器与字段映射依赖 TBD-002 与 G1，`TEST_FIXTURE` 测试夹具不能替代生产验收。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
 - 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。

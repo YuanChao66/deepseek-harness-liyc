@@ -22,6 +22,7 @@ import {
   InMemoryConfigStore,
   type ConfigStorePort,
 } from './config-store.ts'
+import { validateProductionComponentMappings } from './component-mapping-gate.ts'
 import { RiskMonitorBusinessConfigError } from './errors.ts'
 import type {
   AuditPort,
@@ -167,9 +168,9 @@ function collectCredentialRefs(config: BusinessConfig, runtimeConfig: DshRuntime
   for (const target of targets) {
     if (typeof target.credentialRef === 'string' && target.credentialRef.length > 0) refs.add(target.credentialRef)
   }
-  const webhookRef = config.notification?.webhook?.credentialRef
+  const webhookRef = config.notification.webhook.credentialRef
   if (typeof webhookRef === 'string' && webhookRef.length > 0) refs.add(webhookRef)
-  const signingKeyRef = runtimeConfig?.admin?.signingKeyRef
+  const signingKeyRef = runtimeConfig?.admin.signingKeyRef
   if (typeof signingKeyRef === 'string' && signingKeyRef.length > 0) refs.add(signingKeyRef)
   return [...refs].sort()
 }
@@ -249,7 +250,7 @@ export class ConfigService {
    */
   async loadAndValidate(): Promise<BusinessConfig> {
     const config = await this.loader.loadAndValidate()
-    const configIssues = validateBusinessConfig(config)
+    const configIssues = [...validateBusinessConfig(config), ...validateProductionComponentMappings(config)]
     if (configIssues.length > 0) throw new RiskMonitorBusinessConfigError(configIssues)
     const issues = await this.validateCredentialReferences(config)
     if (issues.length > 0) throw new RiskMonitorBusinessConfigError(issues)
@@ -258,7 +259,7 @@ export class ConfigService {
       config,
       credentialRefs,
       businessConfigHash: sha256Json(normalizeConfigSnapshotIds(config)),
-      scheduleSnapshotHash: sha256Json(config.schedule ?? null),
+      scheduleSnapshotHash: sha256Json(config.schedule),
     }
     return config
   }
@@ -656,11 +657,11 @@ export class ConfigService {
         await check(target.credentialRef, `targets.${target.targetId}.credentialRef`)
       }
     }
-    const webhookRef = config.notification?.webhook?.credentialRef
+    const webhookRef = config.notification.webhook.credentialRef
     if (typeof webhookRef === 'string' && webhookRef.length > 0) {
       await check(webhookRef, 'notification.webhook.credentialRef')
     }
-    const signingKeyRef = this.runtimeConfig()?.admin?.signingKeyRef
+    const signingKeyRef = this.runtimeConfig()?.admin.signingKeyRef
     if (typeof signingKeyRef === 'string' && signingKeyRef.length > 0) {
       await check(signingKeyRef, 'admin.signingKeyRef')
     }
@@ -679,7 +680,7 @@ export class ConfigService {
   }
 
   private async trackActiveCredentials(credentialRefs: readonly string[]): Promise<void> {
-    const signingKeyRef = this.runtimeConfig()?.admin?.signingKeyRef ?? null
+    const signingKeyRef = this.runtimeConfig()?.admin.signingKeyRef ?? null
     await this.credentialReferences?.trackActiveCredentials?.(credentialRefs, signingKeyRef)
   }
 
@@ -826,7 +827,7 @@ export class ConfigService {
     const raw = await this.content.read(configSnapshotId)
     const parsed = businessConfigSchema.safeParse(raw)
     if (!parsed.success) throw new RiskMonitorBusinessConfigError(schemaIssues(parsed.error))
-    const issues = validateBusinessConfig(parsed.data)
+    const issues = [...validateBusinessConfig(parsed.data), ...validateProductionComponentMappings(parsed.data)]
     if (issues.length > 0) throw new RiskMonitorBusinessConfigError(issues)
     const bindingIssues = validateConfigSnapshotBinding(parsed.data, configSnapshotId)
     if (bindingIssues.length > 0) throw new RiskMonitorBusinessConfigError(bindingIssues)

@@ -128,5 +128,6 @@ P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StorageP
 - `DeterministicSchedulerAdapter` 不执行定时采集，`UnavailableToolUseCaseAdapter` 在业务用例实现前对每个业务工具返回结构化 `INTERNAL_ERROR`。
 - `tests/mysql-source.integration.spec.ts` 中的真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未设置变量时跳过；其余单元与集成测试使用注入的假源客户端。生产表与列映射依赖 TBD-001 与 G1，仓库只附带 `TEST_FIXTURE` 样例。
 - 插件运行时构造 `MySql2SourceClientFactory` 时不带部署 MySQL 端点配置（`resolveProfile` 返回 `undefined`），因为运行时配置没有 MySQL 端点块；嵌入方与测试注入工厂。应用日志集成测试用进程内 `ssh2` 服务器覆盖 `SSH_FILE` 查询、用注入的假 MySQL 源客户端覆盖日志表采集；真实 MySQL 测试仍由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，生产日志源映射依赖 TBD-001 与 G1。
-- `tests/ssh-source.integration.spec.ts` 中的 SSH 集成测试用临时 RSA 主机密钥启动进程内 `ssh2` 服务器；生产端点与命令模板依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例，组件解析器属于 C7。
-- `tests/http-source.integration.spec.ts` 中的 HTTP 集成测试用临时自签证书与 `TEST_FIXTURE` 来源启动进程内 `https` 服务器；生产端点依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例，组件解析器属于 C7。
+- `tests/ssh-source.integration.spec.ts` 中的 SSH 集成测试用临时 RSA 主机密钥启动进程内 `ssh2` 服务器；生产端点与命令模板依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例。C7 的测试夹具组件指标解析器由 `tests/component-mapping.integration.spec.ts` 通过真实 SSH 连接验证；这些测试夹具不替代生产验收。
+- `tests/http-source.integration.spec.ts` 中的 HTTP 集成测试用临时自签证书与 `TEST_FIXTURE` 来源启动进程内 `https` 服务器；生产端点依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例。C7 的测试夹具组件指标解析器由 `tests/component-mapping.integration.spec.ts` 通过真实 HTTPS 连接验证；这些测试夹具不替代生产验收。
+- `tests/component-mapping.integration.spec.ts` 通过真实 SSH 与 HTTPS 传输和 `TEST_FIXTURE` 解析器注册表采集八类组件的最小指标集，断言缺失的必需指标存储为 `null` 的 `PARTIAL` 观测而不是零，并把无法解析的响应按清单的失败映射处理。

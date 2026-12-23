@@ -1,0 +1,74 @@
+{
+  "JAVA": {
+    "metrics": {
+      "CPU": 42.5,
+      "OldGen": 268435456,
+      "GC": 12,
+      "Thread": 128,
+      "QPS": 850.25,
+      "Error": 2
+    },
+    "sampleCount": 60
+  },
+  "TOMCAT": {
+    "metrics": {
+      "Thread Pool": 120,
+      "Connections": 240,
+      "QPS": 640.5,
+      "ResponseTime": 18.2
+    },
+    "sampleCount": 60
+  },
+  "REDIS": {
+    "metrics": {
+      "Memory": 1073741824,
+      "QPS": 12000.5,
+      "HitRate": 0.97,
+      "Connections": 350
+    },
+    "sampleCount": 60
+  },
+  "MYSQL": {
+    "metrics": {
+      "CPU": 35.2,
+      "Connections": 80,
+      "SlowSQL": 3,
+      "Lock": 1,
+      "QPS": 1500.75
+    },
+    "sampleCount": 60
+  },
+  "NGINX": {
+    "metrics": {
+      "QPS": 2400.25,
+      "4xx": 15,
+      "5xx": 1,
+      "ResponseTime": 12.4
+    },
+    "sampleCount": 60
+  },
+  "DOCKER": {
+    "metrics": {
+      "Container Status": 1,
+      "CPU": 28.5,
+      "Memory": 805306368
+    },
+    "sampleCount": 60
+  },
+  "ZOOKEEPER": {
+    "metrics": {
+      "Connections": 45,
+      "Session": 12,
+      "Latency": 3.5
+    },
+    "sampleCount": 60
+  },
+  "APACHE": {
+    "metrics": {
+      "QPS": 980.5,
+      "Connection": 140,
+      "ResponseTime": 21.3
+    },
+    "sampleCount": 60
+  }
+}

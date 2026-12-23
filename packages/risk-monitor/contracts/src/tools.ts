@@ -345,6 +345,8 @@ export const componentCoverageSchema = z.strictObject({
   lastSuccessAt: isoDateTimeSchema.nullable(),
   reason: z.string().min(1).nullable(),
 })
+/** Component coverage entry (§3.9). */
+export type ComponentCoverage = z.infer<typeof componentCoverageSchema>
 /** Source coverage entry (§3.9). */
 export const sourceCoverageSchema = z.strictObject({
   sourceId: idSchema,
