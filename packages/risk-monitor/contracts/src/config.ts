@@ -12,6 +12,7 @@ import {
   NOTIFICATION_TYPES,
   PROPOSAL_CATEGORIES,
   PROPOSAL_TYPES_BY_CATEGORY,
+  RISK_TYPES,
   SEVERITIES,
   SOURCE_TYPES,
   type Component,
@@ -27,7 +28,14 @@ import {
   stringListSchema,
   windowSchema,
 } from '@deepseek-ai/dsh-risk-monitor-domain'
-import { durationSchema, validateMetricDefinitions, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
+import {
+  durationSchema,
+  MAX_MULTI_HIT_BONUS,
+  MIN_MULTI_HIT_BONUS,
+  validateMetricDefinitions,
+  validateRuleSet,
+  type RuleMetricDefinitionView,
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
   cidrOverlapsBlockedAddress,
@@ -240,10 +248,19 @@ export const ruleProfileConfigSchema = z.strictObject({
 /** Rule profile entry. */
 export type RuleProfileConfig = z.infer<typeof ruleProfileConfigSchema>
 
-/** Scoring config (§5.3): formula version, multi-hit bonus, severity bands. */
+/** Scoring config (§5.3): formula version, per-risk-type multi-hit bonus, severity bands. */
 export const scoringConfigSchema = z.strictObject({
   scoreFormulaVersion: schemaVersionSchema,
-  multiHitBonus: z.number().int().min(0).max(20).default(10),
+  multiHitBonus: z
+    .strictObject({
+      byRiskType: z
+        .partialRecord(
+          z.enum(RISK_TYPES),
+          z.number().int().min(MIN_MULTI_HIT_BONUS).max(MAX_MULTI_HIT_BONUS),
+        )
+        .default({}),
+    })
+    .default({ byRiskType: {} }),
   severityBands: z
     .array(
       z.strictObject({
@@ -630,6 +647,20 @@ export type BusinessConfig = z.infer<typeof businessConfigSchema>
  */
 export function validateScoringConfig(scoring: ScoringConfig): ConfigValidationIssue[] {
   const issues: ConfigValidationIssue[] = []
+  for (const [riskType, bonus] of Object.entries(scoring.multiHitBonus.byRiskType)) {
+    if (bonus === undefined) continue
+    if (!(RISK_TYPES as readonly string[]).includes(riskType)) {
+      issues.push({ code: 'INVALID_RISK_TYPE', path: `scoring.multiHitBonus.byRiskType.${riskType}`, message: `Unknown risk type ${riskType}` })
+      continue
+    }
+    if (!Number.isInteger(bonus) || bonus < MIN_MULTI_HIT_BONUS || bonus > MAX_MULTI_HIT_BONUS) {
+      issues.push({
+        code: 'SCORING_MULTI_HIT_BONUS',
+        path: `scoring.multiHitBonus.byRiskType.${riskType}`,
+        message: `multiHitBonus must be an integer between ${MIN_MULTI_HIT_BONUS} and ${MAX_MULTI_HIT_BONUS}`,
+      })
+    }
+  }
   const bands = scoring.severityBands
   if (bands.length === 0) {
     issues.push({ code: 'SCORING_BANDS_EMPTY', path: 'scoring.severityBands', message: 'At least one severity band is required' })

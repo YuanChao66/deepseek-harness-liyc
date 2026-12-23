@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
+`@deepseek-ai/dsh-risk-monitor-application` 保存 risk-monitor Host 应用层：生命周期编排器、Host 与基础设施适配器的端口接口、配置快照与重载服务、处理 `CONFIG_RELOAD`、`CONFIG_ROLLBACK` 与 `CYCLE_CATCHUP` 的管理员命令服务、带窗口计算、周期状态机与补跑的确定性巡检调度器、风险聚合事务协调器、工具调用服务、带租约与并发预算的任务管理器、无副作用的任务状态查询、事件标准化与生命周期服务、规则求值与风险评分、MySQL 业务数据采集规划与编排、应用日志采集与只读查询、SSH 组件指标采集、HTTP 组件指标采集、八类组件指标集、测试夹具指标解析器、覆盖率评估、生产映射门禁，以及结构化生命周期错误。它不做 I/O，也不注册任何 Cordis 服务、工具或事件。
 
 ## 目录
 
@@ -66,6 +66,10 @@ kind: "package-reference"
 
 `BaselineService` 从已持久化的 `Metric` 行计算单个指标序列的带版本简单历史均值。其配置（`window`、`minSamples`、`freezePolicy`、`exclusionPolicy`）位于指标定义的 `baseline` 块。历史窗口在当前窗口开始之前结束；质量非 `NORMAL` 的样本、缺失值，以及在 `EXCLUDE_FLAGGED_ABNORMAL` 下与 `TRIGGERED`、`ONGOING` 或 `RECOVERED` 的 `RiskCycle` 重叠的样本被排除。在 `FREEZE_ON_ACTIVE_RISK` 下，活动 `RiskCycle` 把历史窗口冻结在该周期最早的 `createdAt`，冻结点之后计算的迟到样本被忽略。纳入样本少于 `minSamples` 时返回 `UNKNOWN` 与 `value: null`，且没有版本。版本对算法、序列标识、配置、历史窗口、冻结点与纳入样本做哈希。`calculate_metrics` 把可用版本记为 `sourceVersions['baseline:<metricKey>']` 并写入 `baseline.calculated` 审计记录；规则级基线比较仍属 R3。
 
+### 规则求值与评分
+
+`evaluateRuleSet` 在一个窗口内基于指标结果与事件记录求值已解析规则集，返回每条规则的 `HIT`、`NO_HIT` 或 `INSUFFICIENT_DATA` 结果、规则集版本、输入指标版本与数据质量；`parseRuleEvaluationRequest` 严格拒绝 Agent 传入规则选择或结果覆盖字段（如 `score`、`severity`、`priority`）的请求。`evaluateRiskScoring` 直接使用该求值结果而不重新求值，按风险类型分组命中，并在每个风险类型内计算 `min(100, max(rule.score) + multiHitBonus * (n - 1))`，同规则去重，`multiHitBonus` 按风险类型解析（默认 10，合法范围 0–20）。`NO_HIT` 与 `INSUFFICIENT_DATA` 风险类型的 `score` 与 `severity` 为 `null`；`severity` 用配置的分段从 `score` 映射，且 `HIT` 不因低分而改变命中状态。Proposal 选择保留带非空 `proposalType` 的最高优先级命中规则，优先级相同按 `ruleId` 升序，每个风险类型只返回一个；全部命中规则保留在 `matchedRules` 中。结果记录 `ruleSetVersion`、`scoreFormulaVersion`、`configSnapshotId`、`window`、`inputMetricVersions` 与内容派生的 `evaluationVersion`，因此相同输入与版本产生一致结果，规则、阈值、公式、分段、加成或快照变化会产生新的评估版本而不覆盖历史。评分不持久化评估记录也不注册工具；`evaluate_risk_rules` 工具与评估持久化属于 R6。
+
 ### SSH 组件指标采集
 
 `SshCollectionService.collect` 只接受逻辑标识（目标 id、组件、可选固定快照 id 与已声明模板参数值），解析该工作固定的配置快照，并使用目标映射中登记的带版本命令模板。`bindSshCommand` 按类型、枚举、模式与长度校验已声明参数，拒绝 shell 元字符、路径穿越与未声明占位符，并渲染单引号 argv 词元；不安全模板在建立任何连接前被拒绝。服务每次运行通过 `CredentialAdapter` 重新解析凭证引用，用固定端点构造 `SshConnectionSpec`，取映射与模板超时和字节上限的较小值，并把传输委托给 `SshSourceClientFactory`。主机密钥不匹配任何已配置指纹时以 `HOST_KEY_MISMATCH` 失败。连接、超时、输出上限与解析失败按映射的 `failureMapping` 路由到 `TASK_ERROR` 或 `DATA_QUALITY`；`DATA_QUALITY` 的输出上限失败返回带 `BYTE_LIMIT` 的 `PARTIAL` 且不调用解析器，`DATA_QUALITY` 的解析失败或解析器缺失、版本不匹配、抛错、空结果返回带 `PARSE_FAILED` 的 `PARTIAL` 而不是空成功。成功输出按精确的 `parserId` 与 `parserVersion` 解析，并通过 `EventLifecycleService` 标准化为系统指标事件。开始、完成、失败与目标健康审计记录携带模板与解析器版本及主机密钥校验结果，但不含凭证、原始输出或主机地址。
@@ -121,6 +125,8 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/metric-calculation.ts` | `resolveMetricSelection` 与 `calculateMetrics`：事件窗口指标计算、十进制聚合、派生公式、数据质量、血缘与迟到事件排除 |
 | `src/metric-tools.ts` | `CalculateMetricsUseCase`：`calculate_metrics` 校验、幂等持久化、版本保留、审计记录与丢弃告警 |
 | `src/baseline.ts` | `BaselineService`、历史窗口选择、异常样本排除、活动风险冻结、版本哈希与基线审计记录 |
+| `src/rule-engine.ts` | `evaluateRuleSet`、请求解析、规则集版本与规则求值结果聚合 |
+| `src/scoring.ts` | `evaluateRiskScoring`：按风险类型聚合分值、严重度、提案选择与评估版本 |
 | `src/collection-ports.ts` | MySQL 源客户端、连接规格、查询请求/结果与结构化源客户端错误端口 |
 | `src/mysql-collection.ts` | `planMySqlCollectionQuery` 表与列授权、模板校验、参数化 SQL 生成与复合水位游标处理 |
 | `src/collection-service.ts` | `CollectionService` 增量与对账采集、持久化后检查点、行上限、tombstone、源启停、健康状态与审计记录 |
@@ -176,6 +182,6 @@ C1 在现有持久化事务面上加入 `TaskManager` 与任务状态查询；�
 - SSH 采集提供带版本命令模板绑定与服务、基础设施 `ssh2` 适配器与仅测试用命令模板；C7 提供八类组件最小指标集、测试夹具指标解析器、覆盖率评估与生产映射门禁。生产端点、命令模板、解析器与字段映射依赖 TBD-002 与 G1，`TEST_FIXTURE` 测试夹具不能替代生产验收。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - HTTP 采集提供带版本 GET 模板绑定与服务、基础设施 HTTPS 适配器以及仅测试用模板与 fixture；C7 提供八类组件最小指标集、测试夹具指标解析器、覆盖率评估与生产映射门禁。生产端点、HTTP 模板、解析器与字段映射依赖 TBD-002 与 G1，`TEST_FIXTURE` 测试夹具不能替代生产验收。把 `collect_system_metrics` 执行接入 Host 工具用例仍属于工具工作流票。
 - 凭证解析已在 `CredentialAdapter` 中实现：`ConfigService` 通过 `CredentialReferencePort` 校验凭证引用，Host 组合把它接入可选的 DSH `credentials` 服务。该服务缺失时，任何已配置引用都会让启动与重载失败关闭。密钥值永不持久化；运行时会为已跟踪引用的 `credentials/reference-updated` 事件写轮换审计，管理员签名校验与命令 watcher 传输属于 P6。
-- 规则求值属于 R3，定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6；本包只提供配置与命令处理器。
+- 规则求值与评分已由 `src/rule-engine.ts` 与 `src/scoring.ts` 实现；定时周期执行属于 C9，管理员命令传输、签名校验与 ACL 执行属于 P6。
 - 权威持久化由基础设施包实现；审计与 PII 处理、保留任务以及管理员命令通道属于后续票，通过端口注入。
-- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。`metric` 表同样没有 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions` 列，因此指标读回把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为 `calculationId`，并从 `computedAt` 推导 `createdAt`/`updatedAt`。指标计算覆盖事件引用与派生指标；`BaselineService` 不设专用表，直接从已持久化指标行推导简单历史均值，而规则级基线比较属于 R3，评分属于 R4，Evidence 聚合属于 R5，评估编排属于 R6。`BaselineService` 只实现 `HISTORICAL_MEAN`；`MOVING_AVERAGE` 与规则 DSL 基线节点仍属 R3。
+- 冻结的 schema v1 `event` 与 `event_lifecycle` 表不保存 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions`；读回时把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为生命周期引用，并从 `ingestedAt` 推导 `createdAt`/`updatedAt`。令牌化载荷值及其 `TOKENIZED` 分类只存在于内存。`metric` 表同样没有 `piiLevel`、`auditRef`、`configSnapshotId` 与 `sourceVersions` 列，因此指标读回把 `piiLevel` 推导为 `NONE`、把 `auditRef` 取为 `calculationId`，并从 `computedAt` 推导 `createdAt`/`updatedAt`。指标计算覆盖事件引用与派生指标；`BaselineService` 不设专用表，直接从已持久化指标行推导简单历史均值，而规则级基线比较属于 R3，评分由 `src/scoring.ts` 实现，Evidence 聚合属于 R5，评估编排属于 R6。`BaselineService` 只实现 `HISTORICAL_MEAN`；`MOVING_AVERAGE` 与规则 DSL 基线节点仍属 R3。

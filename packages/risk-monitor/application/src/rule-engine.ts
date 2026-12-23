@@ -291,7 +291,15 @@ function nearestRank(sorted: readonly number[], percentile: number): number | un
   return sorted[Math.min(rank, sorted.length) - 1]
 }
 
-function aggregateDataQuality(records: readonly DataQuality[], computedAt: string): DataQuality {
+/**
+ * Aggregate data-quality records, keeping the worst status, lowest
+ * completeness, highest parse-error rate, latest freshness, and the union of
+ * missing fields and reasons.
+ * @param records - data-quality records from the inputs used.
+ * @param computedAt - UTC ISO time recorded on the aggregate.
+ * @returns aggregated data quality.
+ */
+export function aggregateDataQuality(records: readonly DataQuality[], computedAt: string): DataQuality {
   if (records.length === 0) return createDataQuality({ status: 'NORMAL', sampledAt: computedAt })
   let status: DataQualityStatus = 'NORMAL'
   let completeness: number | null = null

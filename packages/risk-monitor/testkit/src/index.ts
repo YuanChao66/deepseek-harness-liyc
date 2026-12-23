@@ -217,7 +217,7 @@ export function makeTestBusinessConfig(): BusinessConfig {
     }],
     scoring: {
       scoreFormulaVersion: '1',
-      multiHitBonus: 10,
+      multiHitBonus: { byRiskType: {} },
       severityBands: [
         { minScore: 0, severity: 'INFO' },
         { minScore: 20, severity: 'LOW' },

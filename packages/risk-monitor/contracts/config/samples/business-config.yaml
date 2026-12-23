@@ -427,7 +427,8 @@ ruleProfiles:
         enabled: true
 scoring:
   scoreFormulaVersion: "1"
-  multiHitBonus: 10
+  multiHitBonus:
+    byRiskType: {}
   severityBands:
     - minScore: 0
       severity: INFO

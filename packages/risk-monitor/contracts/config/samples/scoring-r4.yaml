@@ -1,0 +1,21 @@
+# R4 scoring sample: per-risk-type multi-hit bonuses with the default severity bands.
+# Merge this `scoring` block into a business configuration; TBD-003 owns production bonus values.
+scoring:
+  scoreFormulaVersion: "1"
+  multiHitBonus:
+    byRiskType:
+      BR-001: 12
+      BR-002: 10
+      BR-003: 8
+      APP_LOG_ERROR: 15
+  severityBands:
+    - minScore: 0
+      severity: INFO
+    - minScore: 20
+      severity: LOW
+    - minScore: 40
+      severity: MEDIUM
+    - minScore: 60
+      severity: HIGH
+    - minScore: 80
+      severity: CRITICAL

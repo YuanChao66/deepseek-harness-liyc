@@ -36,7 +36,7 @@ kind: "package-reference"
 
 ### 评分与恢复
 
-`computeScore(hitRuleScores, multiHitBonus)` 返回 `min(100, max(score) + bonus * (count - 1))`，无命中时返回 `null`。`scoreToSeverity(score, bands)` 使用传入分段把分值映射为严重度（`DEFAULT_SEVERITY_BANDS` 保存冻结分段）。`selectProposalRule(hitRules)` 选出带提案类型的最高优先级命中规则，优先级相同按规则 id 升序打破平局。`updateRecoveryStreak` 推进或重置连续无命中计数，并报告周期是否恢复。
+`computeScore(hitRuleScores, multiHitBonus)` 返回 `min(100, max(score) + bonus * (count - 1))`，无命中时返回 `null`。`resolveMultiHitBonus(byRiskType, riskType)` 返回按风险类型配置的加成，缺省为 10，并拒绝 0–20 整数范围外的值。`scoreToSeverity(score, bands)` 使用传入分段把分值映射为严重度（`DEFAULT_SEVERITY_BANDS` 保存冻结分段）。`selectProposalRule(hitRules)` 选出带提案类型的最高优先级命中规则，优先级相同按规则 id 升序打破平局。`updateRecoveryStreak` 推进或重置连续无命中计数，并报告周期是否恢复。
 
 ### 指标定义与公式
 
@@ -60,7 +60,7 @@ kind: "package-reference"
 | `src/metrics.ts` | 指标公式语法、事件输入引用、公式求值与十进制格式指标值 |
 | `src/objects.ts` | 领域对象、状态枚举与类别到提案类型的映射 |
 | `src/state-machines.ts` | 转移行类型、查询辅助函数、全部转移表、AttackEvent 推导、任务到采集状态映射 |
-| `src/scoring.ts` | 三值结果类型、严重度分段、分值与严重度计算、提案选择、恢复连续窗口 |
+| `src/scoring.ts` | 三值结果类型、严重度分段、按风险类型的多命中加成解析、分值与严重度计算、提案选择、恢复连续窗口 |
 | `src/rule-evaluation.ts` | 指标观测与求值上下文、基于规则 DSL 的 AST 求值 |
 | `src/index.ts` | 公共再导出 |
 
