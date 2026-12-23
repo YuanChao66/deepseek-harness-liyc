@@ -24,6 +24,8 @@ import {
 } from '@deepseek-ai/dsh-risk-monitor-application'
 import type {
   AuditRecord,
+  AttackEvent,
+  AttackEventLink,
   Evidence,
   RiskCycle,
   RiskEvent,
@@ -33,6 +35,8 @@ import type {
 interface State {
   events: Map<string, RiskEvent>
   cycles: Map<string, RiskCycle>
+  attackEvents: Map<string, AttackEvent>
+  attackLinks: Map<string, AttackEventLink>
   transitions: RiskCycleTransitionRecord[]
   evidence: Evidence[]
   history: RiskEventHistory[]
@@ -44,6 +48,8 @@ function emptyState(): State {
   return {
     events: new Map(),
     cycles: new Map(),
+    attackEvents: new Map(),
+    attackLinks: new Map(),
     transitions: [],
     evidence: [],
     history: [],
@@ -82,6 +88,21 @@ function listHistoryFor(state: State, riskEventId: string): RiskEventHistory[] {
 
 function listAuditsFor(state: State, action?: string): AuditRecord[] {
   return action === undefined ? [...state.audits] : state.audits.filter(record => record.action === action)
+}
+
+function listAttackLinksFor(state: State, attackEventId: string): AttackEventLink[] {
+  return [...state.attackLinks.values()].filter(link => link.attackEventId === attackEventId)
+}
+
+function listAttackLinksForRiskEvent(state: State, riskEventId: string): AttackEventLink[] {
+  return [...state.attackLinks.values()].filter(link => link.riskEventId === riskEventId)
+}
+
+function listAttackEventsByType(state: State, attackType: string): AttackEvent[] {
+  return [...state.attackEvents.values()]
+    .filter(event => event.attackType === attackType)
+    .sort((left, right) => Date.parse(left.lastSeenAt) - Date.parse(right.lastSeenAt)
+      || left.attackEventId.localeCompare(right.attackEventId))
 }
 
 /** Transaction and snapshot view over the in-memory state. */
@@ -139,9 +160,36 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
     return aggregateId === undefined ? [...this.state.journals] : this.state.journals.filter(record => record.aggregateId === aggregateId)
   }
 
-  getAttackEvent(): never { return notUsed() }
-  putAttackEvent(): never { return notUsed() }
-  insertAttackEventLink(): never { return notUsed() }
+  getAttackEvent(attackEventId: string): AttackEvent | null {
+    return this.state.attackEvents.get(attackEventId) ?? null
+  }
+  putAttackEvent(attackEvent: AttackEvent): void {
+    this.state.attackEvents.set(attackEvent.attackEventId, attackEvent)
+  }
+  insertAttackEventLink(link: AttackEventLink): void {
+    if (this.state.attackLinks.has(link.linkId)) {
+      throw new Error(`Attack-event link ${link.linkId} already exists`)
+    }
+    this.state.attackLinks.set(link.linkId, link)
+  }
+  getAttackEventLink(linkId: string): AttackEventLink | null {
+    return this.state.attackLinks.get(linkId) ?? null
+  }
+  listAttackEventLinks(attackEventId: string): AttackEventLink[] {
+    return listAttackLinksFor(this.state, attackEventId)
+  }
+  listAttackEventLinksForRiskEvent(riskEventId: string): AttackEventLink[] {
+    return listAttackLinksForRiskEvent(this.state, riskEventId)
+  }
+  putAttackEventLink(link: AttackEventLink): void {
+    if (!this.state.attackLinks.has(link.linkId)) {
+      throw new Error(`Attack-event link ${link.linkId} not found`)
+    }
+    this.state.attackLinks.set(link.linkId, link)
+  }
+  listAttackEventsByType(attackType: string): AttackEvent[] {
+    return listAttackEventsByType(this.state, attackType)
+  }
   insertOutbox(): never { return notUsed() }
   getTask(): never { return notUsed() }
   putTask(): never { return notUsed() }
@@ -211,6 +259,21 @@ export class MemoryRiskPersistence implements PersistencePort {
   }
   async findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null> {
     return findEventByScope(this.state, subjectType, subjectId, riskType)
+  }
+  async getAttackEvent(attackEventId: string): Promise<AttackEvent | null> {
+    return this.state.attackEvents.get(attackEventId) ?? null
+  }
+  async getAttackEventLink(linkId: string): Promise<AttackEventLink | null> {
+    return this.state.attackLinks.get(linkId) ?? null
+  }
+  async listAttackEventLinks(attackEventId: string): Promise<AttackEventLink[]> {
+    return listAttackLinksFor(this.state, attackEventId)
+  }
+  async listAttackEventLinksForRiskEvent(riskEventId: string): Promise<AttackEventLink[]> {
+    return listAttackLinksForRiskEvent(this.state, riskEventId)
+  }
+  async listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
+    return listAttackEventsByType(this.state, attackType)
   }
   async listAuditRecords(action?: string): Promise<AuditRecord[]> {
     return listAuditsFor(this.state, action)

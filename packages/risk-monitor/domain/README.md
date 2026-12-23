@@ -30,6 +30,10 @@ Every transition and evaluation is a pure function. Callers read state from thei
 
 `applyTransition(table, from, event)` returns `{ ok: true, to, row }` for a listed transition and `{ ok: false, code: 'ILLEGAL_TRANSITION', message }` for an unlisted one. `allowedEvents(table, from)` lists the events legal in a state. The exported tables are `RISK_CYCLE_TRANSITIONS`, `PROPOSAL_TRANSITIONS`, `INSPECTION_CYCLE_TRANSITIONS`, `TASK_TRANSITIONS`, `EVENT_TRANSITIONS`, `NEW_EVENT_TRANSITIONS`, `EVENT_LIFECYCLE_TRANSITIONS`, `DELIVERY_TRANSITIONS`, and `OUTBOX_TRANSITIONS`. `taskStatusToCollectionStatus` maps a terminal task status to its collection status, and `deriveAttackEventStatus` and `deriveAttackEventSeverity` derive the AttackEvent view from linked cycles and severities.
 
+### Attack events
+
+`deriveLinkedAttackEventState` builds an AttackEvent view from links and their linked `RiskEvent`s and `RiskCycle`s: the highest linked severity, the linked risk event ids, and a status derived by `deriveAttackEventStatus` over all linked cycles, with `UNKNOWN` when there are no active links or cycle data is insufficient. `selectAttackAssociationCandidate` chooses the AttackEvent a rule hit associates with: an event already actively linked to the triggering RiskEvent, otherwise the latest open event of the same type within the configured window. `isActiveAttackEventLink`, `activeAttackEventLinks`, and `linkedRiskEventIds` expose link filtering.
+
 ### Rule evaluation
 
 `evaluateRuleAst(ast, context)` evaluates a rule AST node to `TRUE`, `FALSE`, or `UNKNOWN` using the three-valued semantics. The caller supplies metric observations through `RuleEvaluationContext.getMetric`; a missing, `NULL`, or `INVALID` observation yields `UNKNOWN`. `evaluateRuleOutcomes` aggregates rule results into `HIT`, `INSUFFICIENT_DATA`, or `NO_HIT`.
@@ -54,6 +58,7 @@ Every transition and evaluation is a pure function. Callers read state from thei
 | `src/rules.ts` | Rule DSL AST schemas, literal and duration primitives, rule-set validation |
 | `src/objects.ts` | Domain objects including `RiskEventHistory`, state enums, and category-to-proposal-type mapping |
 | `src/state-machines.ts` | Transition row type, lookup helpers, all transition tables, AttackEvent derivation, task-to-collection mapping |
+| `src/attack-events.ts` | AttackEvent link filtering, linked state derivation, and rule-hit association candidate selection |
 | `src/scoring.ts` | Three-valued result type, severity bands, score and severity computation, proposal selection, recovery streak |
 | `src/rule-evaluation.ts` | Metric observation and evaluation context, AST evaluation over the rule DSL |
 | `src/index.ts` | Public re-exports |

@@ -23,6 +23,11 @@ import {
   riskEventSchema,
   riskEvaluationInputSchema,
   updateRecoveryStreak,
+  attackEventSchema,
+  deriveLinkedAttackEventState,
+  linkedRiskEventIds,
+  type AttackEvent,
+  type AttackEventLink,
   type AuditRecord,
   type DataQuality,
   type Evidence,
@@ -35,8 +40,10 @@ import {
   type RuleRef,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { buildAuditRecord } from './audit.ts'
+import type { AttackEventService } from './attack-association.ts'
 import type { ConfigBinding } from './config-service.ts'
 import { RiskMonitorRiskError } from './errors.ts'
+import { parseDurationMs } from './events.ts'
 import {
   ACTIVE_RISK_CYCLE_STATUSES,
   PersistenceTransactionCoordinator,
@@ -65,6 +72,8 @@ export interface RiskLifecycleDeps {
   readonly audit: AuditPort
   /** Business configuration source. */
   readonly config: RiskLifecycleConfigPort
+  /** Attack-event association service required when attack association is configured. */
+  readonly attackEvents?: AttackEventService
   /** Structured logger. */
   readonly logger?: LoggerPort
 }
@@ -211,6 +220,7 @@ export class RiskLifecycleService {
   private readonly idGenerator: IdGeneratorPort
   private readonly audit: AuditPort
   private readonly config: RiskLifecycleConfigPort
+  private readonly attackEvents: AttackEventService | undefined
   private readonly logger: LoggerPort | undefined
 
   /**
@@ -223,6 +233,7 @@ export class RiskLifecycleService {
     this.idGenerator = deps.idGenerator
     this.audit = deps.audit
     this.config = deps.config
+    this.attackEvents = deps.attackEvents
     this.logger = deps.logger
   }
 
@@ -325,16 +336,30 @@ export class RiskLifecycleService {
             severity: input.severity,
           },
         })
+        const planned = this.planAttackEventChanges(tx, {
+          riskEvent,
+          riskCycle,
+          input,
+          binding,
+          now,
+          auditId,
+          evaluationKey,
+          evidence,
+          linkedRiskEventId: null,
+        })
         const result = await this.persistence.commitRiskAggregate({
           riskEvent,
           riskCycle,
           transitions: [],
           evidence: [evidence],
           history: [history],
+          attackEvents: planned.attackEvents,
+          attackEventLinks: planned.attackEventLinks,
           journal: { actor: 'risk-monitor-evaluator', at: now },
           idempotencyKey: evaluationKey,
         }, tx)
         if (!result.replayed) tx.insertAuditRecord(audit)
+        if (!result.replayed) for (const record of planned.audits) tx.insertAuditRecord(record)
         if (result.replayed) return this.replayedEvaluation(tx, 'CREATED', riskEventId, riskCycleId)
         return { kind: 'CREATED', riskEvent, riskCycle, transition: null, history, evidence, replayed: false }
       }
@@ -423,16 +448,30 @@ export class RiskLifecycleService {
           beforeState: { riskEventId: existing.riskEventId, status: lastCycle?.status ?? null, activeRiskCycleId: null },
           afterState: { riskEventId: existing.riskEventId, riskCycleId, status: applied.to, reopenSource: riskCycle.reopenSource ?? 'AUTO_DETECTION' },
         })
+        const planned = this.planAttackEventChanges(tx, {
+          riskEvent,
+          riskCycle,
+          input,
+          binding,
+          now,
+          auditId,
+          evaluationKey,
+          evidence,
+          linkedRiskEventId: existing.riskEventId,
+        })
         const result = await this.persistence.commitRiskAggregate({
           riskEvent,
           riskCycle,
           transitions: [transition],
           evidence: [evidence],
           history: [history],
+          attackEvents: planned.attackEvents,
+          attackEventLinks: planned.attackEventLinks,
           journal: { actor: 'risk-monitor-evaluator', at: now },
           idempotencyKey: evaluationKey,
         }, tx)
         if (!result.replayed) tx.insertAuditRecord(audit)
+        if (!result.replayed) for (const record of planned.audits) tx.insertAuditRecord(record)
         if (result.replayed) return this.replayedEvaluation(tx, 'CREATED', existing.riskEventId, riskCycleId)
         return { kind: 'CREATED', riskEvent, riskCycle, transition, history, evidence, replayed: false }
       }
@@ -595,19 +634,181 @@ export class RiskLifecycleService {
           trigger: transitionTrigger,
         },
       })
+      const planned = this.planAttackEventChanges(tx, {
+        riskEvent,
+        riskCycle,
+        input,
+        binding,
+        now,
+        auditId,
+        evaluationKey,
+        evidence,
+        linkedRiskEventId: existing.riskEventId,
+      })
       const result = await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: transition === null ? [] : [transition],
         evidence: evidence === null ? [] : [evidence],
         history: history === null ? [] : [history],
+        attackEvents: planned.attackEvents,
+        attackEventLinks: planned.attackEventLinks,
         journal: { actor: 'risk-monitor-evaluator', at: now },
         idempotencyKey: evaluationKey,
       }, tx)
       if (!result.replayed) tx.insertAuditRecord(audit)
+      if (!result.replayed) for (const record of planned.audits) tx.insertAuditRecord(record)
       if (result.replayed) return this.replayedEvaluation(tx, 'UPDATED', existing.riskEventId, active.riskCycleId)
       return { kind: 'UPDATED', riskEvent, riskCycle, transition, history, evidence, replayed: false }
     })
+  }
+
+  /**
+   * Plan attack-event writes for one evaluation: automatic association on a
+   * configured rule hit, plus state re-derivation for attack events linked to
+   * the evaluated risk event. Planning performs no writes; the caller includes
+   * the returned rows in the risk-aggregate commit so both commit atomically.
+   */
+  private planAttackEventChanges(
+    tx: PersistenceWriteTransaction,
+    args: {
+      readonly riskEvent: RiskEvent
+      readonly riskCycle: RiskCycle
+      readonly input: RiskEvaluationInput
+      readonly binding: ConfigBinding
+      readonly now: string
+      readonly auditId: string
+      readonly evaluationKey: string
+      readonly evidence: Evidence | null
+      readonly linkedRiskEventId: string | null
+    },
+  ): { readonly attackEvents: AttackEvent[]; readonly attackEventLinks: AttackEventLink[]; readonly audits: AuditRecord[] } {
+    const attackEvents: AttackEvent[] = []
+    const attackEventLinks: AttackEventLink[] = []
+    const audits: AuditRecord[] = []
+    const plannedIds = new Set<string>()
+    const association = args.binding.config.attackAssociation
+    if (args.input.evaluationStatus === 'HIT' && association !== undefined) {
+      if (this.attackEvents === undefined) {
+        throw new RiskMonitorRiskError(
+          'Attack association is configured but no AttackEventService is available',
+          'RISK_MONITOR_ATTACK_ASSOCIATION_UNAVAILABLE',
+        )
+      }
+      const plan = this.attackEvents.planRuleHitAssociation(tx, {
+        riskEvent: args.riskEvent,
+        riskCycle: args.riskCycle,
+        attackType: association.attackType,
+        basis: association.basis,
+        confidence: association.confidence,
+        windowMs: parseDurationMs(association.window),
+        evidenceRef: args.evidence?.evidenceId ?? null,
+        at: args.now,
+        paramsHash: args.evaluationKey,
+        configSnapshotId: args.input.configSnapshotId,
+      })
+      plannedIds.add(plan.attackEvent.attackEventId)
+      attackEvents.push(plan.attackEvent)
+      if (plan.link !== null) attackEventLinks.push(plan.link)
+      audits.push(plan.audit)
+    }
+    if (args.linkedRiskEventId !== null) {
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent: args.riskEvent,
+        riskCycle: args.riskCycle,
+        now: args.now,
+        auditId: args.auditId,
+        paramsHash: args.evaluationKey,
+        configSnapshotId: args.input.configSnapshotId,
+        excludeAttackEventIds: plannedIds,
+      })
+      attackEvents.push(...derived.attackEvents)
+      audits.push(...derived.audits)
+    }
+    return { attackEvents, attackEventLinks, audits }
+  }
+
+  /**
+   * Re-derive every attack event linked to a risk event after that risk event
+   * or one of its cycles changed. Planning performs no writes; the caller
+   * includes the returned attack events in the risk-aggregate commit.
+   */
+  private deriveAttackEventsForRiskEvent(
+    tx: PersistenceWriteTransaction,
+    args: {
+      readonly riskEvent: RiskEvent
+      readonly riskCycle: RiskCycle
+      readonly now: string
+      readonly auditId: string
+      readonly paramsHash: string
+      readonly configSnapshotId?: string | null
+      readonly excludeAttackEventIds?: ReadonlySet<string>
+    },
+  ): { readonly attackEvents: AttackEvent[]; readonly audits: AuditRecord[] } {
+    const attackEvents: AttackEvent[] = []
+    const audits: AuditRecord[] = []
+    const linked = tx.listAttackEventLinksForRiskEvent(args.riskEvent.riskEventId)
+    const attackEventIds = [...new Set(linked.map(link => link.attackEventId))]
+      .filter(id => args.excludeAttackEventIds?.has(id) !== true)
+    for (const attackEventId of attackEventIds) {
+      const attackEvent = tx.getAttackEvent(attackEventId)
+      if (attackEvent === null) {
+        throw new RiskMonitorRiskError(`Attack event ${attackEventId} not found`, 'RISK_MONITOR_ATTACK_EVENT_NOT_FOUND')
+      }
+      const links = tx.listAttackEventLinks(attackEventId)
+      const riskEventIds = linkedRiskEventIds(links)
+      const riskEvents = riskEventIds
+        .map(id => id === args.riskEvent.riskEventId ? args.riskEvent : tx.getRiskEvent(id))
+        .filter((event): event is RiskEvent => event !== null)
+      const cycles = riskEventIds.flatMap((id) => {
+        const stored = tx.listRiskCycles(id).filter(cycle => cycle.riskCycleId !== args.riskCycle.riskCycleId)
+        if (id === args.riskEvent.riskEventId) stored.push(args.riskCycle)
+        return stored
+      })
+      const state = deriveLinkedAttackEventState(links, riskEvents, cycles)
+      const updated = attackEventSchema.parse({
+        ...attackEvent,
+        riskEventIds: [...state.riskEventIds],
+        severity: state.severity,
+        status: state.status,
+        closedAt: state.closedAt,
+        updatedAt: args.now,
+        auditRef: args.auditId,
+      })
+      attackEvents.push(updated)
+      const changed = attackEvent.status !== updated.status
+        || (attackEvent.severity ?? null) !== (updated.severity ?? null)
+        || (attackEvent.closedAt ?? null) !== (updated.closedAt ?? null)
+        || canonicalizeJson(attackEvent.riskEventIds) !== canonicalizeJson(updated.riskEventIds)
+      if (changed) {
+        audits.push(this.buildAuditRecord({
+          action: 'attack.derivation',
+          actorType: 'SYSTEM',
+          actorId: 'risk-monitor-evaluator',
+          auditId: this.idGenerator.nextId('audit'),
+          at: args.now,
+          paramsHash: args.paramsHash,
+          configSnapshotId: args.configSnapshotId ?? null,
+          beforeState: {
+            attackEventId: attackEvent.attackEventId,
+            status: attackEvent.status,
+            severity: attackEvent.severity ?? null,
+            riskEventIds: attackEvent.riskEventIds,
+            closedAt: attackEvent.closedAt ?? null,
+          },
+          afterState: {
+            attackEventId: updated.attackEventId,
+            status: updated.status,
+            severity: updated.severity ?? null,
+            riskEventIds: updated.riskEventIds,
+            closedAt: updated.closedAt ?? null,
+            riskEventId: args.riskEvent.riskEventId,
+            riskCycleStatus: args.riskCycle.status,
+          },
+        }))
+      }
+    }
+    return { attackEvents, audits }
   }
 
   /** Return persisted aggregate rows for an idempotent replay without phantom transition records. */
@@ -685,13 +886,23 @@ export class RiskLifecycleService {
         at: now,
         auditRef: ctx.auditId,
       })
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent,
+        riskCycle,
+        now,
+        auditId: ctx.auditId,
+        paramsHash: ctx.paramsHash,
+        configSnapshotId: event.configSnapshotId ?? null,
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
+        attackEvents: derived.attackEvents,
         journal: { actor: input.operator, at: now },
       }, tx)
+      for (const record of derived.audits) tx.insertAuditRecord(record)
       const audit = this.buildAuditRecord({
         action: 'risk.cycle.close',
         actorType: 'ADMIN',
@@ -790,13 +1001,23 @@ export class RiskLifecycleService {
         at: now,
         auditRef: ctx.auditId,
       })
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent,
+        riskCycle,
+        now,
+        auditId: ctx.auditId,
+        paramsHash: ctx.paramsHash,
+        configSnapshotId: event.configSnapshotId ?? null,
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
+        attackEvents: derived.attackEvents,
         journal: { actor: input.operator, at: now },
       }, tx)
+      for (const record of derived.audits) tx.insertAuditRecord(record)
       const audit = this.buildAuditRecord({
         action: 'risk.cycle.reopen',
         actorType: 'ADMIN',
@@ -878,13 +1099,23 @@ export class RiskLifecycleService {
         at: now,
         auditRef: ctx.auditId,
       })
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent,
+        riskCycle,
+        now,
+        auditId: ctx.auditId,
+        paramsHash: ctx.paramsHash,
+        configSnapshotId: event.configSnapshotId ?? null,
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [],
         history: [history],
+        attackEvents: derived.attackEvents,
         journal: { actor: input.operator, at: now },
       }, tx)
+      for (const record of derived.audits) tx.insertAuditRecord(record)
       const audit = this.buildAuditRecord({
         action: 'risk.cycle.observe',
         actorType: 'ADMIN',
@@ -965,13 +1196,23 @@ export class RiskLifecycleService {
         at: now,
         auditRef: ctx.auditId,
       })
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent,
+        riskCycle,
+        now,
+        auditId: ctx.auditId,
+        paramsHash: ctx.paramsHash,
+        configSnapshotId: event.configSnapshotId ?? null,
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
+        attackEvents: derived.attackEvents,
         journal: { actor: input.operator, at: now },
       }, tx)
+      for (const record of derived.audits) tx.insertAuditRecord(record)
       const audit = this.buildAuditRecord({
         action: 'risk.cycle.resolve_unknown',
         actorType: 'ADMIN',
@@ -1041,13 +1282,23 @@ export class RiskLifecycleService {
         at: now,
         auditRef: ctx.auditId,
       })
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent,
+        riskCycle,
+        now,
+        auditId: ctx.auditId,
+        paramsHash: ctx.paramsHash,
+        configSnapshotId: event.configSnapshotId ?? null,
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
+        attackEvents: derived.attackEvents,
         journal: { actor: input.operator, at: now },
       }, tx)
+      for (const record of derived.audits) tx.insertAuditRecord(record)
       const audit = this.buildAuditRecord({
         action: 'risk.cycle.confirm_abnormal',
         actorType: 'ADMIN',
@@ -1111,13 +1362,23 @@ export class RiskLifecycleService {
         at: now,
         auditRef: ctx.auditId,
       })
+      const derived = this.deriveAttackEventsForRiskEvent(tx, {
+        riskEvent,
+        riskCycle,
+        now,
+        auditId: ctx.auditId,
+        paramsHash: ctx.paramsHash,
+        configSnapshotId: event.configSnapshotId ?? null,
+      })
       await this.persistence.commitRiskAggregate({
         riskEvent,
         riskCycle,
         transitions: [transition],
         history: [history],
+        attackEvents: derived.attackEvents,
         journal: { actor: input.operator, at: now },
       }, tx)
+      for (const record of derived.audits) tx.insertAuditRecord(record)
       const audit = this.buildAuditRecord({
         action: 'risk.cycle.mark_unknown',
         actorType: 'ADMIN',

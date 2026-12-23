@@ -161,6 +161,16 @@ export interface PersistenceWriteTransaction {
   putAttackEvent(attackEvent: AttackEvent): void
   /** Insert an attack-event link. */
   insertAttackEventLink(link: AttackEventLink): void
+  /** Read an attack-event link inside the transaction. */
+  getAttackEventLink(linkId: string): AttackEventLink | null
+  /** List attack-event links for an attack event in insertion order. */
+  listAttackEventLinks(attackEventId: string): AttackEventLink[]
+  /** List attack-event links that reference a risk event. */
+  listAttackEventLinksForRiskEvent(riskEventId: string): AttackEventLink[]
+  /** Insert or update an attack-event link. */
+  putAttackEventLink(link: AttackEventLink): void
+  /** List attack events of one attack type. */
+  listAttackEventsByType(attackType: string): AttackEvent[]
   /** Insert an outbox row. */
   insertOutbox(outbox: Outbox): void
   /** Insert an audit record, including logical Journal records. */
@@ -237,6 +247,16 @@ export interface PersistenceSnapshotReader {
   listEventsBySource(sourceId: string): RiskMonitorEvent[]
   /** List lifecycle records for an event from the snapshot. */
   listEventLifecycles(eventId: string): EventLifecycle[]
+  /** Read an attack event from the snapshot. */
+  getAttackEvent(attackEventId: string): AttackEvent | null
+  /** Read an attack-event link from the snapshot. */
+  getAttackEventLink(linkId: string): AttackEventLink | null
+  /** List attack-event links for an attack event from the snapshot. */
+  listAttackEventLinks(attackEventId: string): AttackEventLink[]
+  /** List attack-event links that reference a risk event from the snapshot. */
+  listAttackEventLinksForRiskEvent(riskEventId: string): AttackEventLink[]
+  /** List attack events of one attack type from the snapshot. */
+  listAttackEventsByType(attackType: string): AttackEvent[]
 }
 
 /** Durable lease row held by the worker that currently owns a task. */
@@ -392,6 +412,16 @@ export interface PersistencePort extends StoragePort {
   listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]>
   /** Find a risk event by its unique subject and risk-type scope. */
   findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null>
+  /** Read an attack event. */
+  getAttackEvent(attackEventId: string): Promise<AttackEvent | null>
+  /** Read an attack-event link. */
+  getAttackEventLink(linkId: string): Promise<AttackEventLink | null>
+  /** List attack-event links for an attack event in insertion order. */
+  listAttackEventLinks(attackEventId: string): Promise<AttackEventLink[]>
+  /** List attack-event links that reference a risk event. */
+  listAttackEventLinksForRiskEvent(riskEventId: string): Promise<AttackEventLink[]>
+  /** List attack events of one attack type. */
+  listAttackEventsByType(attackType: string): Promise<AttackEvent[]>
   /** Read a task. */
   getTask(taskId: string): Promise<Task | null>
   /** Insert or update a task. */

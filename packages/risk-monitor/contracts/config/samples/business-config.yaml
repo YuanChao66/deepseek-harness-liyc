@@ -440,6 +440,11 @@ scoring:
 risk:
   requiredNoHitWindows: 2
   dataQualityRequired: NORMAL
+attackAssociation:
+  attackType: BRUTE_FORCE
+  basis: shared-source-ip
+  confidence: 0.8
+  window: 5m
 proposalCatalog:
   - category: GENERAL
     proposalTypes:

@@ -48,7 +48,7 @@ kind: "package-reference"
 
 `logSources[]` 登记应用日志源。`MYSQL_LOG_TABLE` 源要求 `APPLICATION_LOG` 映射、匹配的 `sourceSchema`，以及指向同一源的查询模板；`SSH_FILE` 源要求已登记的只读 `commandTemplateId` 声明 `keyword` 参数、已配置 SSH 端点，且不得携带采集映射。校验拒绝 `sources` 与 `logSources` 间重复的日志源 id、`fieldWhitelist` 外的列、空条件的 `errorClassMapping` 规则，以及范围、条数、字节或超时超过全局 `queries.limits` 上限的单源 `queryLimits`。`collectApplicationLogsInputSchema` 接受逻辑源 id、可选显式范围与 `WINDOW` 或 `BACKFILL` 模式；`queryApplicationLogsInputSchema` 只接受逻辑源 id 与过滤条件，默认最近一小时，拒绝超过 24 小时的范围，`limit` 默认 100、最大 500，`keyword` 最多 256 字符且只拒绝换行与控制字符。
 
-`businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。可选的 `risk` 块设置恢复所需的 `requiredNoHitWindows`（正整数，默认 2）与 `dataQualityRequired`（字面量 `NORMAL`，默认 `NORMAL`）；省略该块时按默认值解析。
+`businessConfigSchema` 要求 `concurrency` 块提供正整数 `global`、`collection`、`evaluation`、`notification` 与 `report` 预算；样例 YAML 与配置 fixture 使用 8/3/2/1/1。可选的 `risk` 块设置恢复所需的 `requiredNoHitWindows`（正整数，默认 2）与 `dataQualityRequired`（字面量 `NORMAL`，默认 `NORMAL`）；省略该块时按默认值解析。可选的 `attackAssociation` 块设置规则命中自动关联的 `attackType`、`basis`、[0, 1] 内的 `confidence` 与作为时长解析的复用 `window`；省略该块时禁用自动关联。
 
 ### 持久化
 
@@ -71,6 +71,7 @@ kind: "package-reference"
 | `src/events.ts` | 五个事件载荷 DTO 与 `Event` 判别联合 |
 | `src/idempotency.ts` | 规范 JSON、前像构造、SHA-256 哈希、重放与冲突判定 |
 | `src/admin.ts` | 管理员载荷模式、签名字节、Ed25519 签发与校验、时钟偏移与 nonce 检查 |
+| `src/attack-association.ts` | 人工攻击事件关联与关联失效输入模式 |
 | `src/config.ts` | 运行时与业务配置模式、`logSources` 与日志查询上限、映射清单、跨字段校验函数 |
 | `src/http-policy.ts` | 用于 HTTP 端点策略的 IP/CIDR 解析、地址分类、主机名与参数安全规则 |
 | `src/sqlite.ts` | SQLite 模式 v1 表、DDL、迁移条目、待执行迁移与表检查 |

@@ -140,6 +140,11 @@ export type RiskMonitorRiskErrorCode =
   | 'RISK_MONITOR_RISK_EVENT_NOT_FOUND'
   | 'RISK_MONITOR_RISK_CYCLE_NOT_FOUND'
   | 'RISK_MONITOR_RISK_STATE_INVALID'
+  | 'RISK_MONITOR_ATTACK_EVENT_NOT_FOUND'
+  | 'RISK_MONITOR_ATTACK_LINK_NOT_FOUND'
+  | 'RISK_MONITOR_ATTACK_LINK_EXISTS'
+  | 'RISK_MONITOR_ATTACK_LINK_STATE_INVALID'
+  | 'RISK_MONITOR_ATTACK_ASSOCIATION_UNAVAILABLE'
 
 /** A risk evaluation or manual risk-cycle operation failed a lifecycle or concurrency check. */
 export class RiskMonitorRiskError extends HarnessError {

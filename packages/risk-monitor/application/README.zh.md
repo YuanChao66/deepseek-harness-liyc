@@ -40,6 +40,10 @@ kind: "package-reference"
 
 `RiskLifecycleService.applyEvaluation` 只接受由契约模式校验的评估事实，目标状态与实体关系字段会被拒绝。它按固定配置快照读取 `risk` 设置；首次 `HIT` 时在同一个聚合事务中创建 `RiskEvent`、`TRIGGERED` `RiskCycle`、Evidence 与历史记录；无事件时的 `NO_HIT` 或 `INSUFFICIENT_DATA` 不创建任何实体；已有事件时按冻结的周期转换表处理：`HIT` 使 `NORMAL` 转 `TRIGGERED`、持续 `HIT` 使 `TRIGGERED` 转 `ONGOING`，在 `NORMAL` 数据质量下连续 `requiredNoHitWindows` 个 `NO_HIT` 窗口后恢复，`INSUFFICIENT_DATA` 转入 `UNKNOWN`，恢复后再次命中创建新 `TRIGGERED` 周期并用 `previousCycleId` 与 `reopenSource` 指向原周期。无论分数高低，`HIT` 都重置连续无命中计数；`PENDING` 与 `NORMAL` 周期不会自动恢复；每次状态变化同时写入转换行与带规则引用、操作者、时间和审计引用的 `RiskEventHistory`。完全相同的评估重放返回已存储的 `RiskEvent` 与 `RiskCycle`，`replayed: true`，且转换、历史与 Evidence 为 `null`，不会返回未持久化的记录。管理员方法 `closeRiskCycle`、`reopenRiskCycle`、`observeRiskEvent`、`resolveUnknown`、`confirmPendingAbnormal` 与 `markUnknown` 执行状态机、乐观并发 `expectedVersion`、单活动周期与历史周期不重开规则；接受与拒绝的操作都写审计，且从不删除 `RiskEvent`、Evidence 或 Proposal。这些方法属于应用服务，本阶段不暴露给 Agent，也不接入 `AdminCommandService`。
 
+### 攻击事件关联
+
+`AttackEventService` 维护 AttackEvent 聚合，但不单独执行状态转换。`planRuleHitAssociation` 在固定 `attackAssociation` 配置生效时于评估事务内运行：复用已有效关联到触发 RiskEvent 的 AttackEvent，或窗口内同类型的最新未关闭事件，否则新建事件；风险事件尚未关联时追加 `AUTO` 关联，合并 Evidence 引用与最新 `lastSeenAt`，并根据关联的 RiskEvent 与 RiskCycle 推导状态与严重度。`linkRiskEvent` 追加带依据、置信度、操作者与原因的 `MANUAL` 关联，拒绝重复的有效人工关联，且不改动已有自动关联；`invalidateLink` 用 `validTo` 标记关联失效，并根据剩余有效关联重新推导事件，不改变关联的 RiskEvent 或 RiskCycle。`RiskLifecycleService` 在风险聚合事务中提交计划好的攻击事件变更，并审计 `attack.association`、`attack.link`、`attack.link.invalidate` 与 `attack.derivation` 记录，被拒绝的操作标记为 `REJECTED`；已配置关联但缺少 `AttackEventService` 时以 `RISK_MONITOR_ATTACK_ASSOCIATION_UNAVAILABLE` 失败。
+
 ### 配置快照与热更新
 
 `ConfigService` 通过 `BusinessConfigPort` 加载业务配置，用冻结模式与交叉引用检查校验，为 DSH 运行时配置、业务配置与调度计算规范化 SHA-256 哈希，并通过 `ConfigSnapshotContentPort` 保存不可变的 `ConfigSnapshot` 行及旁路内容。`activateInitialSnapshot` 在存储打开后复用完全相同的活动快照，或创建版本 1。`reload` 校验新配置；校验失败时保留活动快照、记录警告与 `REJECTED` 审计；成功时在配置存储中原子比较 `expectedVersion`，把旧活动快照标为 `SUPERSEDED`，并在同一事务中插入新活动快照与审计记录。`rollback` 校验目标快照保存的内容与凭证引用，然后创建新活动版本并把 `rolledBackFrom` 设为旧活动快照；目标行保持不变，旧活动行变为 `ROLLED_BACK`。`bindNewWork` 与 `resolveBinding` 为新创建的任务和周期固定当前活动快照。每次读取内容都会重新读取旁路文件并把规范化哈希与快照行比较，因此缺失或被篡改的内容会以 `CONFIG_SNAPSHOT_CONTENT_INVALID` 失败，而不是返回缓存数据。可选的 `CredentialReferencePort` 校验会报告缺失的凭证引用。`CredentialAdapter` 在 `CredentialProviderPort` 之上实现该端口：每次访问都解析当前值，通过 `describe` 校验已配置引用而不解析值；当提供者缺失或引用缺失、未配置、为空或无效时，以结构化错误和 `REJECTED` 审计记录失败关闭。DSH 凭证服务不提供过期或撤销信号；适配器支持提供者返回的可选 `expiresAt` 时间戳，对已过期凭证以 `CREDENTIAL_EXPIRED` 拒绝；已撤销或不可用的引用解析不到值，并在下一次访问时失败关闭。轮换审计只记录引用名、签名密钥 id 与变更类型；管理员签名密钥基线在快照激活或重载时建立，已跟踪引用在重载间累积，基线建立失败会在下一个更新事件重试。适配器拒绝签名密钥环中的私钥 PEM 材料。`ConfigService` 从 `sources[].credentialRef`、`targets[].credentialRef`、`notification.webhook.credentialRef` 与 `admin.signingKeyRef` 收集引用；Host 组合提供该适配器。`ConfigService` 还在激活前校验内嵌的源与组件映射，校验失败时以 `RISK_MONITOR_BUSINESS_CONFIG_INVALID` 拒绝且不写入快照，并把已提交快照 id 写到每个源与清单；读取快照时会校验这些绑定。
@@ -115,6 +119,7 @@ contracts 包的 `COMPONENT_REQUIRED_METRICS` 固定 `JAVA`、`TOMCAT`、`REDIS`
 | `src/audit.ts` | 为工具与生命周期事件构造 `AuditRecord` |
 | `src/errors.ts` | 结构化 `HarnessError` 子类、风险生命周期错误码与锁持有者元数据 |
 | `src/risk-lifecycle.ts` | `RiskLifecycleService`：评估到风险映射、恢复计数、周期转换、历史、Evidence 与管理员周期操作 |
+| `src/attack-association.ts` | `AttackEventService`：规则命中关联、人工关联、关联失效、推导状态与严重度及审计 |
 | `src/events.ts` | 时间戳规范化、事件 DTO 构造、映射行与指标标准化、幂等、状态与生命周期转换、迟到数据判定 |
 | `src/event-lifecycle.ts` | `EventLifecycleService` 接收、版本化、替代、隔离处置、迟到重算与丢弃告警以及审计记录 |
 | `src/collection-ports.ts` | MySQL 源客户端、连接规格、查询请求/结果与结构化源客户端错误端口 |

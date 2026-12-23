@@ -260,6 +260,16 @@ export const riskConfigSchema = z.strictObject({
 /** Risk recovery config. */
 export type RiskConfig = z.infer<typeof riskConfigSchema>
 
+/** Attack association config: rule-hit attack type, link basis, confidence, and reuse window. */
+export const attackAssociationConfigSchema = z.strictObject({
+  attackType: idSchema,
+  basis: z.string().min(1),
+  confidence: z.number().min(0).max(1),
+  window: durationSchema,
+})
+/** Attack association config. */
+export type AttackAssociationConfig = z.infer<typeof attackAssociationConfigSchema>
+
 /** Proposal catalog entry: closed category and its allowed proposal types. */
 export const proposalCatalogEntrySchema = z.strictObject({
   category: z.enum(PROPOSAL_CATEGORIES),
@@ -601,6 +611,7 @@ export const businessConfigSchema = z.strictObject({
   ruleProfiles: z.array(ruleProfileConfigSchema).min(1),
   scoring: scoringConfigSchema,
   risk: riskConfigSchema.prefault({}),
+  attackAssociation: attackAssociationConfigSchema.optional(),
   proposalCatalog: z.array(proposalCatalogEntrySchema).min(1),
   notification: notificationConfigSchema,
   retention: retentionConfigSchema,

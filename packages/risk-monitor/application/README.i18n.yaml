@@ -24,8 +24,14 @@
   en: 7c22b3ca9d996d56
   zh: 961db9c5af376c08
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/persistence-transaction-coordinator:
-  en: 2c1ce82c2576e604
-  zh: 911130295d271d1d
+  en: d9d3bb4d7c8e5f0d
+  zh: ae2be7053874c7d4
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/risk-lifecycle:
+  en: b0663c415a3a0d4a
+  zh: 5d7fb136a37e6514
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/attack-event-association:
+  en: fefc09cda9e6668b
+  zh: 4d9f4ce580d10141
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/configuration-snapshots-and-hot-reload:
   en: 8bc6b6686fa16a09
   zh: c1253f9443f572c1
@@ -60,8 +66,8 @@
   en: 242e958788a1be45
   zh: b6a8e205983d6728
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 57edb799978a2f58
-  zh: 9b1c0938c0fcd579
+  en: 9bcca5b869434c30
+  zh: 23f5b0f2f4ea9a33
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633

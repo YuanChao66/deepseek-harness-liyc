@@ -275,6 +275,29 @@ function mapAttackEvent(row: Row): AttackEvent {
   }
 }
 
+/** Map an attack_event_link row. The link table stores no timestamps, so link times come from validity bounds. */
+function mapAttackEventLink(row: Row): AttackEventLink {
+  const validFrom = textOrNull(row, 'valid_from')
+  const validTo = textOrNull(row, 'valid_to')
+  const createdAt = validFrom ?? '1970-01-01T00:00:00.000Z'
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt,
+    updatedAt: validTo ?? createdAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'link_id'),
+    linkId: text(row, 'link_id'),
+    attackEventId: text(row, 'attack_event_id'),
+    riskEventId: text(row, 'risk_event_id'),
+    basis: text(row, 'basis'),
+    confidence: num(row, 'confidence'),
+    validFrom,
+    validTo,
+    source: text(row, 'source') as AttackEventLink['source'],
+    invalidated: num(row, 'invalidated') === 1,
+  }
+}
+
 /** Map a task row to the domain object. */
 function mapTask(row: Row): Task {
   const createdAt = text(row, 'created_at')
@@ -828,6 +851,26 @@ function insertAttackEventLink(db: DatabaseSync, link: AttackEventLink): void {
   )
 }
 
+/** Update a mutable attack_event_link row and fail when the link does not exist. */
+function updateAttackEventLinkRow(db: DatabaseSync, link: AttackEventLink): void {
+  const result = db.prepare(
+    'UPDATE attack_event_link SET attack_event_id = ?, risk_event_id = ?, basis = ?, confidence = ?, valid_from = ?, valid_to = ?, source = ?, invalidated = ? WHERE link_id = ?',
+  ).run(
+    link.attackEventId,
+    link.riskEventId,
+    link.basis,
+    link.confidence,
+    nullable(link.validFrom),
+    nullable(link.validTo),
+    link.source,
+    link.invalidated ? 1 : 0,
+    link.linkId,
+  )
+  if (Number(result.changes) === 0) {
+    throw new HarnessError(`Attack-event link ${link.linkId} not found`, 'RISK_MONITOR_ATTACK_LINK_NOT_FOUND')
+  }
+}
+
 /** Insert an outbox row. */
 function insertOutboxRow(db: DatabaseSync, outbox: Outbox): void {
   db.prepare(
@@ -1070,6 +1113,36 @@ function findRiskEventByScope(db: DatabaseSync, subjectType: string, subjectId: 
   return row === undefined ? null : mapRiskEvent(toRow(row))
 }
 
+/** Read an attack event from a database handle. */
+function readAttackEvent(db: DatabaseSync, attackEventId: string): AttackEvent | null {
+  const row = db.prepare('SELECT * FROM attack_event WHERE attack_event_id = ?').get(attackEventId)
+  return row === undefined ? null : mapAttackEvent(toRow(row))
+}
+
+/** Read an attack-event link from a database handle. */
+function readAttackEventLink(db: DatabaseSync, linkId: string): AttackEventLink | null {
+  const row = db.prepare('SELECT * FROM attack_event_link WHERE link_id = ?').get(linkId)
+  return row === undefined ? null : mapAttackEventLink(toRow(row))
+}
+
+/** List links of one attack event in append order. */
+function readAttackEventLinks(db: DatabaseSync, attackEventId: string): AttackEventLink[] {
+  const rows = db.prepare('SELECT * FROM attack_event_link WHERE attack_event_id = ? ORDER BY rowid').all(attackEventId)
+  return rows.map(row => mapAttackEventLink(toRow(row)))
+}
+
+/** List links that reference one risk event in append order. */
+function readAttackEventLinksForRiskEvent(db: DatabaseSync, riskEventId: string): AttackEventLink[] {
+  const rows = db.prepare('SELECT * FROM attack_event_link WHERE risk_event_id = ? ORDER BY rowid').all(riskEventId)
+  return rows.map(row => mapAttackEventLink(toRow(row)))
+}
+
+/** List attack events of one attack type in last-seen order. */
+function readAttackEventsByType(db: DatabaseSync, attackType: string): AttackEvent[] {
+  const rows = db.prepare('SELECT * FROM attack_event WHERE attack_type = ? ORDER BY last_seen_at, rowid').all(attackType)
+  return rows.map(row => mapAttackEvent(toRow(row)))
+}
+
 /** Read a task from a database handle. */
 function readTask(db: DatabaseSync, taskId: string): Task | null {
   const row = db.prepare('SELECT * FROM task WHERE task_id = ?').get(taskId)
@@ -1221,8 +1294,7 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
   }
 
   getAttackEvent(attackEventId: string): AttackEvent | null {
-    const row = this.db.prepare('SELECT * FROM attack_event WHERE attack_event_id = ?').get(attackEventId)
-    return row === undefined ? null : mapAttackEvent(toRow(row))
+    return readAttackEvent(this.db, attackEventId)
   }
 
   putAttackEvent(attackEvent: AttackEvent): void {
@@ -1231,6 +1303,26 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
 
   insertAttackEventLink(link: AttackEventLink): void {
     insertAttackEventLink(this.db, link)
+  }
+
+  getAttackEventLink(linkId: string): AttackEventLink | null {
+    return readAttackEventLink(this.db, linkId)
+  }
+
+  listAttackEventLinks(attackEventId: string): AttackEventLink[] {
+    return readAttackEventLinks(this.db, attackEventId)
+  }
+
+  listAttackEventLinksForRiskEvent(riskEventId: string): AttackEventLink[] {
+    return readAttackEventLinksForRiskEvent(this.db, riskEventId)
+  }
+
+  putAttackEventLink(link: AttackEventLink): void {
+    updateAttackEventLinkRow(this.db, link)
+  }
+
+  listAttackEventsByType(attackType: string): AttackEvent[] {
+    return readAttackEventsByType(this.db, attackType)
   }
 
   insertOutbox(outbox: Outbox): void {
@@ -1361,6 +1453,26 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): RiskEvent | null {
     return findRiskEventByScope(this.db, subjectType, subjectId, riskType)
+  }
+
+  getAttackEvent(attackEventId: string): AttackEvent | null {
+    return readAttackEvent(this.db, attackEventId)
+  }
+
+  getAttackEventLink(linkId: string): AttackEventLink | null {
+    return readAttackEventLink(this.db, linkId)
+  }
+
+  listAttackEventLinks(attackEventId: string): AttackEventLink[] {
+    return readAttackEventLinks(this.db, attackEventId)
+  }
+
+  listAttackEventLinksForRiskEvent(riskEventId: string): AttackEventLink[] {
+    return readAttackEventLinksForRiskEvent(this.db, riskEventId)
+  }
+
+  listAttackEventsByType(attackType: string): AttackEvent[] {
+    return readAttackEventsByType(this.db, attackType)
   }
 
   getTask(taskId: string): Task | null {
@@ -1653,6 +1765,26 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
 
   async findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null> {
     return findRiskEventByScope(this.requireReader(), subjectType, subjectId, riskType)
+  }
+
+  async getAttackEvent(attackEventId: string): Promise<AttackEvent | null> {
+    return readAttackEvent(this.requireReader(), attackEventId)
+  }
+
+  async getAttackEventLink(linkId: string): Promise<AttackEventLink | null> {
+    return readAttackEventLink(this.requireReader(), linkId)
+  }
+
+  async listAttackEventLinks(attackEventId: string): Promise<AttackEventLink[]> {
+    return readAttackEventLinks(this.requireReader(), attackEventId)
+  }
+
+  async listAttackEventLinksForRiskEvent(riskEventId: string): Promise<AttackEventLink[]> {
+    return readAttackEventLinksForRiskEvent(this.requireReader(), riskEventId)
+  }
+
+  async listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
+    return readAttackEventsByType(this.requireReader(), attackType)
   }
 
   async getEvent(eventId: string): Promise<RiskMonitorEvent | null> {

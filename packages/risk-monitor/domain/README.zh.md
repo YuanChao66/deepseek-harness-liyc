@@ -30,6 +30,10 @@ kind: "package-reference"
 
 `applyTransition(table, from, event)` 对已列出的转移返回 `{ ok: true, to, row }`，对未列出的转移返回 `{ ok: false, code: 'ILLEGAL_TRANSITION', message }`。`allowedEvents(table, from)` 列出某状态下合法的事件。导出的转移表有 `RISK_CYCLE_TRANSITIONS`、`PROPOSAL_TRANSITIONS`、`INSPECTION_CYCLE_TRANSITIONS`、`TASK_TRANSITIONS`、`EVENT_TRANSITIONS`、`NEW_EVENT_TRANSITIONS`、`EVENT_LIFECYCLE_TRANSITIONS`、`DELIVERY_TRANSITIONS` 与 `OUTBOX_TRANSITIONS`。`taskStatusToCollectionStatus` 把终态任务状态映射到采集状态，`deriveAttackEventStatus` 与 `deriveAttackEventSeverity` 从关联周期与严重度推导 AttackEvent 视图。
 
+### 攻击事件
+
+`deriveLinkedAttackEventState` 根据关联及其指向的 `RiskEvent` 与 `RiskCycle` 构建 AttackEvent 视图：最高关联严重度、关联的风险事件 id，以及由 `deriveAttackEventStatus` 对全部关联周期推导的状态；没有有效关联或周期数据不足时为 `UNKNOWN`。`selectAttackAssociationCandidate` 为规则命中挑选关联的 AttackEvent：优先选择已有效关联到触发 RiskEvent 的事件，否则选择窗口内同类型的最新未关闭事件。`isActiveAttackEventLink`、`activeAttackEventLinks` 与 `linkedRiskEventIds` 提供关联过滤。
+
 ### 规则求值
 
 `evaluateRuleAst(ast, context)` 按三值语义把规则 AST 节点求值为 `TRUE`、`FALSE` 或 `UNKNOWN`。调用方通过 `RuleEvaluationContext.getMetric` 提供指标观测；缺失、`NULL` 或 `INVALID` 的观测产生 `UNKNOWN`。`evaluateRuleOutcomes` 把规则结果聚合为 `HIT`、`INSUFFICIENT_DATA` 或 `NO_HIT`。
@@ -54,6 +58,7 @@ kind: "package-reference"
 | `src/rules.ts` | 规则 DSL AST 模式、字面量与时长原语、规则集校验 |
 | `src/objects.ts` | 含 `RiskEventHistory` 的领域对象、状态枚举与类别到提案类型的映射 |
 | `src/state-machines.ts` | 转移行类型、查询辅助函数、全部转移表、AttackEvent 推导、任务到采集状态映射 |
+| `src/attack-events.ts` | AttackEvent 关联过滤、关联状态推导与规则命中关联候选选择 |
 | `src/scoring.ts` | 三值结果类型、严重度分段、分值与严重度计算、提案选择、恢复连续窗口 |
 | `src/rule-evaluation.ts` | 指标观测与求值上下文、基于规则 DSL 的 AST 求值 |
 | `src/index.ts` | 公共再导出 |
