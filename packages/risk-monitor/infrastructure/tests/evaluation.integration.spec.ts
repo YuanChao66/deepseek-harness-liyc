@@ -168,6 +168,22 @@ function failingPort(adapter: SqlitePersistenceAdapter): PersistencePort {
   return port
 }
 
+function failingSecondAggregatePort(adapter: SqlitePersistenceAdapter): PersistencePort {
+  const port = Object.create(adapter) as PersistencePort
+  port.runWriteTransaction = async action =>
+    adapter.runWriteTransaction((tx) => {
+      let riskEventWrites = 0
+      const failingTx = Object.create(tx) as typeof tx
+      failingTx.putRiskEvent = (riskEvent) => {
+        riskEventWrites += 1
+        if (riskEventWrites === 2) throw new Error('injected second aggregate failure')
+        tx.putRiskEvent(riskEvent)
+      }
+      return action(failingTx)
+    })
+  return port
+}
+
 afterEach(async () => {
   for (const adapter of adapters.splice(0)) {
     await adapter.close()
@@ -341,5 +357,49 @@ describe('risk-monitor R6 evaluation integration', () => {
     await adapter.putMetric(metric(500, W1))
     await expect(noHitService.evaluate(request({ window: W1 }))).rejects.toThrow('injected commit failure')
     expect(await adapter.listAuditRecords(RULE_EVALUATION_AUDIT_ACTION)).toEqual([])
+  })
+
+  it('rolls back every HIT risk type when the second aggregate fails in the shared transaction', async () => {
+    const adapter = await createAdapter(await tempDbPath())
+    const config = await createConfigService(() => {
+      const business = makeTestBusinessConfig()
+      business.ruleProfiles[0]!.rules.push({
+        ruleId: 'rule-second-risk-type',
+        version: '1',
+        name: 'Second risk type transaction count rule',
+        category: 'BR-002',
+        entityType: 'RISK_EVENT',
+        when: { kind: 'compare', metric: 'transaction.count', op: 'gt', value: 100 },
+        score: 55,
+        priority: 10,
+        proposalType: 'ESCALATE',
+        enabled: true,
+      })
+      return business
+    })
+    await adapter.putMetric(metric(1500, W0))
+
+    const failing = failingSecondAggregatePort(adapter)
+    await expect(evaluationService(failing, config).evaluate(request()))
+      .rejects.toThrow('injected second aggregate failure')
+    expect(await adapter.listRiskCyclesForSubject('GLOBAL', 'DEFAULT')).toEqual([])
+    expect(await adapter.listAuditRecords(RULE_EVALUATION_AUDIT_ACTION)).toEqual([])
+    expect(await adapter.replayJournal()).toEqual([])
+
+    const retried = await evaluationService(adapter, config).evaluate(request())
+    expect(retried.evaluationStatus).toBe('HIT')
+    expect(retried.riskRefs).toHaveLength(4)
+    expect(retried.evidenceRefs).toHaveLength(2)
+    const eventIds = [retried.riskRefs[0] ?? '', retried.riskRefs[2] ?? '']
+    const cycleIds = [retried.riskRefs[1] ?? '', retried.riskRefs[3] ?? '']
+    for (const eventId of eventIds) {
+      expect(await adapter.getRiskEvent(eventId)).not.toBeNull()
+      expect(await adapter.listEvidence(eventId)).toHaveLength(1)
+      expect(await adapter.runReadSnapshot(reader => reader.listJournalRecords(eventId))).toHaveLength(1)
+    }
+    for (const cycleId of cycleIds) {
+      expect(await adapter.getRiskCycle(cycleId)).toMatchObject({ status: 'TRIGGERED' })
+    }
+    expect(await adapter.listAuditRecords(RULE_EVALUATION_AUDIT_ACTION)).toHaveLength(1)
   })
 })

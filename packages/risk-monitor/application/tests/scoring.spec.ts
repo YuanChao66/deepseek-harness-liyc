@@ -180,12 +180,12 @@ describe('risk scoring aggregation', () => {
     expect(br1.hitRuleIds).toEqual(['r-a', 'r-b', 'r-c'])
     expect(br1.matchedRules.map(item => item.ruleId)).toEqual(['r-a', 'r-b', 'r-c'])
     expect(br1.matchedRules.map(item => item.severity)).toEqual(['LOW', 'MEDIUM', 'HIGH'])
-    expect(br1.proposal?.ruleId).toBe('r-b')
+    expect(br1.proposals.map(item => item.ruleId)).toEqual(['r-b'])
 
     const br2 = result.riskTypes[1]!
     expect(br2.score).toBe(80)
     expect(br2.severity).toBe('CRITICAL')
-    expect(br2.proposal?.ruleId).toBe('r-d')
+    expect(br2.proposals.map(item => item.ruleId)).toEqual(['r-d'])
 
     const br3 = result.riskTypes[2]!
     expect(br3.evaluationStatus).toBe('INSUFFICIENT_DATA')
@@ -197,7 +197,7 @@ describe('risk scoring aggregation', () => {
     expect(app.evaluationStatus).toBe('NO_HIT')
     expect(app.score).toBeNull()
     expect(app.severity).toBeNull()
-    expect(app.proposal).toBeNull()
+    expect(app.proposals).toEqual([])
 
     expect(result.matchedRules.map(item => item.ruleId)).toEqual(['r-a', 'r-b', 'r-c', 'r-d'])
     expect(result.proposals.map(item => item.ruleId)).toEqual(['r-b', 'r-d'])
@@ -254,7 +254,7 @@ describe('risk scoring aggregation', () => {
       expect(item.score).toBeNull()
       expect(item.severity).toBeNull()
       expect(item.matchedRules).toEqual([])
-      expect(item.proposal).toBeNull()
+      expect(item.proposals).toEqual([])
     }
     expect(result.matchedRules).toEqual([])
     expect(result.proposals).toEqual([])
@@ -292,7 +292,7 @@ describe('risk scoring aggregation', () => {
     expect(defaults.riskTypes[0]!.score).toBe(60)
   })
 
-  it('breaks proposal priority ties by ascending ruleId and keeps one proposal per risk type', () => {
+  it('breaks proposal priority ties by ascending ruleId and keeps one proposal per proposalType', () => {
     const rules = [
       rule({ ruleId: 'r-b', score: 40, priority: 50, proposalType: 'ACCOUNT_REVIEW' }),
       rule({ ruleId: 'r-a', score: 40, priority: 50, proposalType: 'ACCOUNT_REVIEW' }),
@@ -301,8 +301,50 @@ describe('risk scoring aggregation', () => {
     const result = score(rules, HIT_METRICS)
     const br1 = result.riskTypes[0]!
     expect(br1.matchedRules.map(item => item.ruleId)).toEqual(['r-a', 'r-b', 'r-c'])
-    expect(br1.proposal?.ruleId).toBe('r-a')
+    expect(br1.proposals.map(item => item.ruleId)).toEqual(['r-a'])
     expect(result.proposals.map(item => item.ruleId)).toEqual(['r-a'])
+  })
+
+  it('keeps one proposal per distinct proposalType within a risk type', () => {
+    const rules = [
+      rule({ ruleId: 'r-review', score: 40, priority: 10, proposalType: 'ACCOUNT_REVIEW' }),
+      rule({ ruleId: 'r-escalate', score: 50, priority: 20, proposalType: 'ESCALATE' }),
+      rule({ ruleId: 'r-notify', score: 60, priority: 30, proposalType: 'NOTIFY' }),
+    ]
+    const result = score(rules, HIT_METRICS)
+    expect(result.riskTypes[0]!.proposals.map(item => item.ruleId)).toEqual(['r-review', 'r-escalate', 'r-notify'])
+    expect(result.proposals.map(item => item.ruleId)).toEqual(['r-review', 'r-escalate', 'r-notify'])
+  })
+
+  it('selects the highest priority rule per proposalType and breaks ties by ascending ruleId', () => {
+    const rules = [
+      rule({ ruleId: 'r-low', score: 40, priority: 10, proposalType: 'ACCOUNT_REVIEW' }),
+      rule({ ruleId: 'r-high-b', score: 40, priority: 50, proposalType: 'ACCOUNT_REVIEW' }),
+      rule({ ruleId: 'r-high-a', score: 40, priority: 50, proposalType: 'ACCOUNT_REVIEW' }),
+    ]
+    const result = score(rules, HIT_METRICS)
+    expect(result.proposals.map(item => item.ruleId)).toEqual(['r-high-a'])
+  })
+
+  it('produces no proposal for hits whose proposalType is null', () => {
+    const rules = [
+      rule({ ruleId: 'r-a', score: 40, proposalType: null }),
+      rule({ ruleId: 'r-b', category: 'BR-002', score: 50, proposalType: null }),
+    ]
+    const result = score(rules, HIT_METRICS)
+    expect(result.evaluationStatus).toBe('HIT')
+    expect(result.proposals).toEqual([])
+    expect(result.riskTypes.map(item => item.proposals)).toEqual([[], []])
+  })
+
+  it('keeps one proposal per proposalType across risk types and picks the highest priority winner', () => {
+    const rules = [
+      rule({ ruleId: 'r-br1', category: 'BR-001', score: 40, priority: 10, proposalType: 'ACCOUNT_REVIEW' }),
+      rule({ ruleId: 'r-br2', category: 'BR-002', score: 50, priority: 20, proposalType: 'ACCOUNT_REVIEW' }),
+    ]
+    const result = score(rules, HIT_METRICS)
+    expect(result.proposals.map(item => item.ruleId)).toEqual(['r-br2'])
+    expect(result.riskTypes.map(item => item.proposals.map(proposal => proposal.ruleId))).toEqual([[], ['r-br2']])
   })
 
   it('does not aggregate scores across risk types', () => {
@@ -329,6 +371,27 @@ describe('risk scoring aggregation', () => {
       configSnapshotId: 'cfg-1',
       computedAt: COMPUTED_AT,
     })).toThrow(RiskScoringError)
+  })
+
+  it('deduplicates repeated ruleId evaluations for the same risk type', () => {
+    const rules = [rule({ ruleId: 'r-dup', score: 50, priority: 10 })]
+    const evaluation = evaluate(rules, HIT_METRICS)
+    const duplicated = {
+      ...evaluation,
+      evaluations: [...evaluation.evaluations, ...evaluation.evaluations],
+    }
+    const result = evaluateRiskScoring({
+      rules,
+      evaluation: duplicated,
+      scoring: scoring(),
+      window: WINDOW,
+      entityScope: { subjectType: 'ACCOUNT', subjectIds: ['acct-1'] },
+      configSnapshotId: 'cfg-1',
+      computedAt: COMPUTED_AT,
+    })
+    expect(result.riskTypes[0]?.hitRuleIds).toEqual(['r-dup'])
+    expect(result.riskTypes[0]?.matchedRules).toHaveLength(1)
+    expect(result.riskTypes[0]?.score).toBe(50)
   })
 
   it('rejects agent requests that supply score, severity, priority, or multi-hit bonus', () => {

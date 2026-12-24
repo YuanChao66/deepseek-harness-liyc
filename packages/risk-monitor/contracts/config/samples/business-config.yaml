@@ -474,6 +474,8 @@ retention:
 lateData:
   threshold: 1h
   recalcVersionRetention: 2
+recovery:
+  requiredNoHitWindows: 2
 pii:
   classes:
     - piiClass: CUSTOMER_ID

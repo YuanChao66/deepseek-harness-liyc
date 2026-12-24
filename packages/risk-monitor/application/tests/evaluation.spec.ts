@@ -20,7 +20,6 @@ import { makeTestBusinessConfig } from '@deepseek-ai/dsh-risk-monitor-testkit'
 import type { ConfigBinding } from '../src/config-service.ts'
 import { InMemoryEvidenceVault } from '../src/evidence.ts'
 import {
-  DEFAULT_REQUIRED_NO_HIT_WINDOWS,
   EVALUATION_ID_PREFIX,
   RULE_EVALUATION_AUDIT_ACTION,
   EvaluationService,
@@ -218,6 +217,16 @@ class MemoryPersistence implements EvaluationPersistencePort, EvaluationCommitPo
   }
 
   commitRiskAggregate(commit: RiskAggregateCommit): Promise<{ readonly replayed: boolean }> {
+    this.applyCommit(commit)
+    return Promise.resolve({ replayed: false })
+  }
+
+  commitRiskAggregates(commits: readonly RiskAggregateCommit[]): Promise<{ readonly replayed: boolean }[]> {
+    for (const commit of commits) this.applyCommit(commit)
+    return Promise.resolve(commits.map(() => ({ replayed: false })))
+  }
+
+  private applyCommit(commit: RiskAggregateCommit): void {
     this.store.riskEvents.set(commit.riskEvent.riskEventId, commit.riskEvent)
     this.store.riskCycles.set(commit.riskCycle.riskCycleId, commit.riskCycle)
     for (const transition of commit.transitions ?? []) {
@@ -229,7 +238,6 @@ class MemoryPersistence implements EvaluationPersistencePort, EvaluationCommitPo
     for (const outbox of commit.outbox ?? []) this.store.outbox.push(outbox)
     for (const audit of commit.auditRecords ?? []) this.store.audits.push(audit)
     if (commit.evaluation !== undefined) this.store.evaluations.set(commit.evaluation.evaluationId, commit.evaluation)
-    return Promise.resolve({ replayed: false })
   }
 }
 
@@ -337,7 +345,7 @@ describe('EvaluationService rule hits', () => {
       score: 60,
       severity: 'HIGH',
       consecutiveNoHitWindows: 0,
-      requiredNoHitWindows: DEFAULT_REQUIRED_NO_HIT_WINDOWS,
+      requiredNoHitWindows: harness.config.recovery.requiredNoHitWindows,
       dataQualityStreak: ['NORMAL'],
       snapshotId: 'snapshot-1',
     })
@@ -357,6 +365,38 @@ describe('EvaluationService rule hits', () => {
       score: 60,
       severity: 'HIGH',
     })
+  })
+
+  it('records every hit rule of a risk type in its evidence ruleRefs', async () => {
+    const config = structuredClone(makeTestBusinessConfig())
+    config.ruleProfiles[0]!.rules.push({
+      ruleId: 'rule-second-tx-count',
+      version: '1',
+      name: 'Second transaction count rule',
+      category: 'BR-001',
+      entityType: 'RISK_EVENT',
+      when: { kind: 'compare', metric: 'transaction.count', op: 'gt', value: 1200 },
+      score: 70,
+      priority: 20,
+      proposalType: 'ESCALATE',
+      enabled: true,
+    })
+    const harness = createHarness(config)
+    harness.store.metrics.push(metric(1500))
+
+    const evaluation = await harness.service.evaluate(request())
+
+    expect(evaluation.matchedRules.map(rule => rule.ruleId)).toEqual([
+      'rule-high-tx-count',
+      'rule-second-tx-count',
+    ])
+    const eventId = evaluation.riskRefs[0] ?? ''
+    const evidence = harness.store.evidence.filter(item => item.riskEventId === eventId)
+    expect(evidence).toHaveLength(1)
+    expect(evidence[0]?.ruleRefs).toEqual([
+      { ruleId: 'rule-high-tx-count', ruleVersion: '1' },
+      { ruleId: 'rule-second-tx-count', ruleVersion: '1' },
+    ])
   })
 
   it('replays an identical evaluation without duplicating risk facts, evidence, or audit', async () => {
@@ -469,6 +509,36 @@ describe('EvaluationService snapshot binding', () => {
 })
 
 describe('EvaluationService recovery', () => {
+  it('uses recovery.requiredNoHitWindows from the bound config snapshot for new cycles', async () => {
+    const config = structuredClone(makeTestBusinessConfig())
+    config.recovery = { requiredNoHitWindows: 3 }
+    const harness = createHarness(config)
+    harness.store.metrics.push(metric(1500))
+    const hit = await harness.service.evaluate(request())
+    const cycleId = hit.riskRefs[1] ?? ''
+    const eventId = hit.riskRefs[0] ?? ''
+    expect(harness.store.riskCycles.get(cycleId)?.requiredNoHitWindows).toBe(3)
+
+    const windows: Window[] = [
+      { start: T1, end: T2 },
+      { start: T2, end: T3 },
+      { start: T3, end: '2026-01-01T04:00:00.000Z' },
+    ]
+    for (const [index, window] of windows.entries()) {
+      harness.store.metrics.push(metric(500, { window }))
+      await harness.service.evaluate(request({ window }))
+      const status = index === windows.length - 1 ? 'RECOVERED' : 'TRIGGERED'
+      expect(harness.store.riskCycles.get(cycleId)).toMatchObject({
+        status,
+        consecutiveNoHitWindows: index + 1,
+      })
+    }
+    expect(harness.store.riskEvents.get(eventId)).toMatchObject({
+      activeRiskCycleId: null,
+      currentSeverity: null,
+    })
+  })
+
   it('auto-recovers after consecutive NO_HIT windows with NORMAL quality', async () => {
     const harness = createHarness()
     harness.store.metrics.push(metric(1500))

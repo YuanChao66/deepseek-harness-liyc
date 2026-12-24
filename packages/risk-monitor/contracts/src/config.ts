@@ -331,6 +331,16 @@ export const lateDataConfigSchema = z.strictObject({
 /** Late-data policy config. */
 export type LateDataConfig = z.infer<typeof lateDataConfigSchema>
 
+/**
+ * Recovery policy: a risk cycle recovers after this many consecutive NO_HIT
+ * windows with NORMAL data quality.
+ */
+export const recoveryConfigSchema = z.strictObject({
+  requiredNoHitWindows: z.number().int().min(1).default(2),
+})
+/** Recovery policy config. */
+export type RecoveryConfig = z.infer<typeof recoveryConfigSchema>
+
 /** PII classification config: class, fields, redaction, retention. */
 export const piiConfigSchema = z.strictObject({
   classes: z
@@ -627,6 +637,7 @@ export const businessConfigSchema = z.strictObject({
   notification: notificationConfigSchema,
   retention: retentionConfigSchema,
   lateData: lateDataConfigSchema.optional(),
+  recovery: recoveryConfigSchema.default({ requiredNoHitWindows: 2 }),
   pii: piiConfigSchema,
   queries: queriesConfigSchema,
   commandTemplates: z.array(commandTemplateConfigSchema).default([]),

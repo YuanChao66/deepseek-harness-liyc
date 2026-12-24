@@ -100,6 +100,12 @@ export interface EvaluationPersistencePort {
 export interface EvaluationCommitPort {
   /** Commit one risk aggregate, replaying an identical journal record when present. */
   commitRiskAggregate(commit: RiskAggregateCommit): Promise<unknown>
+  /**
+   * Commit several risk aggregates in one write transaction. When any commit
+   * fails, none of the batch's facts, Evidence, audit records, or Journal
+   * records are kept.
+   */
+  commitRiskAggregates(commits: readonly RiskAggregateCommit[]): Promise<unknown>
 }
 
 /** Audit action recorded for every persisted rule evaluation. */
@@ -110,13 +116,6 @@ export const RULE_EVALUATION_ACTOR_ID = 'risk-monitor.rule-evaluation'
 
 /** Prefix used for derived evaluation identifiers. */
 export const EVALUATION_ID_PREFIX = 'eval-'
-
-/**
- * Consecutive NO_HIT windows required to auto-recover a risk cycle. The frozen
- * configuration schema has no override field, so the specification default of
- * two windows (01 FR-RISK-006) applies to every evaluation.
- */
-export const DEFAULT_REQUIRED_NO_HIT_WINDOWS = 2
 
 /** Active risk-cycle statuses; at most one cycle per risk event may be active. */
 const ACTIVE_RISK_CYCLE_STATUSES: ReadonlySet<RiskCycle['status']> = new Set([
@@ -346,6 +345,7 @@ export class EvaluationService {
           metrics,
           ruleSetVersion,
           evaluationVersion: scoring.evaluationVersion,
+          requiredNoHitWindows: binding.config.recovery.requiredNoHitWindows,
         }))
       } else if (result.evaluationStatus === 'NO_HIT') {
         const activeCycle = findActiveCycle(existingEvent, eventCycles)
@@ -517,9 +517,7 @@ export class EvaluationService {
       }
     }
     const coordinator = this.deps.coordinator
-    for (const commit of commits) {
-      await coordinator.commitRiskAggregate(commit)
-    }
+    await coordinator.commitRiskAggregates(commits)
     await bindInspectionCycle(persistence, cycle, evaluationId, now)
     return evaluation
   }
@@ -724,7 +722,11 @@ function findActiveCycle(event: RiskEvent | null, cycles: readonly RiskCycle[]):
   return cycles.find(cycle => ACTIVE_RISK_CYCLE_STATUSES.has(cycle.status)) ?? null
 }
 
-/** Select the highest HIT score across risk types; ties keep the first risk type. */
+/**
+ * Select the highest HIT score across risk types; ties keep the first risk type.
+ * The Evaluation score and severity are this maximum, not a weighted aggregate
+ * across risk types.
+ */
 function selectOverallScore(results: readonly RiskTypeScoreResult[]): { readonly score: number; readonly severity: Severity } | null {
   let best: { score: number; severity: Severity } | null = null
   for (const result of results) {
@@ -751,6 +753,7 @@ function buildHitPlan(input: {
   readonly metrics: readonly Metric[]
   readonly ruleSetVersion: string
   readonly evaluationVersion: string
+  readonly requiredNoHitWindows: number
 }): HitPlan {
   const { riskType, result, request, subject, configSnapshotId, evaluationId, auditId, now } = input
   const score = result.score
@@ -873,7 +876,7 @@ function buildHitPlan(input: {
     reopenSource: null,
     previousCycleId,
     consecutiveNoHitWindows: 0,
-    requiredNoHitWindows: DEFAULT_REQUIRED_NO_HIT_WINDOWS,
+    requiredNoHitWindows: input.requiredNoHitWindows,
     dataQualityStreak: [result.dataQuality.status],
     snapshotId: configSnapshotId,
     closedAt: null,

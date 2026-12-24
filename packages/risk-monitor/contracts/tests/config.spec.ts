@@ -300,6 +300,7 @@ const businessConfig: BusinessConfig = {
     dedupeWindowSeconds: 300,
   },
   retention: { factsDays: 180, evidenceDays: 365, proposalDays: 365, reportDays: 365, auditDays: 730 },
+  recovery: { requiredNoHitWindows: 2 },
   pii: {
     classes: [
       { piiClass: 'SUBJECT', fields: ['sourceIp', 'subjectId'], redaction: 'TOKENIZE', retentionDays: 90 },
@@ -474,6 +475,27 @@ describe('business config', () => {
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '0m' } }).success).toBe(false)
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', recalcVersionRetention: 0 } }).success).toBe(false)
     expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', extra: true } }).success).toBe(false)
+  })
+
+  it('defaults the recovery policy to two no-hit windows and validates the count', () => {
+    const { recovery: _recovery, ...withoutRecovery } = businessConfig
+    const parsed = businessConfigSchema.parse(withoutRecovery)
+    expect(parsed.recovery).toEqual({ requiredNoHitWindows: 2 })
+    const explicit = businessConfigSchema.parse({
+      ...businessConfig,
+      recovery: { requiredNoHitWindows: 4 },
+    })
+    expect(explicit.recovery).toEqual({ requiredNoHitWindows: 4 })
+    for (const requiredNoHitWindows of [0, -1, 1.5]) {
+      expect(businessConfigSchema.safeParse({
+        ...businessConfig,
+        recovery: { requiredNoHitWindows },
+      }).success).toBe(false)
+    }
+    expect(businessConfigSchema.safeParse({
+      ...businessConfig,
+      recovery: { requiredNoHitWindows: 2, extra: true },
+    }).success).toBe(false)
   })
 
   it('rejects non-POSIX credential reference values', () => {

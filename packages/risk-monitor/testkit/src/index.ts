@@ -240,6 +240,7 @@ export function makeTestBusinessConfig(): BusinessConfig {
       dedupeWindowSeconds: 300,
     },
     retention: { factsDays: 180, evidenceDays: 365, proposalDays: 180, reportDays: 365, auditDays: 730 },
+    recovery: { requiredNoHitWindows: 2 },
     pii: {
       classes: [{ piiClass: 'CUSTOMER_ID', fields: ['customerId'], redaction: 'TOKENIZE', retentionDays: 180 }],
     },

@@ -7,7 +7,7 @@ import {
   resolveMultiHitBonus,
   RISK_TYPES,
   scoreToSeverity,
-  selectProposalRule,
+  selectProposalRules,
   type DataQuality,
   type EntityScope,
   type EvaluationStatus,
@@ -80,8 +80,8 @@ export interface RiskTypeScoreResult {
   readonly hitRuleIds: readonly string[]
   /** All hit rules for this risk type, sorted by rule ID. */
   readonly matchedRules: readonly ScoredRuleHit[]
-  /** Selected proposal rule for this risk type, or null when none qualifies. */
-  readonly proposal: ScoredRuleHit | null
+  /** Selected proposal rules for this risk type, one per non-null proposalType, ordered by proposalType. */
+  readonly proposals: readonly ScoredRuleHit[]
   /** Data quality aggregated from the rule evaluations for this risk type. */
   readonly dataQuality: DataQuality
   /** Metric versions consumed by the rule evaluations for this risk type. */
@@ -130,7 +130,7 @@ export interface RiskScoringResult {
   readonly riskTypes: readonly RiskTypeScoreResult[]
   /** All hit rules across risk types, in risk-type then rule-ID order. */
   readonly matchedRules: readonly ScoredRuleHit[]
-  /** Selected proposal rules, one per risk type that has a qualifying hit. */
+  /** Selected proposal rules, one per non-null proposalType across the evaluated subject. */
   readonly proposals: readonly ScoredRuleHit[]
   /** UTC ISO evaluation time. */
   readonly computedAt: string
@@ -243,16 +243,19 @@ function scoreRiskType(
     multiHitBonus,
     hitRuleIds: matchedRules.map(hit => hit.ruleId),
     matchedRules,
-    proposal: selectProposalRule(matchedRules),
+    proposals: selectProposalRules(matchedRules),
     dataQuality: aggregateDataQuality(unique.map(evaluation => evaluation.dataQuality), computedAt),
     inputMetricVersions: mergeMetricVersions(unique),
   }
 }
 
 /**
- * Score a rule-set evaluation by risk type, map severities, and select one
- * Proposal rule per risk type. Risk types are scored independently; no score
- * is produced for NO_HIT or INSUFFICIENT_DATA.
+ * Score a rule-set evaluation by risk type, map severities, and select at most
+ * one Proposal rule per non-null proposalType for the evaluated subject. Risk
+ * types are scored independently; no score is produced for NO_HIT or
+ * INSUFFICIENT_DATA. When several risk types hit the same proposalType, the
+ * highest priority (ties by ascending ruleId) wins for the whole subject and
+ * the losing risk type drops that proposal.
  * @param input - rules, rule-set evaluation, scoring config, and evaluation identity.
  * @returns per-risk-type scores, all hit rules, selected proposals, and version fields.
  */
@@ -271,7 +274,7 @@ export function evaluateRiskScoring(input: RiskScoringInput): RiskScoringResult 
     if (group === undefined) grouped.set(rule.category, [evaluation])
     else group.push(evaluation)
   }
-  const riskTypes = [...grouped.keys()]
+  const perRiskType = [...grouped.keys()]
     .sort((left, right) => RISK_TYPES.indexOf(left) - RISK_TYPES.indexOf(right))
     .map(riskType =>
       scoreRiskType(
@@ -282,11 +285,15 @@ export function evaluateRiskScoring(input: RiskScoringInput): RiskScoringResult 
         input.computedAt,
       ),
     )
+  const proposals = selectProposalRules(perRiskType.flatMap(result => result.proposals))
+  const riskTypes = perRiskType.map(result => ({
+    ...result,
+    proposals: proposals.filter(proposal => proposal.riskType === result.riskType),
+  }))
   const evaluationStatus = evaluateRuleOutcomes(
     input.evaluation.evaluations.map(evaluation => triValue(evaluation.status)),
   )
   const matchedRules = riskTypes.flatMap(result => result.matchedRules)
-  const proposals = riskTypes.flatMap(result => (result.proposal === null ? [] : [result.proposal]))
   const evaluationVersion = sha256Hex(
     canonicalizeJson({
       ruleSetVersion: input.evaluation.ruleSetVersion,
@@ -318,7 +325,7 @@ export function evaluateRiskScoring(input: RiskScoringInput): RiskScoringResult 
           priority: hit.priority,
           proposalType: hit.proposalType,
         })),
-        proposalRuleId: result.proposal?.ruleId ?? null,
+        proposalRuleIds: result.proposals.map(proposal => proposal.ruleId),
         dataQuality: qualityFingerprint(result.dataQuality),
       })),
     }),

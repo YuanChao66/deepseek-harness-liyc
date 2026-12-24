@@ -908,6 +908,9 @@
       "reportDays": 365,
       "auditDays": 730
     },
+    "recovery": {
+      "requiredNoHitWindows": 2
+    },
     "pii": {
       "classes": [
         {

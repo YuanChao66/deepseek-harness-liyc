@@ -123,6 +123,33 @@ export function selectProposalRule<T extends ProposalCandidateRule>(hitRules: re
   return selected
 }
 
+/**
+ * Select one Proposal rule per distinct non-null proposalType among hit rules
+ * (03 §5.3): each group applies `selectProposalRule` (highest priority, ties
+ * broken by ascending ruleId). Rules with a null proposalType produce nothing.
+ * @param hitRules - hit rules with priorities and proposal types.
+ * @returns one rule per proposalType, ordered by proposalType then ruleId ascending.
+ */
+export function selectProposalRules<T extends ProposalCandidateRule>(hitRules: readonly T[]): T[] {
+  const byProposalType = new Map<ProposalType, T[]>()
+  for (const rule of hitRules) {
+    if (rule.proposalType === null) continue
+    const group = byProposalType.get(rule.proposalType)
+    if (group === undefined) byProposalType.set(rule.proposalType, [rule])
+    else group.push(rule)
+  }
+  const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0)
+  const selected: T[] = []
+  for (const proposalType of [...byProposalType.keys()].sort(compareText)) {
+    const winner = selectProposalRule(byProposalType.get(proposalType) ?? [])
+    if (winner !== null) selected.push(winner)
+  }
+  return selected.sort((left, right) => {
+    const byType = compareText(left.proposalType ?? '', right.proposalType ?? '')
+    return byType !== 0 ? byType : compareText(left.ruleId, right.ruleId)
+  })
+}
+
 /** Input for updating the consecutive no-hit recovery streak. */
 export interface RecoveryStreakInput {
   consecutiveNoHitWindows: number

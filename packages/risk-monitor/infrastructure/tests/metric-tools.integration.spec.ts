@@ -226,6 +226,21 @@ describe('R1 metric persistence, recalculation, and audit integration', () => {
     expect(results.map(metric => metric.metricKey)).toEqual(['tx_count', 'tx_amount'])
     expect(results[0]?.value).toBe(2)
     expect(results[1]?.value).toBe('30.30')
+    expect(results[0]?.dataQuality).toEqual({
+      status: 'NORMAL',
+      completeness: 1,
+      freshness: { latestSourceAt: '2026-01-01T00:10:00.000Z', maxAgeMs: 3300000 },
+      parseErrorRate: 0,
+      missingFields: [],
+      reasons: [],
+      sampledAt: now,
+    })
+    expect(results[1]?.dataQuality).toMatchObject({
+      status: 'NORMAL',
+      completeness: 1,
+      parseErrorRate: 0,
+      sampledAt: now,
+    })
     expect(results[0]?.subjectType).toBe('GLOBAL')
     expect(results[0]?.subjectId).toBe('mp-r1')
     expect(results[0]?.window).toEqual(WINDOW)
@@ -236,6 +251,7 @@ describe('R1 metric persistence, recalculation, and audit integration', () => {
     expect(stored).not.toBeNull()
     expect(metricSchema.parse(stored)).toEqual(stored)
     expect(stored?.value).toBe(2)
+    expect(stored?.dataQuality).toEqual(results[0]?.dataQuality)
     expect(stored?.calculationVersion).toBe(results[0]?.calculationVersion)
     expect(await adapter.listMetricsBySeries('tx_count', 'GLOBAL', 'mp-r1', WINDOW, {})).toHaveLength(1)
 

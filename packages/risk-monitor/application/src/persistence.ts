@@ -536,38 +536,62 @@ export class PersistenceTransactionCoordinator {
   async commitRiskAggregate(input: RiskAggregateCommit): Promise<RiskAggregateCommitResult> {
     validateRiskAggregate(input)
     const hash = hashRiskAggregate(input)
-    const aggregateId = input.riskEvent.riskEventId
-    return this.persistence.runWriteTransaction((tx) => {
-      const existing = tx.listJournalRecords(aggregateId)
-      const replay = existing.find(record => record.hash === hash)
-      if (replay !== undefined) {
-        return { journal: replay, replayed: true }
-      }
-      tx.putRiskEvent(input.riskEvent)
-      tx.putRiskCycle(input.riskCycle)
-      if (input.evaluation !== undefined) tx.putEvaluation(input.evaluation)
-      for (const transition of input.transitions ?? []) tx.insertRiskCycleTransition(transition)
-      for (const evidence of input.evidence ?? []) tx.insertEvidence(evidence)
-      for (const attackEvent of input.attackEvents ?? []) tx.putAttackEvent(attackEvent)
-      for (const link of input.attackEventLinks ?? []) tx.insertAttackEventLink(link)
-      for (const outbox of input.outbox ?? []) tx.insertOutbox(outbox)
-      for (const auditRecord of input.auditRecords ?? []) tx.insertAuditRecord(auditRecord)
-      const beforeVersion = existing.length
-      const afterVersion = beforeVersion + 1
-      const journal: RiskAggregateJournalRecord = {
-        journalId: `journal-${aggregateId}-${afterVersion}`,
-        operationType: 'RISK_AGGREGATE_COMMIT',
-        aggregateType: 'RISK_EVENT',
-        aggregateId,
-        beforeVersion,
-        afterVersion,
-        hash,
-        at: input.journal.at,
-        actor: input.journal.actor,
-      }
-      tx.insertAuditRecord(buildJournalAuditRecord(journal, input))
-      return { journal, replayed: false }
+    return this.persistence.runWriteTransaction(tx => this.commitAggregateInTransaction(tx, input, hash))
+  }
+
+  /**
+   * Commit several risk aggregates atomically with their Journal logical
+   * records in one write transaction. An aggregate that matches a previously
+   * committed Journal hash is skipped as a replay; when any commit fails, the
+   * whole batch rolls back.
+   * @param inputs - risk aggregates and Journal metadata, committed in order.
+   * @returns Journal record and replay flag for each input, in order.
+   */
+  async commitRiskAggregates(inputs: readonly RiskAggregateCommit[]): Promise<RiskAggregateCommitResult[]> {
+    const prepared = inputs.map((input) => {
+      validateRiskAggregate(input)
+      return { input, hash: hashRiskAggregate(input) }
     })
+    return this.persistence.runWriteTransaction(tx =>
+      prepared.map(({ input, hash }) => this.commitAggregateInTransaction(tx, input, hash)))
+  }
+
+  /** Write one validated risk aggregate and its Journal record inside an open transaction. */
+  private commitAggregateInTransaction(
+    tx: PersistenceWriteTransaction,
+    input: RiskAggregateCommit,
+    hash: string,
+  ): RiskAggregateCommitResult {
+    const aggregateId = input.riskEvent.riskEventId
+    const existing = tx.listJournalRecords(aggregateId)
+    const replay = existing.find(record => record.hash === hash)
+    if (replay !== undefined) {
+      return { journal: replay, replayed: true }
+    }
+    tx.putRiskEvent(input.riskEvent)
+    tx.putRiskCycle(input.riskCycle)
+    if (input.evaluation !== undefined) tx.putEvaluation(input.evaluation)
+    for (const transition of input.transitions ?? []) tx.insertRiskCycleTransition(transition)
+    for (const evidence of input.evidence ?? []) tx.insertEvidence(evidence)
+    for (const attackEvent of input.attackEvents ?? []) tx.putAttackEvent(attackEvent)
+    for (const link of input.attackEventLinks ?? []) tx.insertAttackEventLink(link)
+    for (const outbox of input.outbox ?? []) tx.insertOutbox(outbox)
+    for (const auditRecord of input.auditRecords ?? []) tx.insertAuditRecord(auditRecord)
+    const beforeVersion = existing.length
+    const afterVersion = beforeVersion + 1
+    const journal: RiskAggregateJournalRecord = {
+      journalId: `journal-${aggregateId}-${afterVersion}`,
+      operationType: 'RISK_AGGREGATE_COMMIT',
+      aggregateType: 'RISK_EVENT',
+      aggregateId,
+      beforeVersion,
+      afterVersion,
+      hash,
+      at: input.journal.at,
+      actor: input.journal.actor,
+    }
+    tx.insertAuditRecord(buildJournalAuditRecord(journal, input))
+    return { journal, replayed: false }
   }
 
   /**
