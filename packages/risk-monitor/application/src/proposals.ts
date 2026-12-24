@@ -51,12 +51,24 @@ import type { RiskLifecycleConfigPort } from './risk-lifecycle.ts'
 
 type ProposalRuleCandidate = { ruleId: string; ruleVersion: string; priority: number; proposalType: ProposalType | null }
 
+const PROPOSAL_TOOL_IDEMPOTENCY_ACTION = 'proposal.manage.idempotency'
+
 /** Actor performing a proposal operation. */
 export interface ProposalActor {
   /** Actor class recorded on audit records. */
   readonly actorType: 'AGENT' | 'ADMIN' | 'SYSTEM'
   /** Actor identifier, such as a session or operator id. */
   readonly actorId: string
+}
+
+/** Result of an idempotent Agent proposal tool operation. */
+export interface ProposalToolResult {
+  /** Contract-valid proposal operation output. */
+  readonly output: ManageActionProposalsOutput
+  /** Deterministic idempotency key hash for the operation. */
+  readonly idempotencyKeyHash: string
+  /** True when an identical earlier operation was replayed. */
+  readonly reused: boolean
 }
 
 /** Dependencies of the proposal service. */
@@ -315,6 +327,60 @@ export class ProposalService {
       return await this.persistence.runWriteTransaction(tx => this.executeManage(tx, input, actor, binding))
     } catch (error) {
       if (error instanceof HarnessError && error.code.startsWith('RISK_MONITOR_')) {
+        await this.writeRejectedAudit(
+          'proposal.manage',
+          actor,
+          this.clock.now(),
+          sha256Json(input),
+          error.message,
+          binding?.snapshot.configSnapshotId ?? null,
+        )
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Execute one Agent proposal operation with deterministic idempotency: the
+   * same logical operation key and canonical key hash replays the stored
+   * result with `reused=true`; the same logical key with a different hash is
+   * rejected with IDEMPOTENCY_CONFLICT. The idempotency marker is written in
+   * the same transaction as the proposal mutation.
+   * @param rawInput - tool input validated against the strict tool schema.
+   * @param actor - acting Agent.
+   * @returns proposal operation output, idempotency key hash, and replay flag.
+   */
+  async manageProposalTool(rawInput: unknown, actor: ProposalActor): Promise<ProposalToolResult> {
+    const parsed = manageActionProposalsInputSchema.safeParse(rawInput)
+    if (!parsed.success) {
+      const message = `Invalid proposal operation input: ${formatIssues(parsed.error)}`
+      await this.writeRejectedAudit('proposal.manage', actor, this.clock.now(), sha256Json(rawInput ?? null), message)
+      throw new RiskMonitorRiskError(message, 'RISK_MONITOR_RISK_INPUT_INVALID')
+    }
+    const input = parsed.data
+    let binding: ConfigBinding | undefined
+    try {
+      if (input.operationType !== 'WITHDRAW') {
+        binding = await this.config.bindNewWork()
+      }
+      return await this.persistence.runWriteTransaction((tx) => {
+        const keys = this.deriveToolIdempotency(tx, input, binding)
+        const marker = this.findIdempotencyMarker(tx, keys.logicalKeyHash)
+        if (marker !== null) {
+          if (marker.paramsHash !== keys.idempotencyKeyHash) {
+            throw new HarnessError(
+              `Idempotency conflict for proposal operation ${input.operationType}: the same operation key was used with different parameters`,
+              'IDEMPOTENCY_CONFLICT',
+            )
+          }
+          return { output: markerResult(marker), idempotencyKeyHash: keys.idempotencyKeyHash, reused: true }
+        }
+        const output = this.executeManage(tx, input, actor, binding)
+        this.writeToolIdempotencyMarker(tx, input, actor, binding, keys, output)
+        return { output, idempotencyKeyHash: keys.idempotencyKeyHash, reused: false }
+      })
+    } catch (error) {
+      if (error instanceof HarnessError && (error.code.startsWith('RISK_MONITOR_') || error.code === 'IDEMPOTENCY_CONFLICT')) {
         await this.writeRejectedAudit(
           'proposal.manage',
           actor,
@@ -820,6 +886,94 @@ export class ProposalService {
     return found ?? null
   }
 
+  private deriveToolIdempotency(
+    tx: PersistenceWriteTransaction,
+    input: ManageActionProposalsInput,
+    binding: ConfigBinding | undefined,
+  ): { logicalKeyHash: string; idempotencyKeyHash: string } {
+    if (input.operationType === 'CREATE_DRAFT') {
+      if (binding === undefined || input.draft === undefined) {
+        throw new RiskMonitorRiskError('CREATE_DRAFT requires draft and business config', 'RISK_MONITOR_RISK_INPUT_INVALID')
+      }
+      const ruleRefs = this.validateDraft(tx, input.draft, binding)
+      const ruleId = ruleRefs[0]?.ruleId ?? ''
+      const ruleVersion = ruleRefs[0]?.ruleVersion ?? ''
+      return {
+        logicalKeyHash: sha256Json({
+          kind: 'proposal_create',
+          riskEventId: input.draft.riskEventId,
+          riskCycleId: input.draft.riskCycleId,
+          category: input.draft.category,
+          proposalType: input.draft.proposalType,
+          ruleId,
+          ruleVersion,
+        }),
+        idempotencyKeyHash: computeIdempotencyKeyHash('proposal_create', {
+          riskEventId: input.draft.riskEventId,
+          riskCycleId: input.draft.riskCycleId,
+          category: input.draft.category,
+          proposalType: input.draft.proposalType,
+          ruleId,
+          ruleVersion,
+          draftHash: draftHash(input.draft),
+        }),
+      }
+    }
+    if (input.proposalId === undefined || input.expectedVersion === undefined) {
+      throw new RiskMonitorRiskError(`${input.operationType} requires proposalId and expectedVersion`, 'RISK_MONITOR_RISK_INPUT_INVALID')
+    }
+    return {
+      logicalKeyHash: sha256Json({
+        kind: 'proposal_operation',
+        operationType: input.operationType,
+        proposalId: input.proposalId,
+        expectedVersion: input.expectedVersion,
+      }),
+      idempotencyKeyHash: computeIdempotencyKeyHash('proposal_operation', {
+        operationType: input.operationType,
+        proposalId: input.proposalId,
+        expectedVersion: input.expectedVersion,
+        draftHash: input.draft === undefined ? '' : draftHash(input.draft),
+      }),
+    }
+  }
+
+  private findIdempotencyMarker(tx: PersistenceWriteTransaction, logicalKeyHash: string): AuditRecord | null {
+    const marker = tx
+      .listAuditRecords(PROPOSAL_TOOL_IDEMPOTENCY_ACTION)
+      .find(record => markerString(record, 'logicalKeyHash') === logicalKeyHash)
+    return marker ?? null
+  }
+
+  private writeToolIdempotencyMarker(
+    tx: PersistenceWriteTransaction,
+    input: ManageActionProposalsInput,
+    actor: ProposalActor,
+    binding: ConfigBinding | undefined,
+    keys: { logicalKeyHash: string; idempotencyKeyHash: string },
+    output: ManageActionProposalsOutput,
+  ): void {
+    const auditId = this.idGenerator.nextId('audit')
+    const marker = this.auditRecord({
+      action: PROPOSAL_TOOL_IDEMPOTENCY_ACTION,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      auditId,
+      at: this.clock.now(),
+      paramsHash: keys.idempotencyKeyHash,
+      configSnapshotId: binding?.snapshot.configSnapshotId ?? null,
+      objectRefs: [{ type: 'Proposal', id: output.proposalId, version: output.version }],
+      beforeState: null,
+      afterState: {
+        logicalKeyHash: keys.logicalKeyHash,
+        idempotencyKeyHash: keys.idempotencyKeyHash,
+        operationType: input.operationType,
+        result: output,
+      },
+    })
+    tx.insertAuditRecord(marker)
+  }
+
   private toOutput(proposal: Proposal): ManageActionProposalsOutput {
     return manageActionProposalsOutputSchema.parse({
       proposalId: proposal.proposalId,
@@ -903,4 +1057,17 @@ export class ProposalService {
       this.logger?.error('Failed to write rejected proposal audit', { action, error: errorMessage(auditError) })
     }
   }
+}
+
+function markerString(record: AuditRecord, key: string): string | null {
+  const state = record.afterState
+  if (state === null || typeof state !== 'object') return null
+  const value = state[key]
+  return typeof value === 'string' ? value : null
+}
+
+function markerResult(record: AuditRecord): ManageActionProposalsOutput {
+  const state = record.afterState
+  const result = state !== null && typeof state === 'object' ? state.result : undefined
+  return manageActionProposalsOutputSchema.parse(result)
 }

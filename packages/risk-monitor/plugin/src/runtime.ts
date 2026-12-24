@@ -448,8 +448,61 @@ export function createRiskMonitorRuntime(
       logger.warn('risk-monitor late data alert', { ...alert })
     },
   }
+  let adminRiskServices: {
+    persistence: PersistencePort
+    lifecycle: RiskLifecycleService
+    proposals: ProposalService
+  } | null = null
+  const resolveAdminRiskServices = () => {
+    const persistence = persistenceHandle.current
+    if (persistence === null) {
+      throw new HarnessError('Risk-monitor persistence is not open for administrator risk commands', 'PERSISTENCE_ERROR')
+    }
+    if (adminRiskServices?.persistence !== persistence) {
+      const transactions = new PersistenceTransactionCoordinator(persistence)
+      const proposals = new ProposalService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        config: service,
+        logger,
+      })
+      const attackEvents = new AttackEventService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        logger,
+      })
+      const lifecycle = new RiskLifecycleService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        config: service,
+        proposals,
+        attackEvents,
+        logger,
+      })
+      adminRiskServices = { persistence, lifecycle, proposals }
+    }
+    return adminRiskServices
+  }
   const queryTaskStatusUseCase = new QueryTaskStatusUseCase(queryTaskStatus, {
     async execute(context) {
+      if (context.toolName === 'manage_action_proposals') {
+        const result = await resolveAdminRiskServices().proposals.manageProposalTool(context.input, {
+          actorType: 'AGENT',
+          actorId: context.sessionId,
+        })
+        return {
+          output: { ...result.output },
+          objectRefs: [{ type: 'Proposal', id: result.output.proposalId, version: result.output.version }],
+          idempotencyKeyHash: result.idempotencyKeyHash,
+          reused: result.reused,
+        }
+      }
       if (context.toolName !== 'query_risks') return queryLogsUseCase.execute(context)
       const persistence = persistenceHandle.current
       if (persistence === null) {
@@ -495,47 +548,6 @@ export function createRiskMonitorRuntime(
     clock,
     idGenerator,
   })
-  let adminRiskServices: {
-    persistence: PersistencePort
-    lifecycle: RiskLifecycleService
-    proposals: ProposalService
-  } | null = null
-  const resolveAdminRiskServices = () => {
-    const persistence = persistenceHandle.current
-    if (persistence === null) {
-      throw new HarnessError('Risk-monitor persistence is not open for administrator risk commands', 'PERSISTENCE_ERROR')
-    }
-    if (adminRiskServices?.persistence !== persistence) {
-      const transactions = new PersistenceTransactionCoordinator(persistence)
-      const proposals = new ProposalService({
-        persistence: transactions,
-        clock,
-        idGenerator,
-        audit,
-        config: service,
-        logger,
-      })
-      const attackEvents = new AttackEventService({
-        persistence: transactions,
-        clock,
-        idGenerator,
-        audit,
-        logger,
-      })
-      const lifecycle = new RiskLifecycleService({
-        persistence: transactions,
-        clock,
-        idGenerator,
-        audit,
-        config: service,
-        proposals,
-        attackEvents,
-        logger,
-      })
-      adminRiskServices = { persistence, lifecycle, proposals }
-    }
-    return adminRiskServices
-  }
   const riskLifecycleHandler: AdminRiskLifecycleHandler = {
     closeRiskCycle: input => resolveAdminRiskServices().lifecycle.closeRiskCycle(input),
     reopenRiskCycle: input => resolveAdminRiskServices().lifecycle.reopenRiskCycle(input),

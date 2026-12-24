@@ -617,4 +617,69 @@ describe('risk-monitor administrator risk commands through runtime', () => {
     expect(await seeded.persistence.listAuditRecords('risk.query')).toHaveLength(2)
     await stop()
   })
+
+  it('serves manage_action_proposals through the runtime tool service with idempotent replay and conflict', async () => {
+    const dir = await makeTempDir()
+    const clock = new MutableClock(T0)
+    const ids = new SequentialIdGenerator()
+    const audit = new RecordingAuditPort()
+    const logger = new RecordingLogger()
+    const { runtime, stop } = await startRuntime({ dir, clock, ids, audit, logger })
+    const seeded = await seedRisk({ runtime, clock, ids, audit, logger })
+    const proposalId = seeded.proposal.proposalId
+    const draft = {
+      riskEventId: seeded.proposal.riskEventId,
+      riskCycleId: seeded.proposal.riskCycleId,
+      category: seeded.proposal.category,
+      proposalType: seeded.proposal.proposalType,
+      title: seeded.proposal.title,
+      summary: seeded.proposal.summary,
+      recommendation: seeded.proposal.recommendation,
+      reason: seeded.proposal.reason,
+      applicableTargets: seeded.proposal.applicableTargets,
+      evidenceRefs: seeded.proposal.evidenceRefs,
+    }
+    const appendInput = { operationType: 'APPEND_VERSION', proposalId, expectedVersion: 1, draft }
+    const first = await runtime.toolService.invoke('manage_action_proposals', appendInput, 'session-1')
+    expect(first.ok).toBe(true)
+    expect(first.meta.reused).toBe(false)
+    expect(first.meta.idempotencyKeyHash).toMatch(/^[0-9a-f]{64}$/u)
+    const firstData = first.data as { proposalId: string; version: number; status: string }
+    expect(firstData).toMatchObject({ version: 2, status: 'GENERATED' })
+
+    const replay = await runtime.toolService.invoke('manage_action_proposals', appendInput, 'session-1')
+    expect(replay.ok).toBe(true)
+    expect(replay.meta.reused).toBe(true)
+    expect(replay.meta.idempotencyKeyHash).toBe(first.meta.idempotencyKeyHash)
+    expect(replay.data).toEqual(first.data)
+
+    const conflict = await runtime.toolService.invoke('manage_action_proposals', {
+      ...appendInput,
+      draft: { ...draft, title: 'A different proposal title' },
+    }, 'session-1')
+    expect(conflict.ok).toBe(false)
+    expect(conflict.error).toMatchObject({ code: 'IDEMPOTENCY_CONFLICT', retryable: false })
+
+    const submitInput = { operationType: 'SUBMIT', proposalId: firstData.proposalId, expectedVersion: 2 }
+    const submitted = await runtime.toolService.invoke('manage_action_proposals', submitInput, 'session-1')
+    expect(submitted.ok).toBe(true)
+    expect(submitted.meta.reused).toBe(false)
+    expect(submitted.data).toMatchObject({ proposalId: firstData.proposalId, version: 2, status: 'SUBMITTED' })
+    const submittedReplay = await runtime.toolService.invoke('manage_action_proposals', submitInput, 'session-1')
+    expect(submittedReplay.ok).toBe(true)
+    expect(submittedReplay.meta.reused).toBe(true)
+    expect(submittedReplay.data).toEqual(submitted.data)
+
+    expect(await seeded.persistence.getProposal(proposalId)).toMatchObject({ status: 'SUPERSEDED', supersededBy: firstData.proposalId })
+    expect(await seeded.persistence.getProposal(firstData.proposalId)).toMatchObject({ status: 'SUBMITTED', version: 2 })
+    const audits = audit.records.filter(record => record.action === 'manage_action_proposals')
+    expect(audits).toHaveLength(5)
+    expect(audits[0]).toMatchObject({ resultStatus: 'SUCCESS', afterState: { idempotencyKeyHash: first.meta.idempotencyKeyHash, reused: false, taskId: null } })
+    expect(audits[1]).toMatchObject({ resultStatus: 'SUCCESS', afterState: { idempotencyKeyHash: first.meta.idempotencyKeyHash, reused: true } })
+    expect(audits[2]).toMatchObject({ resultStatus: 'FAILED' })
+    expect(audits[3]).toMatchObject({ resultStatus: 'SUCCESS', afterState: { reused: false } })
+    expect(audits[4]).toMatchObject({ resultStatus: 'SUCCESS', afterState: { reused: true } })
+    expect(await seeded.persistence.listAuditRecords('proposal.manage.idempotency')).toHaveLength(2)
+    await stop()
+  })
 })

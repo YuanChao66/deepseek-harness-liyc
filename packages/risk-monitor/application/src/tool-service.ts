@@ -23,6 +23,10 @@ export interface ToolUseCaseResult {
   warnings?: readonly string[]
   /** Optional audited object references. */
   objectRefs?: readonly ObjectRef[]
+  /** Deterministic idempotency key hash when the use case supports idempotent replay. */
+  idempotencyKeyHash?: string | null
+  /** True when an identical earlier operation was replayed. */
+  reused?: boolean
 }
 
 /** Context passed to a business tool use case. */
@@ -194,6 +198,13 @@ export class ToolService {
         toolName, sessionId, paramsHash, at, traceId, requestId,
         resultStatus: 'SUCCESS',
         objectRefs: result.objectRefs ?? [],
+        ...(result.idempotencyKeyHash === undefined
+          ? {}
+          : {
+            taskId: logContext.taskId,
+            idempotencyKeyHash: result.idempotencyKeyHash,
+            reused: result.reused ?? false,
+          }),
       })
       this.deps.logger.info('risk-monitor tool invocation completed', { ...logContext, auditId, resultStatus: 'SUCCESS' })
       return toolEnvelopeSchema.parse({
@@ -205,8 +216,8 @@ export class ToolService {
           toolName,
           schemaVersion: CONTRACT_SCHEMA_VERSION,
           auditRef: auditId,
-          idempotencyKeyHash: null,
-          reused: false,
+          idempotencyKeyHash: result.idempotencyKeyHash ?? null,
+          reused: result.reused ?? false,
           configSnapshotId: this.currentConfigSnapshotId(),
           warnings: [...warnings],
         },
@@ -250,6 +261,9 @@ export class ToolService {
     requestId: string
     resultStatus: 'SUCCESS' | 'REJECTED' | 'FAILED'
     objectRefs: readonly ObjectRef[]
+    taskId?: string | null
+    idempotencyKeyHash?: string | null
+    reused?: boolean
   }): Promise<string> {
     const auditId = this.deps.idGenerator.nextId('audit')
     const configSnapshotId = this.currentConfigSnapshotId()
@@ -266,6 +280,16 @@ export class ToolService {
         traceId: input.traceId,
         requestId: input.requestId,
         configSnapshotId,
+        ...(input.idempotencyKeyHash === undefined
+          ? {}
+          : {
+            afterState: {
+              taskId: input.taskId ?? null,
+              idempotencyKeyHash: input.idempotencyKeyHash,
+              reused: input.reused ?? false,
+              configSnapshotId,
+            },
+          }),
       })
       await this.deps.audit.write(record)
     } catch (error) {
