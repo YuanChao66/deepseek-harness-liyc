@@ -11,6 +11,7 @@ import {
   type AttackEventLink,
   type AuditRecord,
   type Evidence,
+  type Evaluation,
   type EventLifecycle,
   type Inbox,
   type InspectionCycle,
@@ -94,6 +95,8 @@ export interface RiskAggregateCommit {
   readonly transitions?: readonly RiskCycleTransitionRecord[]
   /** Evidence rows appended by this commit. */
   readonly evidence?: readonly Evidence[]
+  /** Rule evaluation row written by this commit, when the commit also records an evaluation. */
+  readonly evaluation?: Evaluation
   /** Attack events upserted by this commit. */
   readonly attackEvents?: readonly AttackEvent[]
   /** Attack-event links written by this commit. */
@@ -134,6 +137,10 @@ export interface PersistenceWriteTransaction {
   getRiskCycle(riskCycleId: string): RiskCycle | null
   /** Insert or update a risk cycle. */
   putRiskCycle(riskCycle: RiskCycle): void
+  /** Read a rule evaluation inside the transaction. */
+  getEvaluation(evaluationId: string): Evaluation | null
+  /** Insert or update a rule evaluation. */
+  putEvaluation(evaluation: Evaluation): void
   /** Insert a risk-cycle transition. */
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void
   /** Append an evidence version. */
@@ -218,6 +225,8 @@ export interface PersistenceSnapshotReader {
   getRiskEvent(riskEventId: string): RiskEvent | null
   /** Read a risk cycle from the snapshot. */
   getRiskCycle(riskCycleId: string): RiskCycle | null
+  /** Read a rule evaluation from the snapshot. */
+  getEvaluation(evaluationId: string): Evaluation | null
   /** Read evidence rows for a risk event, optionally narrowed to a cycle. */
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[]
   /** Read a task from the snapshot. */
@@ -407,6 +416,8 @@ export interface PersistencePort extends StoragePort {
   getRiskEvent(riskEventId: string): Promise<RiskEvent | null>
   /** Read a risk cycle. */
   getRiskCycle(riskCycleId: string): Promise<RiskCycle | null>
+  /** Read a rule evaluation. */
+  getEvaluation(evaluationId: string): Promise<Evaluation | null>
   /** List evidence for a risk event, optionally narrowed to a cycle. */
   listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]>
   /** List transitions for a risk cycle in occurrence order. */
@@ -534,6 +545,7 @@ export class PersistenceTransactionCoordinator {
       }
       tx.putRiskEvent(input.riskEvent)
       tx.putRiskCycle(input.riskCycle)
+      if (input.evaluation !== undefined) tx.putEvaluation(input.evaluation)
       for (const transition of input.transitions ?? []) tx.insertRiskCycleTransition(transition)
       for (const evidence of input.evidence ?? []) tx.insertEvidence(evidence)
       for (const attackEvent of input.attackEvents ?? []) tx.putAttackEvent(attackEvent)
@@ -631,6 +643,7 @@ export function hashRiskAggregate(input: RiskAggregateCommit): string {
   const payload = {
     riskEvent: input.riskEvent,
     riskCycle: input.riskCycle,
+    ...(input.evaluation !== undefined ? { evaluation: input.evaluation } : {}),
     transitions: input.transitions ?? [],
     evidence: input.evidence ?? [],
     attackEvents: input.attackEvents ?? [],
@@ -667,6 +680,7 @@ function buildJournalAuditRecord(journal: RiskAggregateJournalRecord, input: Ris
       aggregate: {
         riskEventId: input.riskEvent.riskEventId,
         riskCycleId: input.riskCycle.riskCycleId,
+        ...(input.evaluation !== undefined ? { evaluationId: input.evaluation.evaluationId } : {}),
         transitionIds: (input.transitions ?? []).map(item => item.transitionId),
         evidenceIds: (input.evidence ?? []).map(item => `${item.evidenceId}@${item.version}`),
         attackEventIds: (input.attackEvents ?? []).map(item => item.attackEventId),

@@ -1,0 +1,74 @@
+# R6 rule-evaluation sample: the rule profiles and scoring block consumed by EvaluationService.
+# Merge `ruleProfiles` and `scoring` into a business configuration; TBD-003 owns production rule content.
+ruleProfiles:
+  - ruleProfileId: rp-r6-sample
+    version: "1"
+    status: ACTIVE
+    effectiveFrom: "2026-01-01T00:00:00Z"
+    effectiveTo: "2027-01-01T00:00:00Z"
+    rules:
+      - ruleId: rule-r6-high-tx-count
+        version: "1"
+        name: High transaction count
+        category: BR-001
+        entityType: RISK_EVENT
+        when:
+          kind: compare
+          metric: transaction.count
+          op: gt
+          value: 1000
+        score: 60
+        priority: 50
+        proposalType: ESCALATE
+        enabled: true
+      - ruleId: rule-r6-baseline-tx-count
+        version: "1"
+        name: Transaction count above baseline
+        category: BR-002
+        entityType: RISK_EVENT
+        when:
+          kind: historicalMean
+          metric: transaction.count
+          baselineWindow: 7d
+          minSamples: 10
+          op: gt
+          multiplier: 1.5
+        score: 55
+        priority: 40
+        proposalType: NOTIFY
+        enabled: true
+  - ruleProfileId: rp-r6-retired
+    version: "1"
+    status: RETIRED
+    rules:
+      - ruleId: rule-r6-retired-tx-count
+        version: "1"
+        name: Retired high transaction count
+        category: BR-003
+        entityType: RISK_EVENT
+        when:
+          kind: threshold
+          metric: transaction.count
+          op: gte
+          value: 500
+        score: 50
+        priority: 30
+        proposalType: NOTIFY
+        enabled: true
+scoring:
+  scoreFormulaVersion: "1"
+  multiHitBonus:
+    byRiskType:
+      BR-001: 10
+      BR-002: 10
+  severityBands:
+    - minScore: 0
+      severity: INFO
+    - minScore: 20
+      severity: LOW
+    - minScore: 40
+      severity: MEDIUM
+    - minScore: 60
+      severity: HIGH
+    - minScore: 80
+      severity: CRITICAL

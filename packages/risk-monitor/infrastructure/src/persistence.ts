@@ -53,6 +53,7 @@ import {
   type AuditRecord,
   type ConfigSnapshot,
   type Evidence,
+  type Evaluation,
   type EventLifecycle,
   type Inbox,
   type InspectionCycle,
@@ -234,6 +235,37 @@ function mapEvidence(row: Row): Evidence {
     version: num(row, 'version'),
     appendedAt,
     supersedes: textOrNull(row, 'supersedes') ?? undefined,
+  }
+}
+
+/** Map an evaluation row to the domain object. */
+function mapEvaluation(row: Row): Evaluation {
+  const computedAt = text(row, 'computed_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: computedAt,
+    updatedAt: computedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'evaluation_id'),
+    evaluationId: text(row, 'evaluation_id'),
+    ruleSetVersion: text(row, 'rule_set_version'),
+    scoreFormulaVersion: text(row, 'score_formula_version'),
+    configSnapshotId: text(row, 'config_snapshot_id'),
+    window: {
+      start: text(row, 'window_start'),
+      end: text(row, 'window_end'),
+    },
+    inputRefs: parseJson<Evaluation['inputRefs']>(row.input_refs_json),
+    inputMetricVersions: parseJson<Evaluation['inputMetricVersions']>(row.input_metric_versions_json),
+    entityScope: parseJson<Evaluation['entityScope']>(row.entity_scope_json),
+    evaluationStatus: text(row, 'evaluation_status') as Evaluation['evaluationStatus'],
+    matchedRules: parseJson<Evaluation['matchedRules']>(row.matched_rules_json),
+    riskRefs: parseJson<Evaluation['riskRefs']>(row.risk_refs_json),
+    evidenceRefs: parseJson<Evaluation['evidenceRefs']>(row.evidence_refs_json),
+    dataQuality: parseJson<Evaluation['dataQuality']>(row.data_quality_json),
+    score: numOrNull(row, 'score'),
+    severity: textOrNull(row, 'severity') as Evaluation['severity'],
+    computedAt,
   }
 }
 
@@ -865,6 +897,32 @@ function insertEvidenceRow(db: DatabaseSync, evidence: Evidence): void {
   )
 }
 
+/** Insert or update an evaluation row. */
+function upsertEvaluationRow(db: DatabaseSync, evaluation: Evaluation): void {
+  db.prepare(
+    'INSERT INTO evaluation (evaluation_id, rule_set_version, score_formula_version, config_snapshot_id, window_start, window_end, input_refs_json, input_metric_versions_json, entity_scope_json, evaluation_status, matched_rules_json, risk_refs_json, evidence_refs_json, data_quality_json, score, severity, computed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(evaluation_id) DO UPDATE SET rule_set_version = excluded.rule_set_version, score_formula_version = excluded.score_formula_version, config_snapshot_id = excluded.config_snapshot_id, window_start = excluded.window_start, window_end = excluded.window_end, input_refs_json = excluded.input_refs_json, input_metric_versions_json = excluded.input_metric_versions_json, entity_scope_json = excluded.entity_scope_json, evaluation_status = excluded.evaluation_status, matched_rules_json = excluded.matched_rules_json, risk_refs_json = excluded.risk_refs_json, evidence_refs_json = excluded.evidence_refs_json, data_quality_json = excluded.data_quality_json, score = excluded.score, severity = excluded.severity, computed_at = excluded.computed_at',
+  ).run(
+    evaluation.evaluationId,
+    evaluation.ruleSetVersion,
+    evaluation.scoreFormulaVersion,
+    evaluation.configSnapshotId,
+    evaluation.window.start,
+    evaluation.window.end,
+    JSON.stringify(evaluation.inputRefs),
+    JSON.stringify(evaluation.inputMetricVersions),
+    JSON.stringify(evaluation.entityScope),
+    evaluation.evaluationStatus,
+    JSON.stringify(evaluation.matchedRules),
+    JSON.stringify(evaluation.riskRefs),
+    JSON.stringify(evaluation.evidenceRefs),
+    JSON.stringify(evaluation.dataQuality),
+    evaluation.score ?? null,
+    nullable(evaluation.severity),
+    evaluation.computedAt,
+  )
+}
+
 /** Insert or update an attack_event row. */
 function upsertAttackEvent(db: DatabaseSync, attackEvent: AttackEvent): void {
   db.prepare(
@@ -1117,6 +1175,12 @@ function readRiskCycle(db: DatabaseSync, riskCycleId: string): RiskCycle | null 
   return row === undefined ? null : mapRiskCycle(toRow(row))
 }
 
+/** Read a rule evaluation from a database handle. */
+function readEvaluation(db: DatabaseSync, evaluationId: string): Evaluation | null {
+  const row = db.prepare('SELECT * FROM evaluation WHERE evaluation_id = ?').get(evaluationId)
+  return row === undefined ? null : mapEvaluation(toRow(row))
+}
+
 /** List every risk cycle for the risk events of one subject in creation order. */
 function listRiskCyclesForSubject(db: DatabaseSync, subjectType: string, subjectId: string): RiskCycle[] {
   const rows = db.prepare(
@@ -1308,6 +1372,14 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     upsertRiskCycle(this.db, riskCycle)
   }
 
+  getEvaluation(evaluationId: string): Evaluation | null {
+    return readEvaluation(this.db, evaluationId)
+  }
+
+  putEvaluation(evaluation: Evaluation): void {
+    upsertEvaluationRow(this.db, evaluation)
+  }
+
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void {
     insertTransition(this.db, transition)
   }
@@ -1481,6 +1553,10 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   getRiskCycle(riskCycleId: string): RiskCycle | null {
     return readRiskCycle(this.db, riskCycleId)
+  }
+
+  getEvaluation(evaluationId: string): Evaluation | null {
+    return readEvaluation(this.db, evaluationId)
   }
 
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[] {
@@ -1788,6 +1864,10 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
 
   async getRiskCycle(riskCycleId: string): Promise<RiskCycle | null> {
     return readRiskCycle(this.requireReader(), riskCycleId)
+  }
+
+  getEvaluation(evaluationId: string): Promise<Evaluation | null> {
+    return Promise.resolve(readEvaluation(this.requireReader(), evaluationId))
   }
 
   async listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
