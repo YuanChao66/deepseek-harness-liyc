@@ -2460,56 +2460,56 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     })
   }
 
-  async listRiskCycles(riskEventId: string): Promise<RiskCycle[]> {
-    return readRiskCycles(this.requireReader(), riskEventId)
+  listRiskCycles(riskEventId: string): Promise<RiskCycle[]> {
+    return Promise.resolve(readRiskCycles(this.requireReader(), riskEventId))
   }
 
-  async listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]> {
-    return readRiskEventHistory(this.requireReader(), riskEventId)
+  listRiskEventHistory(riskEventId: string): Promise<RiskEventHistory[]> {
+    return Promise.resolve(readRiskEventHistory(this.requireReader(), riskEventId))
   }
 
-  async findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null> {
-    return findRiskEventByScope(this.requireReader(), subjectType, subjectId, riskType)
+  findRiskEventByScope(subjectType: string, subjectId: string, riskType: RiskEvent['riskType']): Promise<RiskEvent | null> {
+    return Promise.resolve(findRiskEventByScope(this.requireReader(), subjectType, subjectId, riskType))
   }
 
-  async getAttackEvent(attackEventId: string): Promise<AttackEvent | null> {
-    return readAttackEvent(this.requireReader(), attackEventId)
+  getAttackEvent(attackEventId: string): Promise<AttackEvent | null> {
+    return Promise.resolve(readAttackEvent(this.requireReader(), attackEventId))
   }
 
-  async getAttackEventLink(linkId: string): Promise<AttackEventLink | null> {
-    return readAttackEventLink(this.requireReader(), linkId)
+  getAttackEventLink(linkId: string): Promise<AttackEventLink | null> {
+    return Promise.resolve(readAttackEventLink(this.requireReader(), linkId))
   }
 
-  async listAttackEventLinks(attackEventId: string): Promise<AttackEventLink[]> {
-    return readAttackEventLinks(this.requireReader(), attackEventId)
+  listAttackEventLinks(attackEventId: string): Promise<AttackEventLink[]> {
+    return Promise.resolve(readAttackEventLinks(this.requireReader(), attackEventId))
   }
 
-  async listAttackEventLinksForRiskEvent(riskEventId: string): Promise<AttackEventLink[]> {
-    return readAttackEventLinksForRiskEvent(this.requireReader(), riskEventId)
+  listAttackEventLinksForRiskEvent(riskEventId: string): Promise<AttackEventLink[]> {
+    return Promise.resolve(readAttackEventLinksForRiskEvent(this.requireReader(), riskEventId))
   }
 
-  async listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
-    return readAttackEventsByType(this.requireReader(), attackType)
+  listAttackEventsByType(attackType: string): Promise<AttackEvent[]> {
+    return Promise.resolve(readAttackEventsByType(this.requireReader(), attackType))
   }
 
-  async getProposal(proposalId: string): Promise<Proposal | null> {
-    return readProposal(this.requireReader(), proposalId)
+  getProposal(proposalId: string): Promise<Proposal | null> {
+    return Promise.resolve(readProposal(this.requireReader(), proposalId))
   }
 
-  async listProposalsByRiskEvent(riskEventId: string): Promise<Proposal[]> {
-    return readProposalsByRiskEvent(this.requireReader(), riskEventId)
+  listProposalsByRiskEvent(riskEventId: string): Promise<Proposal[]> {
+    return Promise.resolve(readProposalsByRiskEvent(this.requireReader(), riskEventId))
   }
 
-  async listProposalsByRiskCycle(riskCycleId: string): Promise<Proposal[]> {
-    return readProposalsByRiskCycle(this.requireReader(), riskCycleId)
+  listProposalsByRiskCycle(riskCycleId: string): Promise<Proposal[]> {
+    return Promise.resolve(readProposalsByRiskCycle(this.requireReader(), riskCycleId))
   }
 
-  async listExpirableProposals(now: string): Promise<Proposal[]> {
-    return readExpirableProposals(this.requireReader(), now)
+  listExpirableProposals(now: string): Promise<Proposal[]> {
+    return Promise.resolve(readExpirableProposals(this.requireReader(), now))
   }
 
-  async listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
-    return readProposalReviews(this.requireReader(), proposalId)
+  listProposalReviews(proposalId: string): Promise<ProposalReviewRecord[]> {
+    return Promise.resolve(readProposalReviews(this.requireReader(), proposalId))
   }
 
   async getEvent(eventId: string): Promise<RiskMonitorEvent | null> {

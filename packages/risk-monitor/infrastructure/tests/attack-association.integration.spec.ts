@@ -127,7 +127,7 @@ function evaluation(overrides: Record<string, unknown> = {}): RiskEvaluationInpu
 
 function count(db: DatabaseSync, table: string): number {
   const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()
-  return Number((row as { count?: number } | undefined)?.count ?? 0)
+  return (row as { count?: number } | undefined)?.count ?? 0
 }
 
 afterEach(async () => {
@@ -205,7 +205,7 @@ describe('risk-monitor L2 attack association integration', () => {
       expect(count(db, 'risk_event')).toBe(1)
       expect(count(db, 'risk_cycle')).toBe(1)
       const auditRow = db.prepare("SELECT COUNT(*) AS count FROM audit_log WHERE action IN ('attack.association', ?)").get(RISK_AGGREGATE_JOURNAL_ACTION)
-      expect(Number((auditRow as { count?: number } | undefined)?.count ?? 0)).toBe(2)
+      expect((auditRow as { count?: number } | undefined)?.count ?? 0).toBe(2)
     } finally {
       db.close()
     }
