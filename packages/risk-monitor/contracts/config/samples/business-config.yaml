@@ -404,6 +404,8 @@ metricProfiles:
           type: HISTORICAL_MEAN
           window: 7d
           minSamples: 10
+          freezePolicy: FREEZE_ON_ACTIVE_RISK
+          exclusionPolicy: EXCLUDE_FLAGGED_ABNORMAL
 ruleProfiles:
   - ruleProfileId: rp-default
     version: "1"
@@ -425,7 +427,8 @@ ruleProfiles:
         enabled: true
 scoring:
   scoreFormulaVersion: "1"
-  multiHitBonus: 10
+  multiHitBonus:
+    byRiskType: {}
   severityBands:
     - minScore: 0
       severity: INFO

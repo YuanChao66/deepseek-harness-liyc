@@ -77,6 +77,24 @@ function makeCommit(): RiskAggregateCommit {
   }
 }
 
+function makeOtherCommit(): RiskAggregateCommit {
+  return {
+    riskEvent: makeRiskEvent({
+      riskEventId: 'risk-event-2',
+      subjectId: 'account-2',
+      activeRiskCycleId: 'risk-cycle-2',
+      riskCycleIds: ['risk-cycle-2'],
+    }),
+    riskCycle: makeRiskCycle({ riskCycleId: 'risk-cycle-2', riskEventId: 'risk-event-2' }),
+    transitions: [makeTransition({ transitionId: 'transition-2', riskCycleId: 'risk-cycle-2' })],
+    evidence: [makeEvidence({ evidenceId: 'evidence-2', riskEventId: 'risk-event-2', riskCycleId: 'risk-cycle-2' })],
+    attackEvents: [],
+    attackEventLinks: [],
+    outbox: [makeOutbox({ outboxId: 'outbox-2', aggregateId: 'risk-event-2' })],
+    journal: { actor: 'system', at: T0 },
+  }
+}
+
 afterEach(async () => {
   for (const adapter of adapters.splice(0)) {
     await adapter.close()
@@ -114,6 +132,31 @@ describe('risk-monitor P2 persistence integration', () => {
     const verification = await coordinator.verifyJournal()
     expect(verification.valid).toBe(true)
     expect(verification.records).toHaveLength(1)
+  })
+
+  it('commits a batch of risk aggregates atomically across reopen and replays without duplicates', async () => {
+    const dir = await tempDir()
+    const sqlitePath = join(dir, 'data', 'risk-monitor.sqlite')
+    const adapter = createAdapter(sqlitePath)
+    await adapter.openAndMigrate()
+    const first = makeCommit()
+    const second = makeOtherCommit()
+    const results = await new PersistenceTransactionCoordinator(adapter).commitRiskAggregates([first, second])
+    expect(results.map(result => result.replayed)).toEqual([false, false])
+    await adapter.close()
+    const reopened = createAdapter(sqlitePath)
+    await reopened.openAndMigrate()
+    const coordinator = new PersistenceTransactionCoordinator(reopened)
+    expect(await coordinator.replayJournal()).toEqual(results.map(result => result.journal))
+    expect(await reopened.getRiskEvent('risk-event-1')).not.toBeNull()
+    expect(await reopened.getRiskEvent('risk-event-2')).not.toBeNull()
+    expect(await reopened.listEvidence('risk-event-1')).toHaveLength(1)
+    expect(await reopened.listEvidence('risk-event-2')).toHaveLength(1)
+    const replay = await coordinator.commitRiskAggregates([first, second])
+    expect(replay.map(result => result.replayed)).toEqual([true, true])
+    expect(await reopened.listEvidence('risk-event-1')).toHaveLength(1)
+    expect(await reopened.listEvidence('risk-event-2')).toHaveLength(1)
+    expect(await reopened.listAuditRecords(RISK_AGGREGATE_JOURNAL_ACTION)).toHaveLength(2)
   })
 
   it('keeps uncommitted work invisible and leaves no facts after a crash before commit', async () => {

@@ -45,6 +45,7 @@ import {
   canonicalizeJson,
   eventLifecycleSchema,
   eventSchema,
+  metricSchema,
   type AdminCommand,
   type AdminNonce,
   type AttackEvent,
@@ -52,9 +53,11 @@ import {
   type AuditRecord,
   type ConfigSnapshot,
   type Evidence,
+  type Evaluation,
   type EventLifecycle,
   type Inbox,
   type InspectionCycle,
+  type Metric,
   type Outbox,
   type Proposal,
   type ProposalReviewRecord,
@@ -65,6 +68,7 @@ import {
   type SchemaMigration,
   type Task,
   type TaskStatus,
+  type Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { exportRiskMonitorDatabase } from './export.ts'
 
@@ -285,6 +289,37 @@ function mapRiskEventHistory(row: Row): RiskEventHistory {
     ruleRefs: parseJson<RiskEventHistory['ruleRefs']>(row.rule_refs_json),
     operator: text(row, 'operator'),
     occurredAt,
+  }
+}
+
+/** Map an evaluation row to the domain object. */
+function mapEvaluation(row: Row): Evaluation {
+  const computedAt = text(row, 'computed_at')
+  return {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: computedAt,
+    updatedAt: computedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'evaluation_id'),
+    evaluationId: text(row, 'evaluation_id'),
+    ruleSetVersion: text(row, 'rule_set_version'),
+    scoreFormulaVersion: text(row, 'score_formula_version'),
+    configSnapshotId: text(row, 'config_snapshot_id'),
+    window: {
+      start: text(row, 'window_start'),
+      end: text(row, 'window_end'),
+    },
+    inputRefs: parseJson<Evaluation['inputRefs']>(row.input_refs_json),
+    inputMetricVersions: parseJson<Evaluation['inputMetricVersions']>(row.input_metric_versions_json),
+    entityScope: parseJson<Evaluation['entityScope']>(row.entity_scope_json),
+    evaluationStatus: text(row, 'evaluation_status') as Evaluation['evaluationStatus'],
+    matchedRules: parseJson<Evaluation['matchedRules']>(row.matched_rules_json),
+    riskRefs: parseJson<Evaluation['riskRefs']>(row.risk_refs_json),
+    evidenceRefs: parseJson<Evaluation['evidenceRefs']>(row.evidence_refs_json),
+    dataQuality: parseJson<Evaluation['dataQuality']>(row.data_quality_json),
+    score: numOrNull(row, 'score'),
+    severity: textOrNull(row, 'severity') as Evaluation['severity'],
+    computedAt,
   }
 }
 
@@ -803,6 +838,115 @@ function immutableEventFields(event: RiskMonitorEvent): Record<string, unknown> 
   return record
 }
 
+/** Map a metric row to the contract Metric record; derived common fields follow the frozen schema v1 projection. */
+function mapMetric(row: Row): Metric {
+  const computedAt = text(row, 'computed_at')
+  const base: Record<string, unknown> = {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
+    createdAt: computedAt,
+    updatedAt: computedAt,
+    piiLevel: 'NONE',
+    auditRef: text(row, 'calculation_id'),
+    metricId: text(row, 'metric_id'),
+    metricKey: text(row, 'metric_key'),
+    metricVersion: text(row, 'metric_version'),
+    subjectType: text(row, 'subject_type'),
+    subjectId: text(row, 'subject_id'),
+    window: { start: text(row, 'window_start'), end: text(row, 'window_end') },
+    value: parseOptionalJson<number | string>(row.value_text),
+    unit: text(row, 'unit'),
+    precision: num(row, 'precision'),
+    aggregation: text(row, 'aggregation'),
+    sampleCount: num(row, 'sample_count'),
+    dimensions: parseJson<Record<string, string>>(row.dimensions_json),
+    calculationId: text(row, 'calculation_id'),
+    calculationVersion: text(row, 'calculation_version'),
+    dataQuality: parseJson<unknown>(row.data_quality_json),
+    computedAt,
+    sourceVersions: parseJson<Record<string, string>>(row.source_versions_json),
+  }
+  const parsed = metricSchema.safeParse(base)
+  if (!parsed.success) {
+    throw new HarnessError(
+      `Invalid metric row ${text(row, 'metric_id')}: ${parsed.error.issues.map(issue => `${issue.path.join('.') || '$'}: ${issue.message}`).join('; ')}`,
+      'RISK_MONITOR_STORAGE_ERROR',
+    )
+  }
+  return parsed.data
+}
+
+/** Whether an audit row records an action against a metric calculation version. */
+function auditReferencesMetric(row: Row, metric: Metric): boolean {
+  const refs = parseOptionalJson<unknown>(row.object_refs_json)
+  if (!Array.isArray(refs)) return false
+  return refs.some((ref) => {
+    if (typeof ref !== 'object' || ref === null) return false
+    const record = ref as Record<string, unknown>
+    return record.type === 'metric' && record.id === metric.metricId && (record.version === undefined || record.version === metric.calculationVersion)
+  })
+}
+
+/** Whether any audit row records an action against a metric calculation version. */
+function hasMetricAudit(db: DatabaseSync, metric: Metric): boolean {
+  const rows = db.prepare('SELECT object_refs_json FROM audit_log ORDER BY rowid').all()
+  return rows.some(row => auditReferencesMetric(toRow(row), metric))
+}
+
+/** Upsert a metric row, rejecting mutation of an existing calculation version and unaudited recalculations. */
+function upsertMetricRow(db: DatabaseSync, metric: Metric): void {
+  const existingRow = db.prepare('SELECT * FROM metric WHERE metric_id = ?').get(metric.metricId)
+  if (existingRow !== undefined) {
+    const existing = mapMetric(toRow(existingRow))
+    if (canonicalizeJson(existing) !== canonicalizeJson(metric)) {
+      throw new HarnessError(
+        `Metric ${metric.metricId} is immutable; a calculation version cannot be overwritten`,
+        'RISK_MONITOR_METRIC_IMMUTABLE',
+      )
+    }
+    return
+  }
+  const seriesRows = db.prepare(
+    'SELECT metric_id, calculation_version FROM metric WHERE metric_key = ? AND subject_type = ? AND subject_id = ? AND window_start = ? AND window_end = ?',
+  ).all(metric.metricKey, metric.subjectType, metric.subjectId, metric.window.start, metric.window.end)
+  const series = seriesRows.map(row => toRow(row))
+  for (const row of series) {
+    if (text(row, 'calculation_version') === metric.calculationVersion) {
+      throw new HarnessError(
+        `Metric ${metric.metricKey} already has calculation version ${metric.calculationVersion} under ${text(row, 'metric_id')}`,
+        'RISK_MONITOR_METRIC_CONFLICT',
+      )
+    }
+  }
+  if (series.length > 0 && !hasMetricAudit(db, metric)) {
+    throw new HarnessError(
+      `Recalculating metric ${metric.metricKey} requires an audit record for calculation version ${metric.calculationVersion}`,
+      'RISK_MONITOR_METRIC_AUDIT_REQUIRED',
+    )
+  }
+  db.prepare(
+    'INSERT INTO metric (metric_id, metric_key, metric_version, subject_type, subject_id, window_start, window_end, value_text, unit, precision, aggregation, sample_count, dimensions_json, calculation_id, calculation_version, data_quality_json, computed_at, source_versions_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    metric.metricId,
+    metric.metricKey,
+    metric.metricVersion,
+    metric.subjectType,
+    metric.subjectId,
+    metric.window.start,
+    metric.window.end,
+    metric.value === null || metric.value === undefined ? null : JSON.stringify(metric.value),
+    metric.unit,
+    metric.precision,
+    metric.aggregation,
+    metric.sampleCount,
+    canonicalizeJson(metric.dimensions),
+    metric.calculationId,
+    metric.calculationVersion,
+    canonicalizeJson(metric.dataQuality),
+    metric.computedAt,
+    canonicalizeJson(metric.sourceVersions),
+  )
+}
+
 /** Map a target Event status pair to the transition event that permits it. */
 function eventTransitionForStatus(from: RiskMonitorEvent['status'], to: RiskMonitorEvent['status']): 'ACCEPT' | 'REJECT' | 'SUPERSEDE' | null {
   if (from === 'ACCEPTED' && to === 'SUPERSEDED') return 'SUPERSEDE'
@@ -927,6 +1071,32 @@ function insertRiskEventHistoryRow(db: DatabaseSync, history: RiskEventHistory):
     history.operator,
     history.occurredAt,
     history.auditRef,
+  )
+}
+
+/** Insert or update an evaluation row. */
+function upsertEvaluationRow(db: DatabaseSync, evaluation: Evaluation): void {
+  db.prepare(
+    'INSERT INTO evaluation (evaluation_id, rule_set_version, score_formula_version, config_snapshot_id, window_start, window_end, input_refs_json, input_metric_versions_json, entity_scope_json, evaluation_status, matched_rules_json, risk_refs_json, evidence_refs_json, data_quality_json, score, severity, computed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(evaluation_id) DO UPDATE SET rule_set_version = excluded.rule_set_version, score_formula_version = excluded.score_formula_version, config_snapshot_id = excluded.config_snapshot_id, window_start = excluded.window_start, window_end = excluded.window_end, input_refs_json = excluded.input_refs_json, input_metric_versions_json = excluded.input_metric_versions_json, entity_scope_json = excluded.entity_scope_json, evaluation_status = excluded.evaluation_status, matched_rules_json = excluded.matched_rules_json, risk_refs_json = excluded.risk_refs_json, evidence_refs_json = excluded.evidence_refs_json, data_quality_json = excluded.data_quality_json, score = excluded.score, severity = excluded.severity, computed_at = excluded.computed_at',
+  ).run(
+    evaluation.evaluationId,
+    evaluation.ruleSetVersion,
+    evaluation.scoreFormulaVersion,
+    evaluation.configSnapshotId,
+    evaluation.window.start,
+    evaluation.window.end,
+    JSON.stringify(evaluation.inputRefs),
+    JSON.stringify(evaluation.inputMetricVersions),
+    JSON.stringify(evaluation.entityScope),
+    evaluation.evaluationStatus,
+    JSON.stringify(evaluation.matchedRules),
+    JSON.stringify(evaluation.riskRefs),
+    JSON.stringify(evaluation.evidenceRefs),
+    JSON.stringify(evaluation.dataQuality),
+    evaluation.score ?? null,
+    nullable(evaluation.severity),
+    evaluation.computedAt,
   )
 }
 
@@ -1250,6 +1420,20 @@ function readRiskCycle(db: DatabaseSync, riskCycleId: string): RiskCycle | null 
   return row === undefined ? null : mapRiskCycle(toRow(row))
 }
 
+/** Read a rule evaluation from a database handle. */
+function readEvaluation(db: DatabaseSync, evaluationId: string): Evaluation | null {
+  const row = db.prepare('SELECT * FROM evaluation WHERE evaluation_id = ?').get(evaluationId)
+  return row === undefined ? null : mapEvaluation(toRow(row))
+}
+
+/** List every risk cycle for the risk events of one subject in creation order. */
+function listRiskCyclesForSubject(db: DatabaseSync, subjectType: string, subjectId: string): RiskCycle[] {
+  const rows = db.prepare(
+    'SELECT c.* FROM risk_cycle c JOIN risk_event e ON e.risk_event_id = c.risk_event_id WHERE e.subject_type = ? AND e.subject_id = ? ORDER BY c.created_at, c.risk_cycle_id',
+  ).all(subjectType, subjectId)
+  return rows.map(row => mapRiskCycle(toRow(row)))
+}
+
 /** Read evidence rows from a database handle. */
 function readEvidence(db: DatabaseSync, riskEventId: string, riskCycleId?: string): Evidence[] {
   const rows = riskCycleId === undefined
@@ -1473,6 +1657,55 @@ function readEventLifecycles(db: DatabaseSync, eventId: string): EventLifecycle[
   return rows.map(row => mapEventLifecycle(toRow(row)))
 }
 
+/** List events whose event time falls in the half-open window. */
+function listEventsInWindow(db: DatabaseSync, window: Window): RiskMonitorEvent[] {
+  const rows = db.prepare('SELECT * FROM event WHERE event_time >= ? AND event_time < ? ORDER BY event_time, event_id').all(window.start, window.end)
+  return rows.map(row => mapEvent(toRow(row)))
+}
+
+/** Read a metric by identifier. */
+function readMetric(db: DatabaseSync, metricId: string): Metric | null {
+  const row = db.prepare('SELECT * FROM metric WHERE metric_id = ?').get(metricId)
+  return row === undefined ? null : mapMetric(toRow(row))
+}
+
+/** List metric calculation versions for one series in computation order. */
+function listMetricsBySeries(
+  db: DatabaseSync,
+  metricKey: string,
+  subjectType: string,
+  subjectId: string,
+  window: Window,
+  dimensions: Readonly<Record<string, string>>,
+): Metric[] {
+  const rows = db.prepare(
+    'SELECT * FROM metric WHERE metric_key = ? AND subject_type = ? AND subject_id = ? AND window_start = ? AND window_end = ? ORDER BY computed_at, metric_id',
+  ).all(metricKey, subjectType, subjectId, window.start, window.end)
+  const expected = canonicalizeJson(dimensions)
+  return rows.map(row => mapMetric(toRow(row))).filter(metric => canonicalizeJson(metric.dimensions) === expected)
+}
+
+/** List metric versions whose windows lie fully inside a half-open range, ordered by window then computation order. */
+function listMetricsInWindowRange(
+  db: DatabaseSync,
+  metricKey: string,
+  subjectType: string,
+  subjectId: string,
+  range: Window,
+  dimensions: Readonly<Record<string, string>>,
+): Metric[] {
+  const rows = db.prepare(
+    'SELECT * FROM metric WHERE metric_key = ? AND subject_type = ? AND subject_id = ? AND window_start >= ? AND window_end <= ? ORDER BY window_start, computed_at, metric_id',
+  ).all(metricKey, subjectType, subjectId, range.start, range.end)
+  const expected = canonicalizeJson(dimensions)
+  return rows.map(row => mapMetric(toRow(row))).filter(metric => canonicalizeJson(metric.dimensions) === expected)
+}
+
+/** Delete a metric calculation version row. */
+function deleteMetricRow(db: DatabaseSync, metricId: string): void {
+  db.prepare('DELETE FROM metric WHERE metric_id = ?').run(metricId)
+}
+
 /** Build a recovery or lease audit record. */
 function makeSystemAudit(
   action: string,
@@ -1532,6 +1765,14 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
 
   getRiskCycleVersion(riskCycleId: string): number | null {
     return readRiskCycleVersion(this.db, riskCycleId)
+  }
+
+  getEvaluation(evaluationId: string): Evaluation | null {
+    return readEvaluation(this.db, evaluationId)
+  }
+
+  putEvaluation(evaluation: Evaluation): void {
+    upsertEvaluationRow(this.db, evaluation)
   }
 
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void {
@@ -1739,6 +1980,46 @@ class SqliteWriteTransaction implements PersistenceWriteTransaction {
     upsertEventLifecycleRow(this.db, lifecycle)
   }
 
+  getMetric(metricId: string): Metric | null {
+    return readMetric(this.db, metricId)
+  }
+
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsBySeries(this.db, metricKey, subjectType, subjectId, window, dimensions)
+  }
+
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsInWindowRange(this.db, metricKey, subjectType, subjectId, range, dimensions)
+  }
+
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[] {
+    return listRiskCyclesForSubject(this.db, subjectType, subjectId)
+  }
+
+  putMetric(metric: Metric): void {
+    upsertMetricRow(this.db, metric)
+  }
+
+  deleteMetric(metricId: string): void {
+    deleteMetricRow(this.db, metricId)
+  }
+
+  listEventsInWindow(window: Window): RiskMonitorEvent[] {
+    return listEventsInWindow(this.db, window)
+  }
+
   listAuditRecords(action?: string): AuditRecord[] {
     return readAuditRecords(this.db, action)
   }
@@ -1758,6 +2039,10 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   getRiskCycle(riskCycleId: string): RiskCycle | null {
     return readRiskCycle(this.db, riskCycleId)
+  }
+
+  getEvaluation(evaluationId: string): Evaluation | null {
+    return readEvaluation(this.db, evaluationId)
   }
 
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[] {
@@ -1874,6 +2159,38 @@ class SqliteSnapshotReader implements PersistenceSnapshotReader {
 
   listEventLifecycles(eventId: string): EventLifecycle[] {
     return readEventLifecycles(this.db, eventId)
+  }
+
+  getMetric(metricId: string): Metric | null {
+    return readMetric(this.db, metricId)
+  }
+
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsBySeries(this.db, metricKey, subjectType, subjectId, window, dimensions)
+  }
+
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsInWindowRange(this.db, metricKey, subjectType, subjectId, range, dimensions)
+  }
+
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[] {
+    return listRiskCyclesForSubject(this.db, subjectType, subjectId)
+  }
+
+  listEventsInWindow(window: Window): RiskMonitorEvent[] {
+    return listEventsInWindow(this.db, window)
   }
 }
 
@@ -2112,6 +2429,10 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
     return syncPromise(() => readRiskCycleVersion(this.requireReader(), riskCycleId))
   }
 
+  getEvaluation(evaluationId: string): Promise<Evaluation | null> {
+    return Promise.resolve(readEvaluation(this.requireReader(), evaluationId))
+  }
+
   listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
     return syncPromise(() => readEvidence(this.requireReader(), riskEventId, riskCycleId))
   }
@@ -2208,6 +2529,56 @@ export class SqlitePersistenceAdapter implements PersistencePort, ConfigStorePor
       const db = this.requireDb()
       this.withSyncTransaction(db, () => upsertEventRow(db, event))
     })
+  }
+
+  getMetric(metricId: string): Promise<Metric | null> {
+    return Promise.resolve(readMetric(this.requireReader(), metricId))
+  }
+
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]> {
+    return Promise.resolve(listMetricsBySeries(this.requireReader(), metricKey, subjectType, subjectId, window, dimensions))
+  }
+
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]> {
+    return Promise.resolve(listMetricsInWindowRange(this.requireReader(), metricKey, subjectType, subjectId, range, dimensions))
+  }
+
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): Promise<RiskCycle[]> {
+    return Promise.resolve(listRiskCyclesForSubject(this.requireReader(), subjectType, subjectId))
+  }
+
+  async putMetric(metric: Metric): Promise<void> {
+    await this.enqueueWrite(() => {
+      const db = this.requireDb()
+      this.withSyncTransaction(db, () => {
+        upsertMetricRow(db, metric)
+      })
+    })
+  }
+
+  async deleteMetric(metricId: string): Promise<void> {
+    await this.enqueueWrite(() => {
+      const db = this.requireDb()
+      this.withSyncTransaction(db, () => {
+        deleteMetricRow(db, metricId)
+      })
+    })
+  }
+
+  listEventsInWindow(window: Window): Promise<RiskMonitorEvent[]> {
+    return Promise.resolve(listEventsInWindow(this.requireReader(), window))
   }
 
   async listEventLifecycles(eventId: string): Promise<EventLifecycle[]> {

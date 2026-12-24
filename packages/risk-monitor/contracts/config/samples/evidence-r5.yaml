@@ -1,0 +1,23 @@
+# R5 evidence sample: existing retention and PII redaction blocks used by EvidenceService.
+# Evidence introduces no new business configuration; `retention.evidenceDays` bounds
+# evidence retention and `pii.classes` drives summary redaction. TBD-003 owns production values.
+retention:
+  factsDays: 180
+  evidenceDays: 365
+  proposalDays: 180
+  reportDays: 365
+  auditDays: 730
+pii:
+  classes:
+    - piiClass: CUSTOMER_ID
+      fields:
+        - customerId
+        - accountId
+      redaction: TOKENIZE
+      retentionDays: 180
+    - piiClass: CONTACT
+      fields:
+        - email
+        - phone
+      redaction: MASK
+      retentionDays: 180

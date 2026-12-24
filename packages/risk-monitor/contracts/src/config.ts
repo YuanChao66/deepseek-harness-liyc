@@ -2,6 +2,8 @@ import { z } from 'zod'
 import {
   ADMIN_AUTH_MODES,
   ADMIN_OPERATION_TYPES,
+  BASELINE_EXCLUSION_POLICIES,
+  BASELINE_FREEZE_POLICIES,
   COLLECTION_MODES,
   COMPONENTS,
   DELIVERY_CHANNELS,
@@ -11,6 +13,7 @@ import {
   PROPOSAL_CATEGORIES,
   PROPOSAL_TYPES_BY_CATEGORY,
   QUERY_SORTS,
+  RISK_TYPES,
   SEVERITIES,
   SOURCE_TYPES,
   type Component,
@@ -26,7 +29,14 @@ import {
   stringListSchema,
   windowSchema,
 } from '@deepseek-ai/dsh-risk-monitor-domain'
-import { durationSchema, validateRuleSet, type RuleMetricDefinitionView } from '@deepseek-ai/dsh-risk-monitor-domain'
+import {
+  durationSchema,
+  MAX_MULTI_HIT_BONUS,
+  MIN_MULTI_HIT_BONUS,
+  validateMetricDefinitions,
+  validateRuleSet,
+  type RuleMetricDefinitionView,
+} from '@deepseek-ai/dsh-risk-monitor-domain'
 import { metricDefinitionConfigSchema, ruleConfigSchema } from '@deepseek-ai/dsh-risk-monitor-domain'
 import {
   cidrOverlapsBlockedAddress,
@@ -216,6 +226,8 @@ export const metricBaselineConfigSchema = z.strictObject({
   type: z.enum(['HISTORICAL_MEAN', 'MOVING_AVERAGE']),
   window: durationSchema,
   minSamples: z.number().int().positive(),
+  freezePolicy: z.enum(BASELINE_FREEZE_POLICIES),
+  exclusionPolicy: z.enum(BASELINE_EXCLUSION_POLICIES),
 })
 /** Baseline definition attached to a configured metric. */
 export type MetricBaselineConfig = z.infer<typeof metricBaselineConfigSchema>
@@ -246,10 +258,19 @@ export const ruleProfileConfigSchema = z.strictObject({
 /** Rule profile entry. */
 export type RuleProfileConfig = z.infer<typeof ruleProfileConfigSchema>
 
-/** Scoring config (§5.3): formula version, multi-hit bonus, severity bands. */
+/** Scoring config (§5.3): formula version, per-risk-type multi-hit bonus, severity bands. */
 export const scoringConfigSchema = z.strictObject({
   scoreFormulaVersion: schemaVersionSchema,
-  multiHitBonus: z.number().int().min(0).max(20).default(10),
+  multiHitBonus: z
+    .strictObject({
+      byRiskType: z
+        .partialRecord(
+          z.enum(RISK_TYPES),
+          z.number().int().min(MIN_MULTI_HIT_BONUS).max(MAX_MULTI_HIT_BONUS),
+        )
+        .default({}),
+    })
+    .default({ byRiskType: {} }),
   severityBands: z
     .array(
       z.strictObject({
@@ -296,6 +317,14 @@ export const proposalExpiryConfigSchema = z.strictObject({
 })
 /** Proposal expiry policy. */
 export type ProposalExpiryConfig = z.infer<typeof proposalExpiryConfigSchema>
+
+/** One registered business-operation identifier referenced by rule ASTs. */
+export const operationCatalogEntrySchema = z.strictObject({
+  operationId: idSchema,
+  name: z.string().min(1),
+})
+/** Registered business-operation entry. */
+export type OperationCatalogEntry = z.infer<typeof operationCatalogEntrySchema>
 
 /** Notification config (§7.2, §9). Webhook endpoint, types, dedupe, retry. */
 export const notificationConfigSchema = z.strictObject({
@@ -645,6 +674,8 @@ export const businessConfigSchema = z.strictObject({
   targets: z.array(targetConfigSchema).min(1),
   metricProfiles: z.array(metricProfileConfigSchema).min(1),
   ruleProfiles: z.array(ruleProfileConfigSchema).min(1),
+  /** Operations that rule AST `operationCombination`/`operationFlow` nodes may reference. */
+  operationCatalog: z.array(operationCatalogEntrySchema).optional(),
   scoring: scoringConfigSchema,
   risk: riskConfigSchema.prefault({}),
   attackAssociation: attackAssociationConfigSchema.optional(),
@@ -674,6 +705,20 @@ export type BusinessConfig = z.infer<typeof businessConfigSchema>
  */
 export function validateScoringConfig(scoring: ScoringConfig): ConfigValidationIssue[] {
   const issues: ConfigValidationIssue[] = []
+  for (const [riskType, bonus] of Object.entries(scoring.multiHitBonus.byRiskType)) {
+    if (bonus === undefined) continue
+    if (!(RISK_TYPES as readonly string[]).includes(riskType)) {
+      issues.push({ code: 'INVALID_RISK_TYPE', path: `scoring.multiHitBonus.byRiskType.${riskType}`, message: `Unknown risk type ${riskType}` })
+      continue
+    }
+    if (!Number.isInteger(bonus) || bonus < MIN_MULTI_HIT_BONUS || bonus > MAX_MULTI_HIT_BONUS) {
+      issues.push({
+        code: 'SCORING_MULTI_HIT_BONUS',
+        path: `scoring.multiHitBonus.byRiskType.${riskType}`,
+        message: `multiHitBonus must be an integer between ${MIN_MULTI_HIT_BONUS} and ${MAX_MULTI_HIT_BONUS}`,
+      })
+    }
+  }
   const bands = scoring.severityBands
   if (bands.length === 0) {
     issues.push({ code: 'SCORING_BANDS_EMPTY', path: 'scoring.severityBands', message: 'At least one severity band is required' })
@@ -1360,18 +1405,33 @@ export function validateBusinessConfig(config: BusinessConfig): ConfigValidation
         unit: metric.unit,
         aggregation: metric.aggregation,
         inputRefs: metric.inputRefs,
+        formulaRef: metric.formulaRef ?? null,
       })
     }
   }
+  for (const issue of validateMetricDefinitions(metricDefinitions)) {
+    issues.push({ code: issue.code, path: `metricProfiles.${issue.path}`, message: issue.message })
+  }
   const ruleProfileIds = new Set<string>()
+  const operationIds = new Set<string>()
+  for (const entry of config.operationCatalog ?? []) {
+    if (operationIds.has(entry.operationId)) {
+      issues.push({ code: 'DUPLICATE_OPERATION_ID', path: `operationCatalog.${entry.operationId}`, message: `Duplicate operation ${entry.operationId}` })
+    }
+    operationIds.add(entry.operationId)
+  }
   for (const profile of config.ruleProfiles) {
     if (ruleProfileIds.has(profile.ruleProfileId)) {
       issues.push({ code: 'DUPLICATE_RULE_PROFILE', path: `ruleProfiles.${profile.ruleProfileId}`, message: `Duplicate rule profile ${profile.ruleProfileId}` })
     }
     ruleProfileIds.add(profile.ruleProfileId)
     const ruleIssues = validateRuleSet(
-      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when })),
-      { metricDefinitions },
+      profile.rules.map(rule => ({ ruleId: rule.ruleId, when: rule.when, score: rule.score, priority: rule.priority })),
+      {
+        metricDefinitions,
+        registeredOperations: (config.operationCatalog ?? []).map(entry => entry.operationId),
+        skipMetricDefinitionValidation: true,
+      },
     )
     for (const issue of ruleIssues) {
       issues.push({ code: issue.code, path: `ruleProfiles.${profile.ruleProfileId}.${issue.path}`, message: issue.message })

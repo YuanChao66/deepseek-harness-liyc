@@ -9,8 +9,8 @@
   en: 64db92cd726de53e
   zh: 36bdc798261dca38
 /deepseek-ai-dsh-risk-monitor-application/summary:
-  en: c8ea0dc45b0b3286
-  zh: 985efa19f910712c
+  en: 9d466e02bf7c00b7
+  zh: f74ebf8ff1955c5b
 /deepseek-ai-dsh-risk-monitor-application/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -56,6 +56,18 @@
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/event-standardization-and-lifecycle:
   en: 05271d3d9fd074da
   zh: d6f241beb410fbcf
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/metric-calculation-and-calculate-metrics:
+  en: 7836b47b352682ef
+  zh: d9542a1cf6a1615d
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/rule-evaluation-and-scoring:
+  en: 5757efc87e816668
+  zh: fcdeb1f304e3f9ff
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/rule-evaluation-service:
+  en: be97e7b8af4b0873
+  zh: ea90204c6cb13bdb
+/deepseek-ai-dsh-risk-monitor-application/use-this-package/evidence-aggregation-and-append-only-versions:
+  en: cd6af4641a3a11b2
+  zh: d8ab6612470fb671
 /deepseek-ai-dsh-risk-monitor-application/use-this-package/ssh-component-metric-collection:
   en: 8fa4d9930416a373
   zh: 9c6ab36d915e22cc
@@ -75,8 +87,8 @@
   en: f313a04eff0b4d13
   zh: deb37b005c9e867d
 /deepseek-ai-dsh-risk-monitor-application/understand-the-implementation:
-  en: 148c0d6c64b4cc05
-  zh: d2efc5054728cae8
+  en: e967072d2795b03b
+  zh: 38357e7d216a720d
 /deepseek-ai-dsh-risk-monitor-application/further-exploration:
   en: ac03a8eeb5785580
   zh: 6af650315e4d6633
@@ -84,5 +96,5 @@
   en: 2b57fc38af5fd4a3
   zh: 665cbc4b5f9c4e82
 /deepseek-ai-dsh-risk-monitor-application/known-limitations-and-deferred-work:
-  en: 77f3df496bf803a0
-  zh: f0e54bde8fa16c40
+  en: c1140b522d81a175
+  zh: 6ebda2e1403289a4

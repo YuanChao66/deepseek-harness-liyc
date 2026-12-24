@@ -1,4 +1,4 @@
-import type { DataQualityStatus, EvaluationStatus, ProposalType, Severity } from './enums.ts'
+import type { DataQualityStatus, EvaluationStatus, ProposalType, RiskType, Severity } from './enums.ts'
 
 /** Three-valued rule result (03 §5.2). */
 export type TriValue = 'TRUE' | 'FALSE' | 'UNKNOWN'
@@ -11,6 +11,34 @@ export const DEFAULT_SEVERITY_BANDS: readonly { minScore: number; severity: Seve
   { minScore: 60, severity: 'HIGH' },
   { minScore: 80, severity: 'CRITICAL' },
 ]
+
+/** Lowest valid multi-hit bonus (03 §5.3). */
+export const MIN_MULTI_HIT_BONUS = 0
+
+/** Highest valid multi-hit bonus (03 §5.3). */
+export const MAX_MULTI_HIT_BONUS = 20
+
+/** Default multi-hit bonus when a risk type has no configured override (03 §5.3). */
+export const DEFAULT_MULTI_HIT_BONUS = 10
+
+/**
+ * Resolve the multi-hit bonus for one risk type. Unconfigured risk types use
+ * the default; configured values must be integers in 0-20.
+ * @param byRiskType - configured bonuses keyed by risk type.
+ * @param riskType - risk type being scored.
+ * @returns bonus per extra hit rule.
+ */
+export function resolveMultiHitBonus(
+  byRiskType: Readonly<Partial<Record<RiskType, number>>>,
+  riskType: RiskType,
+): number {
+  const configured = byRiskType[riskType]
+  const bonus = configured ?? DEFAULT_MULTI_HIT_BONUS
+  if (!Number.isInteger(bonus) || bonus < MIN_MULTI_HIT_BONUS || bonus > MAX_MULTI_HIT_BONUS) {
+    throw /* plain-error: contract guard on caller-supplied scoring config; callers validate config first. */ new RangeError(`multiHitBonus for ${riskType} must be an integer between ${MIN_MULTI_HIT_BONUS} and ${MAX_MULTI_HIT_BONUS}`)
+  }
+  return bonus
+}
 
 /**
  * Combine per-rule three-valued outcomes into the evaluation status
@@ -35,7 +63,7 @@ export function evaluateRuleOutcomes(outcomes: readonly TriValue[]): EvaluationS
  */
 export function computeScore(hitRuleScores: readonly number[], multiHitBonus: number): number | null {
   if (hitRuleScores.length === 0) return null
-  if (!Number.isInteger(multiHitBonus) || multiHitBonus < 0 || multiHitBonus > 20) {
+  if (!Number.isInteger(multiHitBonus) || multiHitBonus < MIN_MULTI_HIT_BONUS || multiHitBonus > MAX_MULTI_HIT_BONUS) {
     throw /* plain-error: contract guard on caller-supplied scoring config; callers validate config first. */ new RangeError('multiHitBonus must be an integer between 0 and 20')
   }
   let max = 0
@@ -93,6 +121,33 @@ export function selectProposalRule<T extends ProposalCandidateRule>(hitRules: re
     }
   }
   return selected
+}
+
+/**
+ * Select one Proposal rule per distinct non-null proposalType among hit rules
+ * (03 §5.3): each group applies `selectProposalRule` (highest priority, ties
+ * broken by ascending ruleId). Rules with a null proposalType produce nothing.
+ * @param hitRules - hit rules with priorities and proposal types.
+ * @returns one rule per proposalType, ordered by proposalType then ruleId ascending.
+ */
+export function selectProposalRules<T extends ProposalCandidateRule>(hitRules: readonly T[]): T[] {
+  const byProposalType = new Map<ProposalType, T[]>()
+  for (const rule of hitRules) {
+    if (rule.proposalType === null) continue
+    const group = byProposalType.get(rule.proposalType)
+    if (group === undefined) byProposalType.set(rule.proposalType, [rule])
+    else group.push(rule)
+  }
+  const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0)
+  const selected: T[] = []
+  for (const proposalType of [...byProposalType.keys()].sort(compareText)) {
+    const winner = selectProposalRule(byProposalType.get(proposalType) ?? [])
+    if (winner !== null) selected.push(winner)
+  }
+  return selected.sort((left, right) => {
+    const byType = compareText(left.proposalType ?? '', right.proposalType ?? '')
+    return byType !== 0 ? byType : compareText(left.ruleId, right.ruleId)
+  })
 }
 
 /** Input for updating the consecutive no-hit recovery streak. */

@@ -9,8 +9,8 @@
   en: ba5f8e5f7b1a6940
   zh: 83a188f43af32a26
 /deepseek-ai-dsh-risk-monitor-domain/summary:
-  en: 734ee1aa6087bafa
-  zh: b0117015eea178c6
+  en: 3008edcf7031d278
+  zh: 6e8e0cfdd24812da
 /deepseek-ai-dsh-risk-monitor-domain/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -30,11 +30,14 @@
   en: 7115eb8e9b4abd48
   zh: 4cb7417e81e875d3
 /deepseek-ai-dsh-risk-monitor-domain/use-this-package/scoring-and-recovery:
-  en: b8d0f0fc604be27d
-  zh: cd16bccd1b9b5d9d
+  en: 811844c15acbe8e4
+  zh: 6141eb72fcd8d98b
+/deepseek-ai-dsh-risk-monitor-domain/use-this-package/metric-definitions-and-formulas:
+  en: af6f37bd7ddc3eca
+  zh: 773889f931fb47b8
 /deepseek-ai-dsh-risk-monitor-domain/understand-the-implementation:
-  en: 8e9014d5b70141b9
-  zh: b2ece498adfd6b7b
+  en: 2829f7a16d2a5410
+  zh: c884d362c3caae63
 /deepseek-ai-dsh-risk-monitor-domain/further-exploration:
   en: 54f9e65241fe79a5
   zh: 19616f5c6b9a49f8
@@ -42,5 +45,5 @@
   en: a7b376809653c453
   zh: b1493e3d8ccd825b
 /deepseek-ai-dsh-risk-monitor-domain/known-limitations-and-deferred-work:
-  en: f588852e25bda6a5
-  zh: 4fd3c23a261ecfa0
+  en: 5cc29ca32c196ee4
+  zh: 643ba74f27040be0

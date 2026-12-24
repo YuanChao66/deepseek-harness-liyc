@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_MULTI_HIT_BONUS,
   DEFAULT_SEVERITY_BANDS,
   computeScore,
   evaluateRuleOutcomes,
+  resolveMultiHitBonus,
   scoreToSeverity,
   selectProposalRule,
   updateRecoveryStreak,
@@ -36,6 +38,16 @@ describe('scoring', () => {
     expect(() => computeScore([40, 50], 21)).toThrow(RangeError)
     expect(() => computeScore([40, 50], -1)).toThrow(RangeError)
     expect(() => computeScore([40, 50], 1.5)).toThrow(RangeError)
+  })
+
+  it('resolves per-risk-type bonuses with a default of 10 and 0-20 bounds', () => {
+    expect(DEFAULT_MULTI_HIT_BONUS).toBe(10)
+    expect(resolveMultiHitBonus({}, 'BR-001')).toBe(10)
+    expect(resolveMultiHitBonus({ 'BR-001': 0, 'BR-002': 20 }, 'BR-001')).toBe(0)
+    expect(resolveMultiHitBonus({ 'BR-001': 0, 'BR-002': 20 }, 'BR-002')).toBe(20)
+    expect(() => resolveMultiHitBonus({ 'BR-001': 21 }, 'BR-001')).toThrow(RangeError)
+    expect(() => resolveMultiHitBonus({ 'BR-001': -1 }, 'BR-001')).toThrow(RangeError)
+    expect(() => resolveMultiHitBonus({ 'BR-001': 1.5 }, 'BR-001')).toThrow(RangeError)
   })
 
   it('maps scores to the default severity bands', () => {

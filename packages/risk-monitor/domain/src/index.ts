@@ -3,8 +3,10 @@
  * evaluation, scoring, severity mapping, and recovery streaks.
  */
 export * from './common.ts'
+export * from './decimal.ts'
 export * from './enums.ts'
 export * from './errors.ts'
+export * from './metrics.ts'
 export * from './rules.ts'
 export * from './objects.ts'
 export * from './state-machines.ts'

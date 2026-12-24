@@ -5,6 +5,7 @@ import {
   businessConfigSchema,
   componentMappingManifestSchema,
   dshRuntimeConfigSchema,
+  scoringConfigSchema,
   sourceMappingManifestSchema,
   validateBusinessConfig,
   validateComponentMappingManifest,
@@ -280,7 +281,7 @@ const businessConfig: BusinessConfig = {
   ],
   scoring: {
     scoreFormulaVersion: '1',
-    multiHitBonus: 10,
+    multiHitBonus: { byRiskType: {} },
     severityBands: [
       { minScore: 0, severity: 'INFO' },
       { minScore: 20, severity: 'LOW' },
@@ -559,7 +560,7 @@ describe('business config', () => {
     expect(
       validateScoringConfig({
         scoreFormulaVersion: '1',
-        multiHitBonus: 10,
+        multiHitBonus: { byRiskType: {} },
         severityBands: [
           { minScore: 20, severity: 'LOW' },
           { minScore: 20, severity: 'MEDIUM' },
@@ -588,6 +589,40 @@ describe('business config', () => {
         proposalExpiry: { submittedTtl: 'forever' },
       }),
     ).toThrow()
+  })
+
+  it('parses per-risk-type multi-hit bonuses with a default and 0-20 bounds', () => {
+    const bands = [
+      { minScore: 0, severity: 'INFO' },
+      { minScore: 20, severity: 'LOW' },
+      { minScore: 40, severity: 'MEDIUM' },
+      { minScore: 60, severity: 'HIGH' },
+      { minScore: 80, severity: 'CRITICAL' },
+    ]
+    expect(scoringConfigSchema.parse({ scoreFormulaVersion: '1', severityBands: bands }).multiHitBonus)
+      .toEqual({ byRiskType: {} })
+    expect(scoringConfigSchema.parse({
+      scoreFormulaVersion: '1',
+      multiHitBonus: { byRiskType: { 'BR-001': 0, APP_LOG_ERROR: 20 } },
+      severityBands: bands,
+    }).multiHitBonus.byRiskType).toEqual({ 'BR-001': 0, APP_LOG_ERROR: 20 })
+    for (const byRiskType of [
+      { 'BR-001': -1 },
+      { 'BR-001': 21 },
+      { 'BR-001': 1.5 },
+      { 'BR-999': 10 },
+    ]) {
+      expect(scoringConfigSchema.safeParse({
+        scoreFormulaVersion: '1',
+        multiHitBonus: { byRiskType },
+        severityBands: bands,
+      }).success).toBe(false)
+    }
+    expect(validateScoringConfig({
+      scoreFormulaVersion: '1',
+      multiHitBonus: { byRiskType: { 'BR-001': 21 } },
+      severityBands: bands,
+    }).map(issue => issue.code)).toContain('SCORING_MULTI_HIT_BONUS')
   })
 
   it('rejects unknown references and invalid rules in a business config', () => {
@@ -687,7 +722,7 @@ describe('business config', () => {
     }).success).toBe(false)
   })
 
-  it('defers operation registry checks to runtime rule loading', () => {
+  it('rejects unregistered operation references at config load', () => {
     const withOperationRule: BusinessConfig = {
       ...businessConfig,
       ruleProfiles: [
@@ -708,7 +743,15 @@ describe('business config', () => {
         },
       ],
     }
-    expect(validateBusinessConfig(withOperationRule)).toEqual([])
+    expect(validateBusinessConfig(withOperationRule).map(issue => issue.code)).toContain('UNKNOWN_OPERATION')
+    const registered: BusinessConfig = {
+      ...withOperationRule,
+      operationCatalog: [
+        { operationId: 'op-withdraw', name: 'Withdraw' },
+        { operationId: 'op-transfer', name: 'Transfer' },
+      ],
+    }
+    expect(validateBusinessConfig(registered)).toEqual([])
     const metricDefinitions = withOperationRule.metricProfiles.flatMap(profile => profile.metrics)
     const rules = withOperationRule.ruleProfiles.flatMap(profile => profile.rules)
     expect(

@@ -190,7 +190,13 @@ export function makeTestBusinessConfig(): BusinessConfig {
         inputRefs: [],
         validRange: { min: 0 },
         status: 'ACTIVE',
-        baseline: { type: 'HISTORICAL_MEAN', window: '7d', minSamples: 10 },
+        baseline: {
+          type: 'HISTORICAL_MEAN',
+          window: '7d',
+          minSamples: 10,
+          freezePolicy: 'FREEZE_ON_ACTIVE_RISK',
+          exclusionPolicy: 'EXCLUDE_FLAGGED_ABNORMAL',
+        },
       }],
     }],
     ruleProfiles: [{
@@ -212,7 +218,7 @@ export function makeTestBusinessConfig(): BusinessConfig {
     }],
     scoring: {
       scoreFormulaVersion: '1',
-      multiHitBonus: 10,
+      multiHitBonus: { byRiskType: {} },
       severityBands: [
         { minScore: 0, severity: 'INFO' },
         { minScore: 20, severity: 'LOW' },

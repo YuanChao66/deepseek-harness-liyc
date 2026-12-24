@@ -42,6 +42,8 @@ kind: "package-reference"
 
 `PersistenceSnapshotReader` 与写事务按稳定创建顺序暴露 RiskEvent、RiskCycle、AttackEvent 与 Evidence 的全量读取器，写事务还暴露 `getOutbox` 以支持确定性报告触发复用。schema v4 的 `outbox` 表在逻辑载荷引用与哈希之外保存 `configSnapshotId` 与 `sourceVersions`，因此 `report-requested` 行可从 SQLite 读回这些字段。
 
+指标持久化走同一条事务路径。`putMetric` 拒绝用不同内容覆盖已有的计算版本（`RISK_MONITOR_METRIC_IMMUTABLE`），并拒绝同一序列与计算版本写入第二个指标（`RISK_MONITOR_METRIC_CONFLICT`）；对已有序列重算要求审计记录的 `objectRefs` 引用该指标与计算版本，否则以 `RISK_MONITOR_METRIC_AUDIT_REQUIRED` 失败。`getMetric`、`listMetricsBySeries` 与 `listEventsInWindow` 服务指标计算读取，序列查询按维度过滤并以 `computed_at` 排序，`deleteMetric` 删除被裁剪的计算版本。对冻结的 schema v1 `metric` 表读回时，`piiLevel` 推导为 `NONE`、`auditRef` 取自 `calculationId`、`createdAt`/`updatedAt` 取自 `computedAt`。
+
 ### SSH 采集源
 
 `Ssh2SourceClientFactory` 用 `ssh2` 实现应用 `SshSourceClientFactory` 端口。它在连接时解析 `username:password`、与端点用户名配对的裸密码，或带密码/私钥及可选口令的 JSON 对象形式的凭证。`hostVerifier` 回调将服务器主机密钥与配置的固定 SHA-256 指纹比较且永不跳过校验；不匹配以 `HOST_KEY_MISMATCH` 失败，错误中不包含凭证或主机地址。共享信号量执行 `maxConcurrentConnections`，等待空闲槽位并在 `close` 时释放。可重试的连接与命令失败（含超时）按 `maxAttempts` 与 `retryBackoffMs` 重试。命令由校验后的模板渲染为单引号 argv 令牌，通过 `exec` 执行，并受 `timeoutMs` 与 `maxBytes` 限制；超过 `maxBytes` 的输出被截断并报告 `truncated: true`，服务据此视为 `PARTIAL`，超时与非零退出映射为结构化 `TIMEOUT` 或 `EXEC_FAILED` 错误。

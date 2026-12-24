@@ -98,6 +98,24 @@ function makeSecondCommit(): RiskAggregateCommit {
   }
 }
 
+function makeOtherCommit(): RiskAggregateCommit {
+  return {
+    riskEvent: makeRiskEvent({
+      riskEventId: 'risk-event-2',
+      subjectId: 'account-2',
+      activeRiskCycleId: 'risk-cycle-2',
+      riskCycleIds: ['risk-cycle-2'],
+    }),
+    riskCycle: makeRiskCycle({ riskCycleId: 'risk-cycle-2', riskEventId: 'risk-event-2' }),
+    transitions: [makeTransition({ transitionId: 'transition-2', riskCycleId: 'risk-cycle-2' })],
+    evidence: [makeEvidence({ evidenceId: 'evidence-2', riskEventId: 'risk-event-2', riskCycleId: 'risk-cycle-2' })],
+    attackEvents: [],
+    attackEventLinks: [],
+    outbox: [makeOutbox({ outboxId: 'outbox-2', aggregateId: 'risk-event-2' })],
+    journal: { actor: 'system', at: T0 },
+  }
+}
+
 afterEach(async () => {
   for (const adapter of adapters.splice(0)) {
     await adapter.close()
@@ -470,6 +488,64 @@ describe('PersistenceTransactionCoordinator and Journal replay', () => {
     expect(await adapter.getOutbox('outbox-1')).toBeNull()
     expect(await adapter.listAuditRecords(RISK_AGGREGATE_JOURNAL_ACTION)).toEqual([])
     expect(await coordinator.replayJournal()).toEqual([])
+  })
+
+  it('commits multiple risk aggregates in one transaction and replays them idempotently', async () => {
+    const adapter = createAdapter(await tempDbPath())
+    await adapter.openAndMigrate()
+    const coordinator = new PersistenceTransactionCoordinator(adapter)
+    const first = makeCommit()
+    const second = makeOtherCommit()
+    const results = await coordinator.commitRiskAggregates([first, second])
+    expect(results.map(result => result.replayed)).toEqual([false, false])
+    expect(results.map(result => result.journal)).toMatchObject([
+      { aggregateId: 'risk-event-1', beforeVersion: 0, afterVersion: 1 },
+      { aggregateId: 'risk-event-2', beforeVersion: 0, afterVersion: 1 },
+    ])
+    expect(await adapter.getRiskEvent('risk-event-1')).not.toBeNull()
+    expect(await adapter.getRiskEvent('risk-event-2')).not.toBeNull()
+    expect(await adapter.listAuditRecords(RISK_AGGREGATE_JOURNAL_ACTION)).toHaveLength(2)
+    const replayed = await coordinator.commitRiskAggregates([first, second])
+    expect(replayed.map(result => result.replayed)).toEqual([true, true])
+    expect(await adapter.listEvidence('risk-event-1')).toHaveLength(1)
+    expect(await adapter.listEvidence('risk-event-2')).toHaveLength(1)
+    expect(await coordinator.replayJournal()).toHaveLength(2)
+  })
+
+  it('rolls back every aggregate in a batch when a later aggregate fails', async () => {
+    const adapter = createAdapter(await tempDbPath())
+    await adapter.openAndMigrate()
+    const coordinator = new PersistenceTransactionCoordinator(adapter)
+    const broken: RiskAggregateCommit = {
+      ...makeOtherCommit(),
+      evidence: [
+        makeEvidence({ evidenceId: 'evidence-2', riskEventId: 'risk-event-2', riskCycleId: 'risk-cycle-2' }),
+        makeEvidence({ evidenceId: 'evidence-2', riskEventId: 'risk-event-2', riskCycleId: 'risk-cycle-2' }),
+      ],
+    }
+    await expect(coordinator.commitRiskAggregates([makeCommit(), broken]))
+      .rejects.toMatchObject({ code: 'RISK_MONITOR_STORAGE_ERROR' })
+    expect(await adapter.getRiskEvent('risk-event-1')).toBeNull()
+    expect(await adapter.getRiskEvent('risk-event-2')).toBeNull()
+    expect(await adapter.getRiskCycle('risk-cycle-1')).toBeNull()
+    expect(await adapter.listEvidence('risk-event-1')).toEqual([])
+    expect(await adapter.listEvidence('risk-event-2')).toEqual([])
+    expect(await adapter.listAuditRecords(RISK_AGGREGATE_JOURNAL_ACTION)).toEqual([])
+    expect(await coordinator.replayJournal()).toEqual([])
+  })
+
+  it('validates every aggregate before writing any row in a batch', async () => {
+    const adapter = createAdapter(await tempDbPath())
+    await adapter.openAndMigrate()
+    const coordinator = new PersistenceTransactionCoordinator(adapter)
+    const invalid: RiskAggregateCommit = {
+      ...makeOtherCommit(),
+      riskCycle: makeRiskCycle({ riskCycleId: 'risk-cycle-2', riskEventId: 'other-risk-event' }),
+    }
+    await expect(coordinator.commitRiskAggregates([makeCommit(), invalid]))
+      .rejects.toMatchObject({ code: 'RISK_MONITOR_AGGREGATE_INVALID' })
+    expect(await adapter.getRiskEvent('risk-event-1')).toBeNull()
+    expect(await adapter.listAuditRecords(RISK_AGGREGATE_JOURNAL_ACTION)).toEqual([])
   })
 })
 

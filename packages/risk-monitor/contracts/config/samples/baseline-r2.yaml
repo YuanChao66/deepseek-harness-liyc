@@ -1,0 +1,42 @@
+# R2 baseline sample: a historical-mean baseline with explicit freeze and exclusion policies.
+# Merge the `metricProfiles` list into a business configuration; TBD-003 owns production windows and sample sizes.
+metricProfiles:
+  - metricProfileId: mp-r2-sample
+    metrics:
+      - metricKey: transaction.count
+        version: "1"
+        type: COUNTER
+        unit: count
+        precision: 0
+        aggregation: COUNT
+        formulaRef: null
+        inputRefs:
+          - event:TRANSACTION
+        validRange:
+          min: 0
+        status: ACTIVE
+        baseline:
+          type: HISTORICAL_MEAN
+          window: 7d
+          minSamples: 30
+          freezePolicy: FREEZE_ON_ACTIVE_RISK
+          exclusionPolicy: EXCLUDE_FLAGGED_ABNORMAL
+      - metricKey: transaction.amount.sum
+        version: "1"
+        type: GAUGE
+        unit: CNY
+        precision: 2
+        aggregation: SUM
+        formulaRef: null
+        inputRefs:
+          - event:TRANSACTION.amount
+        valueFormat: DECIMAL_STRING
+        validRange:
+          min: "0.00"
+        status: ACTIVE
+        baseline:
+          type: HISTORICAL_MEAN
+          window: 30d
+          minSamples: 30
+          freezePolicy: FREEZE_ON_ACTIVE_RISK
+          exclusionPolicy: EXCLUDE_FLAGGED_ABNORMAL

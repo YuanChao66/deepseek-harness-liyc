@@ -319,6 +319,11 @@ export const METRIC_DEFINITION_STATUSES = ['ACTIVE', 'DEPRECATED'] as const
 /** Metric definition status. */
 export type MetricDefinitionStatus = (typeof METRIC_DEFINITION_STATUSES)[number]
 
+/** Metric value representations: JSON number or fixed-point decimal string. */
+export const METRIC_VALUE_FORMATS = ['NUMBER', 'DECIMAL_STRING'] as const
+/** Metric value representation. */
+export type MetricValueFormat = (typeof METRIC_VALUE_FORMATS)[number]
+
 /** Rule-set statuses. */
 export const RULE_SET_STATUSES = ['DRAFT', 'ACTIVE', 'RETIRED'] as const
 /** Rule-set status. */
@@ -414,3 +419,13 @@ export const RULE_AST_NODE_TYPES = [
 ] as const
 /** Rule AST node type. */
 export type RuleAstNodeType = (typeof RULE_AST_NODE_TYPES)[number]
+
+/** Baseline freeze policies for configured historical baselines. */
+export const BASELINE_FREEZE_POLICIES = ['FREEZE_ON_ACTIVE_RISK', 'NONE'] as const
+/** Baseline freeze policy. */
+export type BaselineFreezePolicy = (typeof BASELINE_FREEZE_POLICIES)[number]
+
+/** Baseline exclusion policies for windows flagged as abnormal. */
+export const BASELINE_EXCLUSION_POLICIES = ['EXCLUDE_FLAGGED_ABNORMAL', 'NONE'] as const
+/** Baseline exclusion policy. */
+export type BaselineExclusionPolicy = (typeof BASELINE_EXCLUSION_POLICIES)[number]

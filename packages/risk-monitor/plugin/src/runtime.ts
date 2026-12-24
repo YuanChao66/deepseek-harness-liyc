@@ -7,6 +7,7 @@ import {
   AdminCommandService,
   ApplicationLogQueryService,
   AttackEventService,
+  CalculateMetricsUseCase,
   CollectApplicationLogsUseCase,
   ConfigService,
   CredentialAdapter,
@@ -39,6 +40,7 @@ import {
   type IdGeneratorPort,
   type LifecycleState,
   type LifecycleStep,
+  type LateDataAlertSink,
   type LoggerPort,
   type MySqlSourceClientFactory,
   type PersistencePort,
@@ -441,28 +443,41 @@ export function createRiskMonitorRuntime(
     },
     fallback: collectLogsUseCase,
   })
+  const metricAlertSink: LateDataAlertSink = {
+    alert: (alert) => {
+      logger.warn('risk-monitor late data alert', { ...alert })
+    },
+  }
+  const queryTaskStatusUseCase = new QueryTaskStatusUseCase(queryTaskStatus, {
+    async execute(context) {
+      if (context.toolName !== 'query_risks') return queryLogsUseCase.execute(context)
+      const persistence = persistenceHandle.current
+      if (persistence === null) {
+        throw new HarnessError('Risk-monitor persistence is not open for risk queries', 'PERSISTENCE_ERROR')
+      }
+      const service = new RiskQueryService({
+        persistence,
+        businessConfig: businessConfigPort,
+        clock,
+        idGenerator,
+        logger,
+      })
+      const output = await service.query(context.input, {
+        sessionId: context.sessionId,
+        requestId: context.requestId,
+        traceId: context.requestId,
+      })
+      return { output: { ...output } }
+    },
+  })
   const useCases: ToolUseCasePort = overrides.toolUseCases
-    ?? new QueryTaskStatusUseCase(queryTaskStatus, {
-      async execute(context) {
-        if (context.toolName !== 'query_risks') return queryLogsUseCase.execute(context)
-        const persistence = persistenceHandle.current
-        if (persistence === null) {
-          throw new HarnessError('Risk-monitor persistence is not open for risk queries', 'PERSISTENCE_ERROR')
-        }
-        const service = new RiskQueryService({
-          persistence,
-          businessConfig: businessConfigPort,
-          clock,
-          idGenerator,
-          logger,
-        })
-        const output = await service.query(context.input, {
-          sessionId: context.sessionId,
-          requestId: context.requestId,
-          traceId: context.requestId,
-        })
-        return { output: { ...output } }
-      },
+    ?? new CalculateMetricsUseCase({
+      getPersistence: () => persistenceHandle.current,
+      loadConfig: () => businessConfigPort.loadAndValidate(),
+      getConfigSnapshotId: () => configService.getActiveSnapshotId() ?? null,
+      clock,
+      fallback: queryTaskStatusUseCase,
+      alertSink: metricAlertSink,
     })
   const toolService = new ToolService({
     readiness,
