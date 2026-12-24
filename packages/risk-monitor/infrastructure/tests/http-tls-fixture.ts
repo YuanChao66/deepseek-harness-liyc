@@ -30,8 +30,8 @@ function tlsPems(): { cert: string; key: string } {
       days: 30,
       algorithm: 'sha256',
       extensions: [
-        { name: 'basicConstraints', cA: false },
-        { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+        { name: 'basicConstraints', cA: true },
+        { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, keyCertSign: true },
         { name: 'extKeyUsage', serverAuth: true },
         {
           name: 'subjectAltName',
