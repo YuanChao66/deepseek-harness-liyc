@@ -336,10 +336,10 @@ describe('QueryTaskStatusUseCase', () => {
     expect(result.objectRefs).toEqual([{ type: 'task', id: 'task-1' }])
     const other = await useCase.execute({
       requestId: 'request-2',
-      toolName: 'collect_transactions',
+      toolName: 'query_risks',
       sessionId: 'session-1',
       input: {},
     })
-    expect(other.output).toEqual({ fallback: 'collect_transactions' })
+    expect(other.output).toEqual({ fallback: 'query_risks' })
   })
 })

@@ -17,6 +17,7 @@ import {
   type BusinessConfig,
   type ComponentMappingManifest,
   type MetricProfileConfig,
+  type ScoringConfig,
   type SourceMappingManifest,
 } from '../src/index.ts'
 
@@ -221,6 +222,7 @@ const businessConfig: BusinessConfig = {
       commandTemplateId: 'template-java',
       version: '1',
       command: ['cat', '/opt/risk-monitor/metrics/java.json'],
+      params: [],
       readOnly: true,
       timeoutMs: 5000,
       maxBytes: 65536,
@@ -229,12 +231,17 @@ const businessConfig: BusinessConfig = {
       commandTemplateId: 'template-tomcat',
       version: '1',
       command: ['cat', '/opt/risk-monitor/metrics/tomcat.json'],
+      params: [],
       readOnly: true,
       timeoutMs: 5000,
       maxBytes: 65536,
     },
   ],
   ssh: {
+    connectTimeoutMs: 5000,
+    maxConcurrentConnections: 4,
+    maxAttempts: 2,
+    retryBackoffMs: 200,
     endpoints: [
       {
         endpointRef: 'host:java',
@@ -290,6 +297,9 @@ const businessConfig: BusinessConfig = {
       { minScore: 80, severity: 'CRITICAL' },
     ],
   },
+  risk: { requiredNoHitWindows: 2, dataQualityRequired: 'NORMAL' },
+  proposalExpiry: { submittedTtl: '7d', sweepInterval: '1m' },
+  httpTemplates: [],
   proposalCatalog: [
     { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW', 'ACCOUNT_LOCK'], allowedTargets: ['ACCOUNT'] },
     { category: 'GENERAL', proposalTypes: ['ESCALATE'], allowedTargets: ['SERVICE', 'ACCOUNT'] },
@@ -592,7 +602,7 @@ describe('business config', () => {
   })
 
   it('parses per-risk-type multi-hit bonuses with a default and 0-20 bounds', () => {
-    const bands = [
+    const bands: ScoringConfig['severityBands'] = [
       { minScore: 0, severity: 'INFO' },
       { minScore: 20, severity: 'LOW' },
       { minScore: 40, severity: 'MEDIUM' },
@@ -752,7 +762,17 @@ describe('business config', () => {
       ],
     }
     expect(validateBusinessConfig(registered)).toEqual([])
-    const metricDefinitions = withOperationRule.metricProfiles.flatMap(profile => profile.metrics)
+    const metricDefinitions = withOperationRule.metricProfiles.flatMap(profile =>
+      profile.metrics.map(metric => ({
+        metricKey: metric.metricKey,
+        version: metric.version,
+        type: metric.type,
+        unit: metric.unit,
+        aggregation: metric.aggregation,
+        inputRefs: metric.inputRefs,
+        formulaRef: metric.formulaRef ?? null,
+      })),
+    )
     const rules = withOperationRule.ruleProfiles.flatMap(profile => profile.rules)
     expect(
       validateRuleSet(rules, { metricDefinitions, registeredOperations: ['op-transfer'] }).map(issue => issue.code),

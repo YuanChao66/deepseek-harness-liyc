@@ -600,7 +600,14 @@ describe('C6 HTTP collection service', () => {
     const { service } = makeService({ adapter, config })
     await expectCollectionError(() => service.collect({ targetId: 'target-missing', component: COMPONENT }), 'TARGET_NOT_FOUND')
     await expectCollectionError(() => service.collect({ targetId: TARGET_ID, component: 'JAVA' }), 'TARGET_NOT_HTTP')
-    await expectCollectionError(() => service.collect({ targetId: TARGET_ID, component: 'KAFKA' }), 'TARGET_MAPPING_MISSING')
+    const missingMappingConfig: BusinessConfig = {
+      ...config,
+      targets: config.targets.map(target => target.targetId === TARGET_ID
+        ? { ...target, mapping: (target.mapping ?? []).filter(mapping => mapping.component !== 'ZOOKEEPER') }
+        : target),
+    }
+    const missingMapping = makeService({ adapter, config: missingMappingConfig })
+    await expectCollectionError(() => missingMapping.service.collect({ targetId: TARGET_ID, component: 'ZOOKEEPER' }), 'TARGET_MAPPING_MISSING')
     const disabledConfig: BusinessConfig = {
       ...config,
       targets: config.targets.map(target => target.targetId === TARGET_ID ? { ...target, enabled: false } : target),

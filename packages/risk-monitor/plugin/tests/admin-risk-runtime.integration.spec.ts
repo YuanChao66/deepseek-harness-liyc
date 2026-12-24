@@ -466,7 +466,9 @@ describe('risk-monitor administrator risk commands through runtime', () => {
       reason: 'state unknown',
     })
     expect(await seeded.persistence.getRiskCycle(observedCycleId)).toMatchObject({ status: 'UNKNOWN' })
-    const version = await runtime.transactions.runWriteTransaction(tx => tx.listJournalRecords(eventId).length)
+    const transactions = runtime.transactions
+    if (transactions === null) throw new Error('expected opened persistence')
+    const version = await transactions.runWriteTransaction(tx => tx.listJournalRecords(eventId).length)
     const resolved = await runtime.adminCommands.handle(adminCommand('UNKNOWN_RESOLVE', {
       resolution: 'ONGOING',
       basis: 'operator confirmed the incident is ongoing',

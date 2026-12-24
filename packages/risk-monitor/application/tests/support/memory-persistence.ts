@@ -3,6 +3,7 @@
  */
 import {
   RISK_AGGREGATE_JOURNAL_ACTION,
+  type AuditQueryFilter,
   type PersistencePort,
   type PersistenceSnapshotReader,
   type PersistenceWriteTransaction,
@@ -22,17 +23,22 @@ import {
   type ExportOptions,
   type ExportDocument,
 } from '@deepseek-ai/dsh-risk-monitor-application'
+import { canonicalizeJson } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import type {
   AuditRecord,
   AttackEvent,
   AttackEventLink,
   Evidence,
+  Evaluation,
+  Metric,
   Outbox,
   Proposal,
   ProposalReviewRecord,
   RiskCycle,
   RiskEvent,
   RiskEventHistory,
+  RiskMonitorEvent,
+  Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 
 interface State {
@@ -48,6 +54,9 @@ interface State {
   history: RiskEventHistory[]
   audits: AuditRecord[]
   journals: RiskAggregateJournalRecord[]
+  evaluations: Map<string, Evaluation>
+  metrics: Map<string, Metric>
+  cycleVersions: Map<string, number>
 }
 
 function emptyState(): State {
@@ -64,6 +73,9 @@ function emptyState(): State {
     history: [],
     audits: [],
     journals: [],
+    evaluations: new Map(),
+    metrics: new Map(),
+    cycleVersions: new Map(),
   }
 }
 
@@ -139,6 +151,80 @@ function listProposalReviews(state: State, proposalId: string): ProposalReviewRe
   return state.proposalReviews.filter(review => review.proposalId === proposalId)
 }
 
+function listRiskCyclesForSubject(state: State, subjectType: string, subjectId: string): RiskCycle[] {
+  const eventIds = new Set<string>()
+  for (const event of state.events.values()) {
+    if (event.subjectType === subjectType && event.subjectId === subjectId) eventIds.add(event.riskEventId)
+  }
+  return [...state.cycles.values()]
+    .filter(cycle => eventIds.has(cycle.riskEventId))
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.riskCycleId.localeCompare(right.riskCycleId))
+}
+
+function listMetricsBySeries(
+  state: State,
+  metricKey: string,
+  subjectType: string,
+  subjectId: string,
+  window: Window,
+  dimensions: Readonly<Record<string, string>>,
+): Metric[] {
+  const expected = canonicalizeJson(dimensions)
+  return [...state.metrics.values()]
+    .filter(metric => metric.metricKey === metricKey && metric.subjectType === subjectType && metric.subjectId === subjectId
+      && metric.window.start === window.start && metric.window.end === window.end
+      && canonicalizeJson(metric.dimensions) === expected)
+    .sort((left, right) => left.computedAt.localeCompare(right.computedAt) || left.metricId.localeCompare(right.metricId))
+}
+
+function listMetricsInWindowRange(
+  state: State,
+  metricKey: string,
+  subjectType: string,
+  subjectId: string,
+  range: Window,
+  dimensions: Readonly<Record<string, string>>,
+): Metric[] {
+  const expected = canonicalizeJson(dimensions)
+  return [...state.metrics.values()]
+    .filter(metric => metric.metricKey === metricKey && metric.subjectType === subjectType && metric.subjectId === subjectId
+      && metric.window.start >= range.start && metric.window.end <= range.end
+      && canonicalizeJson(metric.dimensions) === expected)
+    .sort((left, right) => left.window.start.localeCompare(right.window.start)
+      || left.computedAt.localeCompare(right.computedAt)
+      || left.metricId.localeCompare(right.metricId))
+}
+
+function listEvidenceOlderThan(state: State, cutoff: string, limit?: number): Evidence[] {
+  const rows = state.evidence
+    .filter(item => item.appendedAt < cutoff)
+    .sort((left, right) => left.appendedAt.localeCompare(right.appendedAt)
+      || left.evidenceId.localeCompare(right.evidenceId)
+      || left.version - right.version)
+  return limit === undefined ? rows : rows.slice(0, limit)
+}
+
+function insertAudit(state: State, record: AuditRecord): void {
+  state.audits.push(record)
+  if (record.action === RISK_AGGREGATE_JOURNAL_ACTION) {
+    const afterState = record.afterState
+    if (afterState !== null && afterState !== undefined && isJournalRecord(afterState.journal)) {
+      state.journals.push(afterState.journal)
+    }
+  }
+}
+
+function queryAudits(state: State, filter: AuditQueryFilter = {}): AuditRecord[] {
+  const rows = state.audits.filter(record =>
+    (filter.action === undefined || record.action === filter.action)
+    && (filter.actorType === undefined || record.actorType === filter.actorType)
+    && (filter.actorId === undefined || record.actorId === filter.actorId)
+    && (filter.from === undefined || record.at >= filter.from)
+    && (filter.to === undefined || record.at < filter.to))
+  const sorted = [...rows].sort((left, right) => left.at.localeCompare(right.at))
+  return filter.limit === undefined ? sorted : sorted.slice(0, filter.limit)
+}
+
 /** Transaction and snapshot view over the in-memory state. */
 class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnapshotReader {
   constructor(private readonly state: State) {}
@@ -153,15 +239,30 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
     return this.state.cycles.get(riskCycleId) ?? null
   }
   putRiskCycle(riskCycle: RiskCycle): void {
+    const current = this.state.cycleVersions.get(riskCycle.riskCycleId)
+    this.state.cycleVersions.set(riskCycle.riskCycleId, current === undefined ? 0 : current + 1)
     this.state.cycles.set(riskCycle.riskCycleId, riskCycle)
+  }
+  getRiskCycleVersion(riskCycleId: string): number | null {
+    return this.state.cycleVersions.get(riskCycleId) ?? null
   }
   insertRiskCycleTransition(transition: RiskCycleTransitionRecord): void {
     this.state.transitions.push(transition)
+  }
+  getEvaluation(evaluationId: string): Evaluation | null {
+    return this.state.evaluations.get(evaluationId) ?? null
+  }
+  putEvaluation(evaluation: Evaluation): void {
+    this.state.evaluations.set(evaluation.evaluationId, evaluation)
   }
   insertEvidence(evidence: Evidence): void {
     const index = this.state.evidence.findIndex(item => item.evidenceId === evidence.evidenceId && item.version === evidence.version)
     if (index >= 0) this.state.evidence[index] = evidence
     else this.state.evidence.push(evidence)
+  }
+  deleteEvidence(evidenceId: string, version: number): void {
+    const index = this.state.evidence.findIndex(item => item.evidenceId === evidenceId && item.version === version)
+    if (index >= 0) this.state.evidence.splice(index, 1)
   }
   insertRiskEventHistory(history: RiskEventHistory): void {
     this.state.history.push(history)
@@ -184,14 +285,11 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   listEvidence(riskEventId: string, riskCycleId?: string): Evidence[] {
     return listEvidenceFor(this.state, riskEventId, riskCycleId)
   }
+  listEvidenceOlderThan(cutoff: string, limit?: number): Evidence[] {
+    return listEvidenceOlderThan(this.state, cutoff, limit)
+  }
   insertAuditRecord(record: AuditRecord): void {
-    this.state.audits.push(record)
-    if (record.action === RISK_AGGREGATE_JOURNAL_ACTION) {
-      const state = record.afterState
-      if (state !== null && state !== undefined && isJournalRecord(state.journal)) {
-        this.state.journals.push(state.journal)
-      }
-    }
+    insertAudit(this.state, record)
   }
   listAuditRecords(action?: string): AuditRecord[] {
     return listAuditsFor(this.state, action)
@@ -236,6 +334,39 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   listAllEvidence(): Evidence[] {
     return [...this.state.evidence]
   }
+  getMetric(metricId: string): Metric | null {
+    return this.state.metrics.get(metricId) ?? null
+  }
+  listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsBySeries(this.state, metricKey, subjectType, subjectId, window, dimensions)
+  }
+  listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Metric[] {
+    return listMetricsInWindowRange(this.state, metricKey, subjectType, subjectId, range, dimensions)
+  }
+  listRiskCyclesForSubject(subjectType: string, subjectId: string): RiskCycle[] {
+    return listRiskCyclesForSubject(this.state, subjectType, subjectId)
+  }
+  putMetric(metric: Metric): void {
+    this.state.metrics.set(metric.metricId, metric)
+  }
+  deleteMetric(metricId: string): void {
+    this.state.metrics.delete(metricId)
+  }
+  listEventsInWindow(_window: Window): RiskMonitorEvent[] {
+    return []
+  }
   getProposal(proposalId: string): Proposal | null {
     return this.state.proposals.get(proposalId) ?? null
   }
@@ -275,6 +406,7 @@ class MemoryTransaction implements PersistenceWriteTransaction, PersistenceSnaps
   deleteTaskLease(): never { return notUsed() }
   getInspectionCycle(): never { return notUsed() }
   putInspectionCycle(): never { return notUsed() }
+  getInspectionCycleByIdempotencyKey(): never { return notUsed() }
   getEvent(): never { return notUsed() }
   getEventByIdempotencyKeyHash(): never { return notUsed() }
   listEventsBySource(): never { return notUsed() }
@@ -318,6 +450,12 @@ export class MemoryRiskPersistence implements PersistencePort {
   }
   async getRiskCycle(riskCycleId: string): Promise<RiskCycle | null> {
     return this.state.cycles.get(riskCycleId) ?? null
+  }
+  async getRiskCycleVersion(riskCycleId: string): Promise<number | null> {
+    return this.state.cycleVersions.get(riskCycleId) ?? null
+  }
+  async getEvaluation(evaluationId: string): Promise<Evaluation | null> {
+    return this.state.evaluations.get(evaluationId) ?? null
   }
   async listEvidence(riskEventId: string, riskCycleId?: string): Promise<Evidence[]> {
     return listEvidenceFor(this.state, riskEventId, riskCycleId)
@@ -379,6 +517,62 @@ export class MemoryRiskPersistence implements PersistencePort {
   async listAuditRecords(action?: string): Promise<AuditRecord[]> {
     return listAuditsFor(this.state, action)
   }
+  async appendAuditRecord(record: AuditRecord): Promise<void> {
+    const existing = this.state.audits.find(item => item.auditId === record.auditId)
+    if (existing !== undefined) {
+      if (JSON.stringify(existing) !== JSON.stringify(record)) {
+        throw new Error(`Audit record ${record.auditId} already exists with different content`)
+      }
+      return
+    }
+    insertAudit(this.state, record)
+  }
+  async queryAuditRecords(filter?: AuditQueryFilter): Promise<AuditRecord[]> {
+    return queryAudits(this.state, filter)
+  }
+  async listEvidenceOlderThan(cutoff: string, limit?: number): Promise<Evidence[]> {
+    return listEvidenceOlderThan(this.state, cutoff, limit)
+  }
+  async deleteEvidenceWithAudit(evidenceId: string, version: number, audit: AuditRecord): Promise<boolean> {
+    const index = this.state.evidence.findIndex(item => item.evidenceId === evidenceId && item.version === version)
+    if (index < 0) return false
+    this.state.evidence.splice(index, 1)
+    insertAudit(this.state, audit)
+    return true
+  }
+  async getMetric(metricId: string): Promise<Metric | null> {
+    return this.state.metrics.get(metricId) ?? null
+  }
+  async listMetricsBySeries(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    window: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]> {
+    return listMetricsBySeries(this.state, metricKey, subjectType, subjectId, window, dimensions)
+  }
+  async listMetricsInWindowRange(
+    metricKey: string,
+    subjectType: string,
+    subjectId: string,
+    range: Window,
+    dimensions: Readonly<Record<string, string>>,
+  ): Promise<Metric[]> {
+    return listMetricsInWindowRange(this.state, metricKey, subjectType, subjectId, range, dimensions)
+  }
+  async listRiskCyclesForSubject(subjectType: string, subjectId: string): Promise<RiskCycle[]> {
+    return listRiskCyclesForSubject(this.state, subjectType, subjectId)
+  }
+  async putMetric(metric: Metric): Promise<void> {
+    this.state.metrics.set(metric.metricId, metric)
+  }
+  async deleteMetric(metricId: string): Promise<void> {
+    this.state.metrics.delete(metricId)
+  }
+  async listEventsInWindow(_window: Window): Promise<RiskMonitorEvent[]> {
+    return []
+  }
   async replayJournal(): Promise<RiskAggregateJournalRecord[]> {
     return [...this.state.journals]
   }
@@ -416,7 +610,18 @@ export class MemoryRiskPersistence implements PersistencePort {
   async checkpointTaskCancellation(_request: TaskCancellationCheckpoint): Promise<never> { return notUsed() }
   async claimOutbox(): Promise<OutboxClaimResult> { return notUsed() }
   async markOutboxSent(): Promise<never> { return notUsed() }
-  async markOutboxFailed(_options?: OutboxFailureOptions): Promise<never> { return notUsed() }
+  async markOutboxFailed(outboxId: string, options: OutboxFailureOptions = {}): Promise<Outbox> {
+    const outbox = this.state.outbox.get(outboxId)
+    if (outbox === undefined) throw new Error(`Outbox row not found: ${outboxId}`)
+    if (outbox.status === 'SENT') throw new Error(`Sent outbox row cannot fail: ${outboxId}`)
+    const updated: Outbox = {
+      ...outbox,
+      status: 'FAILED',
+      nextAttemptAt: options.nextAttemptAt ?? outbox.nextAttemptAt,
+    }
+    this.state.outbox.set(outboxId, updated)
+    return updated
+  }
   async markOutboxUnknown(): Promise<never> { return notUsed() }
   async retryOutbox(): Promise<never> { return notUsed() }
 }

@@ -196,7 +196,7 @@ describe.skipIf(MYSQL_TEST_URL === undefined)(`C4 MySQL TEST_FIXTURE integration
     expect(reconcile.eventsStored).toBe(1)
     expect(reconcile.checkpointAdvanced).toBe(false)
     const afterReconcile = await adapter.listEventsBySource(SOURCE_ID)
-    const tombstone = afterReconcile.find(event => event.tags.includes('TOMBSTONE'))
+    const tombstone = afterReconcile.find(event => event.tags?.includes('TOMBSTONE') === true)
     expect(tombstone).toBeDefined()
     expect(tombstone?.status).toBe('ACCEPTED')
     expect(tombstone?.sourceVersion).toBe('TOMBSTONE:2026-01-01 00:00:05.000')

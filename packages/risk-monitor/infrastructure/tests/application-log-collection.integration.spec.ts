@@ -4,7 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { load } from 'js-yaml'
-import { businessConfigSchema, type AuditRecord, type BusinessConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import {
+  businessConfigSchema,
+  type AuditRecord,
+  type BusinessConfig,
+  type RiskMonitorEvent,
+} from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   ApplicationLogCollectionService,
   RiskMonitorCollectionError,
@@ -131,6 +136,13 @@ function afterStateOf(record: AuditRecord | undefined): Record<string, unknown> 
   return state
 }
 
+function findApplicationLog(events: readonly RiskMonitorEvent[], traceId: string) {
+  return events.find(
+    (event): event is Extract<RiskMonitorEvent, { eventType: 'APPLICATION_LOG' }> =>
+      event.eventType === 'APPLICATION_LOG' && event.payload.traceId === traceId,
+  )
+}
+
 describe('C8 MySQL application-log collection integration', () => {
   it('collects whitelisted rows, maps errorClass, registers APP_LOG_ERROR inputs, and dedups retries', async () => {
     const adapter = await createAdapter()
@@ -156,13 +168,13 @@ describe('C8 MySQL application-log collection integration', () => {
 
     const events = await adapter.listEventsBySource(MYSQL_SOURCE)
     expect(events).toHaveLength(3)
-    const declined = events.find(event => event.payload.traceId === 'trace-2')
+    const declined = findApplicationLog(events, 'trace-2')
     expect(declined?.payload.errorClass).toBe('PAYMENT_DECLINED')
     expect(String(declined?.payload.message)).toContain('customerId=[REDACTED]')
     expect(String(declined?.payload.message)).toContain('[REDACTED]')
     expect(String(declined?.payload.message)).not.toContain('alice@example.com')
-    expect(events.find(event => event.payload.traceId === 'trace-3')?.payload.errorClass).toBe('DATABASE_TIMEOUT')
-    expect(events.find(event => event.payload.traceId === 'trace-1')?.payload.errorClass).toBeUndefined()
+    expect(findApplicationLog(events, 'trace-3')?.payload.errorClass).toBe('DATABASE_TIMEOUT')
+    expect(findApplicationLog(events, 'trace-1')?.payload.errorClass).toBeUndefined()
 
     const riskInputs = await adapter.listAuditRecords('risk_input.application_log.registered')
     expect(riskInputs).toHaveLength(2)

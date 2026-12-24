@@ -174,7 +174,11 @@ describe('evidence content reference and hash', () => {
     expect('content' in prepared.evidence).toBe(false)
 
     await expect(prepareEvidence(draft({ contentHash: 'b'.repeat(64) }), context())).rejects.toThrow(RiskMonitorEvidenceError)
-    await expect(prepareEvidence(draft({ content: undefined, contentHash: 'not-a-hash' }), context())).rejects.toThrow(
+    const withoutContent: { -readonly [K in keyof EvidenceDraft]: EvidenceDraft[K] } = {
+      ...draft({ contentHash: 'not-a-hash' }),
+    }
+    delete withoutContent.content
+    await expect(prepareEvidence(withoutContent, context())).rejects.toThrow(
       RiskMonitorEvidenceError,
     )
   })

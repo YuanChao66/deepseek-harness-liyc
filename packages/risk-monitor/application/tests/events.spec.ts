@@ -136,6 +136,13 @@ function eventFrom(result: EventStandardizationResult): RiskMonitorEvent {
   return result.event
 }
 
+function isEventOfType<T extends RiskMonitorEvent['eventType']>(
+  event: RiskMonitorEvent,
+  eventType: T,
+): event is Extract<RiskMonitorEvent, { eventType: T }> {
+  return event.eventType === eventType
+}
+
 function transactionMapping(extra: Partial<SourceMappingManifest> = {}): SourceMappingManifest {
   return {
     mappingId: 'map-tx',
@@ -277,6 +284,7 @@ describe('five DTO standardization', () => {
     expect('eventTime' in login.payload).toBe(false)
     expect('collectedAt' in login.payload).toBe(false)
     expect('eventTime' in api.payload).toBe(false)
+    if (!isEventOfType(metric, 'SYSTEM_METRIC')) throw new Error('expected SYSTEM_METRIC event')
     expect(metric.payload.value).toBe('42.5')
     expect(metric.eventTime).toBe('2026-01-01T00:05:00Z')
     expect(appLog.subjectType).toBe('APPLICATION')
@@ -370,6 +378,7 @@ describe('mapped-row standardization', () => {
     expect(event.sourceReference).toEqual({ table: 'transactions', primaryKey: ['tx-1'], sourceVersion: '2026-01-01T00:00:05Z' })
     expect(event.idempotencyKey).toBe('collection_event:src-mysql-tx:transactions:tx-1:2026-01-01T00:00:05Z')
     expect(event.piiLevel).toBe('TOKENIZED')
+    if (!isEventOfType(event, 'TRANSACTION')) throw new Error('expected TRANSACTION event')
     expect(event.payload.transactionStatus).toBe('SUCCESS')
     expect(event.payload.amount).toBe('100.5')
     expect(event.payload.customerId).toMatch(/^tok_[0-9a-f]{64}$/u)
@@ -532,6 +541,7 @@ describe('mapped-row standardization', () => {
     expect(logEvent.subjectType).toBe('APPLICATION')
     expect(logEvent.subjectId).toBe('app-1')
     expect(logEvent.eventTime).toBe('2026-01-01T00:00:00.000Z')
+    if (!isEventOfType(logEvent, 'APPLICATION_LOG')) throw new Error('expected APPLICATION_LOG event')
     expect(logEvent.payload.timestamp).toBe('2026-01-01T00:00:00.000Z')
   })
 })
@@ -553,6 +563,7 @@ describe('system metric standardization', () => {
     expect(cpu.subjectType).toBe('COMPONENT')
     expect(cpu.subjectId).toBe('target-app-1')
     expect(cpu.payload).toMatchObject({ component: 'JAVA', metricKey: 'CPU', value: '42.5', unit: 'percent' })
+    if (!isEventOfType(cpu, 'SYSTEM_METRIC')) throw new Error('expected SYSTEM_METRIC event')
     expect(cpu.payload.window).toEqual({ start: '2026-01-01T00:04:00.000Z', end: '2026-01-01T00:05:00Z' })
     expect(cpu.eventTime).toBe('2026-01-01T00:05:00Z')
     expect(cpu.quality.status).toBe('NORMAL')
@@ -566,6 +577,7 @@ describe('system metric standardization', () => {
       ingestedAt: INGESTED,
     })
     const heap = eventFrom(missingResults[1]!)
+    if (!isEventOfType(heap, 'SYSTEM_METRIC')) throw new Error('expected SYSTEM_METRIC event')
     expect(heap.payload.value).toBeNull()
     expect(heap.quality.status).toBe('PARTIAL')
     expect(heap.quality.missingFields).toEqual(['Heap'])
@@ -581,6 +593,7 @@ describe('system metric standardization', () => {
     })
     const invalidCpu = eventFrom(invalidResults[0]!)
     expect(invalidCpu.status).toBe('QUARANTINED')
+    if (!isEventOfType(invalidCpu, 'SYSTEM_METRIC')) throw new Error('expected SYSTEM_METRIC event')
     expect(invalidCpu.payload.value).toBeNull()
     expect(invalidCpu.quality.status).toBe('INVALID')
     expect(invalidCpu.quality.reasons.join(' ')).toContain('INVALID_METRIC_VALUE')

@@ -320,6 +320,7 @@ describe('C7 eight-component mappings over real SSH and HTTPS transports', () =>
     const httpEvents = await adapter.listEventsBySource(HTTP_ENDPOINT_REF)
     expect(httpEvents).toHaveLength(COMPONENT_REQUIRED_METRICS.TOMCAT.length)
     for (const event of httpEvents) {
+      if (event.eventType !== 'SYSTEM_METRIC') throw new Error('expected SYSTEM_METRIC event')
       expect(event.payload.value).not.toBeNull()
       expect(event.quality.status).toBe('NORMAL')
       expect(event.sourceVersion).toBe('1:parser-tomcat@1')
@@ -372,15 +373,15 @@ describe('C7 eight-component mappings over real SSH and HTTPS transports', () =>
     })
 
     const mysqlEvents = await adapter.listEventsBySource(SSH_ENDPOINT_REF)
-    const missingReplication = mysqlEvents.find(event => event.payload.metricKey === 'Replication')
+    const missingReplication = mysqlEvents.find(event => event.eventType === 'SYSTEM_METRIC' && event.payload.metricKey === 'Replication')
     expect(missingReplication).toMatchObject({
       payload: { component: 'MYSQL', metricKey: 'Replication', value: null },
       quality: { status: 'PARTIAL' },
     })
     expect(missingReplication?.quality.reasons).toContain('METRIC_MISSING')
-    expect(mysqlEvents.some(event => event.payload.metricKey === 'Replication' && event.payload.value === '0')).toBe(false)
+    expect(mysqlEvents.some(event => event.eventType === 'SYSTEM_METRIC' && event.payload.metricKey === 'Replication' && event.payload.value === '0')).toBe(false)
     const tomcatEvents = await adapter.listEventsBySource(HTTP_ENDPOINT_REF)
-    const missing5xx = tomcatEvents.find(event => event.payload.metricKey === '5xx')
+    const missing5xx = tomcatEvents.find(event => event.eventType === 'SYSTEM_METRIC' && event.payload.metricKey === '5xx')
     expect(missing5xx).toMatchObject({
       payload: { component: 'TOMCAT', metricKey: '5xx', value: null },
       quality: { status: 'PARTIAL' },

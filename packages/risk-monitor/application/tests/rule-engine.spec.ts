@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   eventSchema,
   type DataQuality,
+  type EntityScope,
   type Metric,
-  type MetricDefinitionConfig,
   type RiskMonitorEvent,
   type RuleAst,
   type RuleConfig,
+  type RuleMetricDefinitionView,
   type Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
@@ -38,16 +39,14 @@ function quality(status: DataQuality['status'] = 'NORMAL'): DataQuality {
   }
 }
 
-function definition(metricKey: string, overrides: Partial<MetricDefinitionConfig> = {}): MetricDefinitionConfig {
+function definition(metricKey: string, overrides: Partial<RuleMetricDefinitionView> = {}): RuleMetricDefinitionView {
   return {
     metricKey,
     version: '1',
     type: 'COUNTER',
     unit: 'count',
-    precision: 0,
     aggregation: 'COUNT',
     inputRefs: [],
-    status: 'ACTIVE',
     ...overrides,
   }
 }
@@ -193,7 +192,7 @@ function evaluate(
   extra: {
     readonly events?: readonly RiskMonitorEvent[]
     readonly operations?: readonly RuleOperationRecord[]
-    readonly entityScope?: { readonly subjectIds?: readonly string[] }
+    readonly entityScope?: EntityScope
   } = {},
 ) {
   return evaluateRuleSet({
@@ -211,7 +210,17 @@ describe('rule engine parsing and validation', () => {
   it('rejects unknown nodes, arbitrary expressions, and invalid fields', () => {
     const options = { metricDefinitions: METRIC_DEFINITIONS, registeredOperations: ['op-login'] }
     const invalidInputs: unknown[] = [
-      [rule({ kind: 'eval', expression: '1 + 1' })],
+      [{
+        ruleId: 'r-1',
+        version: '1',
+        name: 'Test rule',
+        category: 'BR-001',
+        entityType: 'RISK_EVENT',
+        when: { kind: 'eval', expression: '1 + 1' },
+        score: 50,
+        priority: 10,
+        enabled: true,
+      }],
       [rule({ kind: 'compare', metric: 'tx-count', op: 'gt', value: 1 }, { score: 0 })],
       [rule({ kind: 'compare', metric: 'tx-count', op: 'gt', value: 1 }, { priority: 101 })],
       [
@@ -354,7 +363,6 @@ describe('rule evaluation', () => {
       stages: [{ operation: 'op-transfer', minCount: 1 }, { operation: 'op-login' }],
       order: 'ORDERED',
       window: '1h',
-      groupBy: ['ACCOUNT'],
       violation: 'OUT_OF_ORDER',
     })
     expect(evaluate([flow], [], { operations }).evaluations[0]?.status).toBe('HIT')
@@ -363,7 +371,6 @@ describe('rule evaluation', () => {
       stages: [{ operation: 'op-login' }, { operation: 'op-transfer' }],
       order: 'ORDERED',
       window: '1h',
-      groupBy: ['ACCOUNT'],
       violation: 'OUT_OF_ORDER',
     })
     expect(evaluate([nonViolation], [], { operations }).evaluations[0]?.status).toBe('NO_HIT')

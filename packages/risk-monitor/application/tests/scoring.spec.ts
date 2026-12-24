@@ -4,8 +4,8 @@ import {
   updateRecoveryStreak,
   type DataQuality,
   type Metric,
-  type MetricDefinitionConfig,
   type RuleConfig,
+  type RuleMetricDefinitionView,
   type ScoringConfig,
   type Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
@@ -28,16 +28,14 @@ function quality(status: DataQuality['status'] = 'NORMAL'): DataQuality {
   }
 }
 
-function definition(metricKey: string): MetricDefinitionConfig {
+function definition(metricKey: string): RuleMetricDefinitionView {
   return {
     metricKey,
     version: '1',
     type: 'COUNTER',
     unit: 'count',
-    precision: 0,
     aggregation: 'COUNT',
     inputRefs: [],
-    status: 'ACTIVE',
   }
 }
 

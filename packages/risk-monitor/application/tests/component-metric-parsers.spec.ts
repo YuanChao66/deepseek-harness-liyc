@@ -15,7 +15,7 @@ import {
   createTestFixtureComponentMetricParserRegistry,
   parseComponentMetricFixture,
   standardizeSystemMetrics,
-  type HttpOutputParser,
+  type HttpParserRegistry,
   type SshOutputParser,
 } from '../src/index.ts'
 
@@ -87,16 +87,23 @@ describe('component metric fixture parser', () => {
       expect(samples).toHaveLength(COMPONENT_REQUIRED_METRICS[component].length - 1)
       const results = standardize(component, missingFixtures[component], `fixture-${component}`)
       expect(results).toHaveLength(COMPONENT_REQUIRED_METRICS[component].length)
-      const missing = results.filter(result => result.outcome === 'EVENT' && result.event.payload.value === null)
+      const missing = results.filter(result =>
+        result.outcome === 'EVENT'
+        && result.event.eventType === 'SYSTEM_METRIC'
+        && result.event.payload.value === null)
       expect(missing).toHaveLength(1)
       const missingResult = missing[0]!
       if (missingResult.outcome !== 'EVENT') throw new Error('expected event')
       expect(missingResult.event.quality.status).toBe('PARTIAL')
       expect(missingResult.event.quality.reasons).toEqual(['METRIC_MISSING'])
-      const present = results.filter(result => result.outcome === 'EVENT' && result.event.payload.value !== null)
+      const present = results.filter(result =>
+        result.outcome === 'EVENT'
+        && result.event.eventType === 'SYSTEM_METRIC'
+        && result.event.payload.value !== null)
       expect(present).toHaveLength(COMPONENT_REQUIRED_METRICS[component].length - 1)
       for (const result of present) {
         if (result.outcome !== 'EVENT') throw new Error('expected event')
+        if (result.event.eventType !== 'SYSTEM_METRIC') throw new Error('expected SYSTEM_METRIC event')
         expect(result.event.payload.value).not.toBe('0')
         expect(result.event.quality.status).toBe('NORMAL')
       }
@@ -107,8 +114,11 @@ describe('component metric fixture parser', () => {
     const mapping = manifestOf('REDIS')
     const fixture = { metrics: { Memory: null, QPS: 1, HitRate: 1, Connections: 1, SlowLog: 1 } }
     const results = standardize('REDIS', fixture, 'fixture-redis')
-    const memory = results.find(result => result.outcome === 'EVENT' && result.event.payload.metricKey === 'Memory')
-    if (memory?.outcome !== 'EVENT') throw new Error('expected memory event')
+    const memory = results.find(result =>
+      result.outcome === 'EVENT'
+      && result.event.eventType === 'SYSTEM_METRIC'
+      && result.event.payload.metricKey === 'Memory')
+    if (memory?.outcome !== 'EVENT' || memory.event.eventType !== 'SYSTEM_METRIC') throw new Error('expected memory event')
     expect(memory.event.payload.value).toBeNull()
     expect(memory.event.quality.status).toBe('PARTIAL')
     expect(memory.event.quality.reasons).toEqual(['METRIC_MISSING'])
@@ -128,10 +138,12 @@ describe('component metric fixture parser', () => {
 
     const tomcat = manifestOf('TOMCAT')
     const httpTemplate = config.httpTemplates.find(template => template.httpTemplateId === tomcat.httpTemplateId)!
-    const httpParser = registry.get(
+    const httpRegistry: HttpParserRegistry = registry
+    const httpParser = httpRegistry.get(
       TEST_FIXTURE_COMPONENT_METRIC_PARSER_IDS.TOMCAT,
       TEST_FIXTURE_COMPONENT_METRIC_PARSER_VERSION,
-    ) as HttpOutputParser
+    )
+    if (httpParser === undefined) throw new Error('expected HTTP parser')
     const httpSamples = httpParser.parse({ body: JSON.stringify(completeFixtures.TOMCAT), contentType: 'application/json', mapping: tomcat, template: httpTemplate })
     expect(httpSamples).toHaveLength(COMPONENT_REQUIRED_METRICS.TOMCAT.length)
     expect(httpSamples.map(sample => normalizeComponentMetricKey(sample.metricKey))).toContain('threadpool')

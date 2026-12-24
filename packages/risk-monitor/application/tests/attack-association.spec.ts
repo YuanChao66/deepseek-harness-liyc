@@ -410,7 +410,8 @@ describe('AttackEvent manual links and invalidation', () => {
     expect(await persistence.listAttackEventsByType('BRUTE_FORCE')).toHaveLength(1)
     const links = await persistence.listAttackEventLinks(attackEvent.attackEventId)
     expect(links).toHaveLength(2)
-    const manualLinks = links.filter(link => link.riskEventId === second.riskEvent.riskEventId)
+    const secondRiskEvent = second.riskEvent
+    const manualLinks = links.filter(link => link.riskEventId === secondRiskEvent.riskEventId)
     expect(manualLinks).toHaveLength(1)
     expect(manualLinks[0]).toMatchObject({ source: 'MANUAL', basis: 'analyst-confirmed-shared-ip', invalidated: false })
     expect(await persistence.getAttackEvent(attackEvent.attackEventId)).toMatchObject({

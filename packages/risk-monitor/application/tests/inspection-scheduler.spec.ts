@@ -263,7 +263,7 @@ describe('InspectionScheduler', () => {
   })
 
   it('does not create new cycles before recovery finishes', async () => {
-    let release: (() => void) | null = null
+    let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     const inner = new InMemoryConfigStore()
     const created: string[] = []
@@ -276,6 +276,9 @@ describe('InspectionScheduler', () => {
       recordConfigAudit: record => inner.recordConfigAudit(record),
       findAuditRefByRequestId: requestId => inner.findAuditRefByRequestId(requestId),
       getAdminCommand: id => inner.getAdminCommand(id),
+      listAdminCommands: () => inner.listAdminCommands(),
+      recordRejectedAdminCommand: (command, audit) => inner.recordRejectedAdminCommand(command, audit),
+      recoverAdminCommand: (update, audit) => inner.recoverAdminCommand(update, audit),
       getAdminNonce: (operator, nonce) => inner.getAdminNonce(operator, nonce),
       saveAdminCommand: command => inner.saveAdminCommand(command),
       claimAdminCommand: (command, nonce) => inner.claimAdminCommand(command, nonce),
@@ -301,7 +304,7 @@ describe('InspectionScheduler', () => {
     await scheduler.tick()
     expect(created).toEqual([])
     expect(timers.pending).toHaveLength(0)
-    if (release !== null) release()
+    release()
     await starting
     expect(created).toEqual(['2026-01-01T00:05:00.000Z'])
     expect(timers.pending).toHaveLength(1)
@@ -333,7 +336,7 @@ describe('InspectionScheduler', () => {
   })
 
   it('drains in-flight reconciliation before releasing the scheduler', async () => {
-    let release: (() => void) | null = null
+    let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     const inner = new InMemoryConfigStore()
     let blockCreate = false
@@ -346,6 +349,9 @@ describe('InspectionScheduler', () => {
       recordConfigAudit: record => inner.recordConfigAudit(record),
       findAuditRefByRequestId: requestId => inner.findAuditRefByRequestId(requestId),
       getAdminCommand: id => inner.getAdminCommand(id),
+      listAdminCommands: () => inner.listAdminCommands(),
+      recordRejectedAdminCommand: (command, audit) => inner.recordRejectedAdminCommand(command, audit),
+      recoverAdminCommand: (update, audit) => inner.recoverAdminCommand(update, audit),
       getAdminNonce: (operator, nonce) => inner.getAdminNonce(operator, nonce),
       saveAdminCommand: command => inner.saveAdminCommand(command),
       claimAdminCommand: (command, nonce) => inner.claimAdminCommand(command, nonce),
@@ -373,7 +379,7 @@ describe('InspectionScheduler', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(drained).toBe(false)
-    if (release !== null) release()
+    release()
     await ticking
     await draining
     expect(drained).toBe(true)

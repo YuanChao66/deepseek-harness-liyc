@@ -63,6 +63,19 @@ interface AcceptedTaskOutput {
   acceptedAt: string
 }
 
+function acceptedTaskOutput(output: Record<string, unknown>): AcceptedTaskOutput {
+  const { taskId, status, reused, idempotencyKeyHash, configSnapshotId, acceptedAt } = output
+  if (typeof taskId !== 'string'
+    || typeof status !== 'string'
+    || typeof reused !== 'boolean'
+    || typeof idempotencyKeyHash !== 'string'
+    || typeof configSnapshotId !== 'string'
+    || typeof acceptedAt !== 'string') {
+    throw new Error('expected AcceptedTaskOutput')
+  }
+  return { taskId, status, reused, idempotencyKeyHash, configSnapshotId, acceptedAt }
+}
+
 async function expectError(run: () => Promise<unknown>, code: string): Promise<HarnessError> {
   try {
     await run()
@@ -82,8 +95,8 @@ describe('CollectApplicationLogsUseCase', () => {
     const useCase = createUseCase(adapter, config)
     const first = await useCase.execute(context({ logSourceId: 'src-mysql-app-log', mode: 'WINDOW' }))
     const second = await useCase.execute(context({ logSourceId: 'src-mysql-app-log', mode: 'WINDOW' }))
-    const firstOutput = first.output as AcceptedTaskOutput
-    const secondOutput = second.output as typeof firstOutput
+    const firstOutput = acceptedTaskOutput(first.output)
+    const secondOutput = acceptedTaskOutput(second.output)
     expect(first.objectRefs).toEqual([{ type: 'log_source', id: 'src-mysql-app-log' }])
     expect(firstOutput).toMatchObject({
       status: 'QUEUED',

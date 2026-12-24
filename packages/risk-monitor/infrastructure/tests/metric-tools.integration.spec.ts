@@ -13,6 +13,7 @@ import {
   type DataQuality,
   type Metric,
   type RiskMonitorEvent,
+  type ToolName,
   type Window,
 } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
@@ -189,7 +190,7 @@ function fallback(): ToolUseCasePort {
   }
 }
 
-function context(input: unknown, toolName = 'calculate_metrics'): ToolUseCaseContext {
+function context(input: Record<string, unknown>, toolName: ToolName = 'calculate_metrics'): ToolUseCaseContext {
   return { requestId: `request-${Math.random().toString(16).slice(2)}`, toolName, sessionId: 'session-1', input }
 }
 
@@ -310,7 +311,7 @@ describe('R1 metric persistence, recalculation, and audit integration', () => {
       getConfigSnapshotId: () => 'snapshot-1',
       clock: { now: () => now },
       fallback: fallback(),
-      alertSink: { alert: alert => alerts.push(alert) },
+      alertSink: { alert: (alert) => { alerts.push(alert) } },
     })
     const first = await useCase.execute(context(input({ metricKeys: ['tx_count'] })))
     const firstVersion = (first.output.results as Metric[])[0]?.calculationVersion ?? ''

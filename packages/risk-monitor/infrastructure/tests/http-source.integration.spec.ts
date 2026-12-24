@@ -392,7 +392,7 @@ describe('C6 HTTP collection over a real HTTPS server', () => {
     const parser = parserRegistry()
     const mismatched = createService({
       adapter,
-      config: configured({ port: server.port, endpoint: { tls: { serverName: 'wrong.example' } } }),
+      config: configured({ port: server.port, endpoint: { tls: { minVersion: 'TLSv1.2', serverName: 'wrong.example' } } }),
       registry: parser.registry,
     })
     const error = await expectCollectionError(() => mismatched.collect({ targetId: TARGET_ID, component: COMPONENT }), 'TLS_VERIFICATION_FAILED')
@@ -402,7 +402,7 @@ describe('C6 HTTP collection over a real HTTPS server', () => {
 
     const missingCa = createService({
       adapter,
-      config: configured({ port: server.port, endpoint: { tls: { caCertPath: join(tmpdir(), 'missing-c6-ca-cert.pem') } } }),
+      config: configured({ port: server.port, endpoint: { tls: { minVersion: 'TLSv1.2', caCertPath: join(tmpdir(), 'missing-c6-ca-cert.pem') } } }),
       registry: parser.registry,
     })
     await expectCollectionError(() => missingCa.collect({ targetId: TARGET_ID, component: COMPONENT }), 'TLS_VERIFICATION_FAILED')

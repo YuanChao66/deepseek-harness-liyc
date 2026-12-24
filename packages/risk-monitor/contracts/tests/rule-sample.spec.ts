@@ -58,13 +58,13 @@ describe('R3 rule DSL sample', () => {
       when: { kind: 'threshold', metric: 'unknown.metric', op: 'gt', value: 1 },
     }]))).toContain('UNKNOWN_METRIC_REF')
 
-    expect(() => businessConfigSchema.parse(withRules([{
-      ...first,
-      when: { kind: 'eval', expression: 'process.exit(1)' },
-    }]))).toThrow()
-    expect(() => businessConfigSchema.parse(withRules([{
-      ...first,
-      severity: 'HIGH',
-    }]))).toThrow()
+    expect(() => businessConfigSchema.parse({
+      ...withRules([first]),
+      ruleProfiles: [{ ...profile, rules: [{ ...first, when: { kind: 'eval', expression: 'process.exit(1)' } }] }],
+    })).toThrow()
+    expect(() => businessConfigSchema.parse({
+      ...withRules([first]),
+      ruleProfiles: [{ ...profile, rules: [{ ...first, severity: 'HIGH' }] }],
+    })).toThrow()
   })
 })

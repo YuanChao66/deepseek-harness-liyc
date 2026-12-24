@@ -162,7 +162,7 @@ function fallback(): ToolUseCasePort {
   return { execute: async () => FALLBACK_OUTPUT }
 }
 
-function toolContext(input: unknown): ToolUseCaseContext {
+function toolContext(input: Record<string, unknown>): ToolUseCaseContext {
   return { requestId: 'request-metrics-1', toolName: 'calculate_metrics', sessionId: 'session-1', input }
 }
 
