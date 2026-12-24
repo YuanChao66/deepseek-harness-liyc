@@ -47,6 +47,13 @@ async function activate(service: ConfigService): Promise<void> {
   await service.activateInitialSnapshot()
 }
 
+async function expectBusinessConfigError(promise: Promise<unknown>): Promise<RiskMonitorBusinessConfigError> {
+  const error = await promise.then(() => null, (reason: unknown) => reason)
+  expect(error).toBeInstanceOf(RiskMonitorBusinessConfigError)
+  if (!(error instanceof RiskMonitorBusinessConfigError)) throw new Error('expected RiskMonitorBusinessConfigError')
+  return error
+}
+
 describe('ConfigService snapshots', () => {
   it('activates an immutable initial snapshot with hashes, credential references, and audit', async () => {
     const { service, audit } = createService(async () => makeTestBusinessConfig())
@@ -305,5 +312,130 @@ describe('ConfigService credential references', () => {
       expect(text).not.toContain('RISK_MONITOR_MYSQL_RO')
       expect(text).not.toContain('RISK_MONITOR_WEBHOOK')
     }
+  })
+
+  it('binds source and component manifests to the committed snapshot id', async () => {
+    const { service } = createService(async () => makeTestBusinessConfig())
+    await activate(service)
+    const snapshot = await service.getActiveSnapshot()
+    if (snapshot === null) throw new Error('expected active snapshot')
+    const binding = await service.resolveBinding(snapshot.configSnapshotId)
+    expect(binding.config.sources[0]?.configSnapshotId).toBe(snapshot.configSnapshotId)
+    expect(binding.config.sources[0]?.mapping?.configSnapshotId).toBe(snapshot.configSnapshotId)
+    for (const manifest of binding.config.targets[0]?.mapping ?? []) {
+      expect(manifest.configSnapshotId).toBe(snapshot.configSnapshotId)
+    }
+
+    const reloaded = await service.reload({ expectedVersion: 1, reason: 'rebind', operator: 'admin-1' })
+    expect(reloaded.snapshot?.version).toBe(2)
+    const nextBinding = await service.bindNewWork()
+    expect(nextBinding.config.sources[0]?.mapping?.configSnapshotId).toBe(reloaded.snapshot?.configSnapshotId)
+    expect(nextBinding.config.targets[0]?.mapping?.[0]?.configSnapshotId).toBe(reloaded.snapshot?.configSnapshotId)
+  })
+
+  it('rejects snapshot content whose mappings are not bound to the snapshot id', async () => {
+    const backing = new InMemoryConfigSnapshotContentPort()
+    let tamper = false
+    const content: ConfigSnapshotContentPort = {
+      write: async (id, config) => backing.write(id, config),
+      read: async (id) => {
+        const config = await backing.read(id)
+        if (tamper) config.sources[0]!.mapping!.configSnapshotId = 'other-snapshot'
+        return config
+      },
+    }
+    const { service } = createService(async () => makeTestBusinessConfig(), undefined, content)
+    await activate(service)
+    const binding = await service.bindNewWork()
+    tamper = true
+    const error = await expectBusinessConfigError(service.resolveBinding(binding.snapshot.configSnapshotId))
+    expect(error).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(error.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'CONFIG_SNAPSHOT_BINDING_MISMATCH', path: 'sources.src-mysql.mapping.configSnapshotId' }),
+    ]))
+  })
+
+  it('rejects invalid mappings during load and activation without committing a snapshot', async () => {
+    const invalid = makeTestBusinessConfig()
+    invalid.targets[0]!.mapping = invalid.targets[0]!.mapping!.filter(manifest => manifest.component !== 'JAVA')
+    const { service } = createService(async () => invalid)
+    await expect(service.loadAndValidate()).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: [expect.objectContaining({ code: 'MISSING_COMPONENT_MAPPING' })],
+    })
+    expect(await service.getActiveSnapshot()).toBeNull()
+    expect(await service.listSnapshots()).toEqual([])
+  })
+
+  it('requires all eight components for production configs but allows an explicit test fixture subset', async () => {
+    const subset = makeTestBusinessConfig()
+    subset.targets[0]!.components = ['JAVA']
+    subset.targets[0]!.mapping = subset.targets[0]!.mapping!.filter(manifest => manifest.component === 'JAVA')
+    const fixture = createService(async () => subset)
+    await activate(fixture.service)
+    expect((await fixture.service.getActiveSnapshot())?.status).toBe('ACTIVE')
+
+    const production = structuredClone(subset)
+    production.provenance = 'PRODUCTION'
+    const rejected = createService(async () => production)
+    const missing = await expectBusinessConfigError(rejected.service.loadAndValidate())
+    expect(missing).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(missing.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'MISSING_COMPONENT_MAPPING' })]))
+    expect(await rejected.service.listSnapshots()).toEqual([])
+  })
+
+  it('rejects production configurations whose mappings are still test fixtures', async () => {
+    const production = makeTestBusinessConfig()
+    production.provenance = 'PRODUCTION'
+    const { service } = createService(async () => production)
+    const error = await expectBusinessConfigError(service.loadAndValidate())
+    expect(error).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(error.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'TEST_FIXTURE_COMPONENT_MAPPING' })]))
+    expect(await service.listSnapshots()).toEqual([])
+  })
+
+  it('rejects persisted production content that still uses fixture mappings', async () => {
+    const backing = new InMemoryConfigSnapshotContentPort()
+    let tamper = false
+    const content: ConfigSnapshotContentPort = {
+      write: async (id, config) => backing.write(id, config),
+      read: async (id) => {
+        const config = await backing.read(id)
+        if (tamper) config.provenance = 'PRODUCTION'
+        return config
+      },
+    }
+    const { service } = createService(async () => makeTestBusinessConfig(), undefined, content)
+    await activate(service)
+    const binding = await service.bindNewWork()
+    tamper = true
+    const error = await expectBusinessConfigError(service.resolveBinding(binding.snapshot.configSnapshotId))
+    expect(error).toMatchObject({ code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID' })
+    expect(error.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'TEST_FIXTURE_COMPONENT_MAPPING' })]))
+  })
+
+  it('allows a disabled source without mapping and schema while keeping it disabled', async () => {
+    const config = makeTestBusinessConfig()
+    config.sources[0] = { ...config.sources[0]!, enabled: false, mapping: null, sourceSchema: null }
+    const { service } = createService(async () => config)
+    await activate(service)
+    const binding = await service.bindNewWork()
+    expect(binding.config.sources[0]?.enabled).toBe(false)
+    expect(binding.config.sources[0]?.mapping).toBeNull()
+  })
+
+  it('keeps the active snapshot when a reload config fails mapping validation', async () => {
+    let current = makeTestBusinessConfig()
+    const { service } = createService(async () => current)
+    await activate(service)
+    const before = await service.getActiveSnapshot()
+    const invalid = structuredClone(current)
+    invalid.targets[0]!.mapping = invalid.targets[0]!.mapping!.filter(manifest => manifest.component !== 'JAVA')
+    current = invalid
+    const outcome = await service.reload({ expectedVersion: 1, reason: 'bad mapping', operator: 'admin-1' })
+    expect(outcome.snapshot).toBeNull()
+    expect(outcome.error).toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect((await service.getActiveSnapshot())?.configSnapshotId).toBe(before?.configSnapshotId)
+    expect(await service.listSnapshots()).toHaveLength(1)
   })
 })

@@ -11,6 +11,7 @@ import {
   SqlitePersistenceAdapter,
   exportAuditRecords,
 } from '@deepseek-ai/dsh-risk-monitor-infrastructure'
+import { SQLITE_SCHEMA_VERSION } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { RecordingLogger } from '@deepseek-ai/dsh-risk-monitor-testkit'
 import {
   T0,
@@ -168,10 +169,10 @@ describe('SqliteAuditAdapter and append-only audit persistence', () => {
       makeAuditRecord({ auditId: 'audit-2', action: 'tool.two', at: T1 }),
     ]
     const json = exportAuditRecords(records, { format: 'json', generatedAt: T0 })
-    expect(json.schemaVersion).toBe(2)
+    expect(json.schemaVersion).toBe(SQLITE_SCHEMA_VERSION)
     expect(json.generatedAt).toBe(T0)
     expect(json.hash).toMatch(/^[0-9a-f]{64}$/u)
-    expect(JSON.parse(json.content)).toMatchObject({ schemaVersion: 2, generatedAt: T0, records })
+    expect(JSON.parse(json.content)).toMatchObject({ schemaVersion: SQLITE_SCHEMA_VERSION, generatedAt: T0, records })
     const jsonl = exportAuditRecords(records, { format: 'jsonl', generatedAt: T0 })
     const lines = jsonl.content.trim().split('\n')
     expect(lines).toHaveLength(2)

@@ -105,3 +105,65 @@ export class RiskMonitorLifecycleError extends HarnessError {
     this.failures = failures
   }
 }
+
+/** Structured failure code for event standardization, lifecycle, and storage. */
+export type RiskMonitorEventErrorCode =
+  | 'RISK_MONITOR_EVENT_INVALID'
+  | 'RISK_MONITOR_EVENT_IMMUTABLE'
+  | 'RISK_MONITOR_EVENT_TRANSITION'
+  | 'RISK_MONITOR_EVENT_NOT_FOUND'
+  | 'RISK_MONITOR_IDEMPOTENCY_CONFLICT'
+
+/** An event failed validation, an illegal transition, immutability, or idempotency checks. */
+export class RiskMonitorEventError extends HarnessError {
+  /** Structured event failure code. */
+  readonly eventCode: RiskMonitorEventErrorCode
+
+  /**
+   * Create an event error.
+   * @param message - human-readable message.
+   * @param eventCode - structured failure code.
+   * @param options - optional error options.
+   */
+  constructor(message: string, eventCode: RiskMonitorEventErrorCode, options?: ErrorOptions) {
+    super(message, eventCode, options)
+    this.eventCode = eventCode
+  }
+}
+
+/** Structured failure code for risk lifecycle, evaluation, and manual cycle operations. */
+export type RiskMonitorRiskErrorCode =
+  | 'RISK_MONITOR_RISK_INPUT_INVALID'
+  | 'RISK_MONITOR_ILLEGAL_TRANSITION'
+  | 'RISK_MONITOR_ACTIVE_CYCLE_EXISTS'
+  | 'RISK_MONITOR_VERSION_CONFLICT'
+  | 'RISK_MONITOR_RISK_EVENT_NOT_FOUND'
+  | 'RISK_MONITOR_RISK_CYCLE_NOT_FOUND'
+  | 'RISK_MONITOR_RISK_STATE_INVALID'
+  | 'RISK_MONITOR_ATTACK_EVENT_NOT_FOUND'
+  | 'RISK_MONITOR_ATTACK_LINK_NOT_FOUND'
+  | 'RISK_MONITOR_ATTACK_LINK_EXISTS'
+  | 'RISK_MONITOR_ATTACK_LINK_STATE_INVALID'
+  | 'RISK_MONITOR_ATTACK_ASSOCIATION_UNAVAILABLE'
+  | 'RISK_MONITOR_PROPOSAL_NOT_FOUND'
+  | 'RISK_MONITOR_PROPOSAL_STATE_INVALID'
+  | 'RISK_MONITOR_PROPOSAL_TYPE_NOT_ALLOWED'
+  | 'RISK_MONITOR_PROPOSAL_TARGET_NOT_ALLOWED'
+  | 'RISK_MONITOR_PROPOSAL_RULE_UNAVAILABLE'
+
+/** A risk evaluation or manual risk-cycle operation failed a lifecycle or concurrency check. */
+export class RiskMonitorRiskError extends HarnessError {
+  /** Structured risk lifecycle failure code. */
+  readonly riskCode: RiskMonitorRiskErrorCode
+
+  /**
+   * Create a risk lifecycle error.
+   * @param message - human-readable message.
+   * @param riskCode - structured failure code.
+   * @param options - optional error options.
+   */
+  constructor(message: string, riskCode: RiskMonitorRiskErrorCode, options?: ErrorOptions) {
+    super(message, riskCode, options)
+    this.riskCode = riskCode
+  }
+}

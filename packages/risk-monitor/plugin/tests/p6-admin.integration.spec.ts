@@ -327,7 +327,7 @@ describe('P6 administrator channel runtime integration', () => {
     expect((await persistence.getRiskCycle(newCycleId))?.status).toBe('TRIGGERED')
     expect((await persistence.getRiskCycle('rc-1'))?.status).toBe('RECOVERED')
 
-    const observe = makeCommand('RISK_CYCLE_OBSERVE_START', 're-2', { initialStatus: 'NORMAL', reason: 'observe', expectedVersion: 1 })
+    const observe = makeCommand('RISK_CYCLE_OBSERVE_START', 're-2', { initialStatus: 'NORMAL', reason: 'observe', expectedVersion: 0 })
     const observeResult = await submit(commandDir, observe)
     expect(observeResult).toMatchObject({ status: 'COMPLETED', result: { riskEventId: 're-2', status: 'NORMAL' } })
     const observedCycleId = String((observeResult.result as Record<string, unknown>).riskCycleId)
@@ -345,8 +345,8 @@ describe('P6 administrator channel runtime integration', () => {
     expect(await persistence.listProposalReviews('prop-1')).toHaveLength(1)
 
     const catchup = makeCommand('CYCLE_CATCHUP', 'sched-5m', {
-      windowStart: '2026-01-01T00:00:00.000Z',
-      windowEnd: '2026-01-01T00:05:00.000Z',
+      windowStart: '2026-01-01T00:05:00.000Z',
+      windowEnd: '2026-01-01T00:10:00.000Z',
       reason: 'missed window',
     }, { expectedVersion: 1 })
     const catchupResult = await submit(commandDir, catchup)
@@ -370,11 +370,11 @@ describe('P6 administrator channel runtime integration', () => {
     expect((await runtime.getActiveSnapshot())?.version).toBe(3)
 
     const actions = [
-      'risk_cycle.close',
-      'risk_cycle.reopen',
-      'risk_cycle.observe_start',
-      'risk_cycle.unknown_resolve',
-      'proposal.review_record',
+      'risk.cycle.close',
+      'risk.cycle.reopen',
+      'risk.cycle.observe',
+      'risk.cycle.resolve_unknown',
+      'proposal.review.record',
       'inspection_cycle.catchup',
       'task.cancel',
       'config.reload',

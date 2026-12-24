@@ -30,13 +30,21 @@ Every transition and evaluation is a pure function. Callers read state from thei
 
 `applyTransition(table, from, event)` returns `{ ok: true, to, row }` for a listed transition and `{ ok: false, code: 'ILLEGAL_TRANSITION', message }` for an unlisted one. `allowedEvents(table, from)` lists the events legal in a state. The exported tables are `RISK_CYCLE_TRANSITIONS`, `PROPOSAL_TRANSITIONS`, `INSPECTION_CYCLE_TRANSITIONS`, `TASK_TRANSITIONS`, `EVENT_TRANSITIONS`, `NEW_EVENT_TRANSITIONS`, `EVENT_LIFECYCLE_TRANSITIONS`, `DELIVERY_TRANSITIONS`, and `OUTBOX_TRANSITIONS`. `taskStatusToCollectionStatus` maps a terminal task status to its collection status, and `deriveAttackEventStatus` and `deriveAttackEventSeverity` derive the AttackEvent view from linked cycles and severities.
 
+### Attack events
+
+`deriveLinkedAttackEventState` builds an AttackEvent view from links and their linked `RiskEvent`s and `RiskCycle`s: the highest linked severity, the linked risk event ids, and a status derived by `deriveAttackEventStatus` over all linked cycles, with `UNKNOWN` when there are no active links or cycle data is insufficient. `selectAttackAssociationCandidate` chooses the AttackEvent a rule hit associates with: an event already actively linked to the triggering RiskEvent, otherwise the latest open event of the same type within the configured window. `isActiveAttackEventLink`, `activeAttackEventLinks`, and `linkedRiskEventIds` expose link filtering.
+
+### Proposals
+
+`proposalCategoryOf` and `isProposalTypeInCategory` enforce the closed category-to-proposal-type mapping, and `proposalCatalogEntryFor` and `proposalCatalogAllows` validate a catalog entry against a type and target type. `isProposalTerminal` and `proposalNextOperations` expose the proposal state machine's terminal states and legal next operations without an approval or rejection path. `sameProposalIntent` compares risk event, risk cycle, category, and proposal type to decide whether a new draft replaces an earlier version or starts a new intent.
+
 ### Rule evaluation
 
 `evaluateRuleAst(ast, context)` evaluates a rule AST node to `TRUE`, `FALSE`, or `UNKNOWN` using the three-valued semantics. The caller supplies metric observations through `RuleEvaluationContext.getMetric`; a missing, `NULL`, or `INVALID` observation yields `UNKNOWN`. `evaluateRuleOutcomes` aggregates rule results into `HIT`, `INSUFFICIENT_DATA`, or `NO_HIT`.
 
 ### Scoring and recovery
 
-`computeScore(hitRuleScores, multiHitBonus)` returns `min(100, max(score) + bonus * (count - 1))`, or `null` for no hit. `scoreToSeverity(score, bands)` maps a score to a severity using the supplied bands (`DEFAULT_SEVERITY_BANDS` holds the frozen bands). `selectProposalRule(hitRules)` picks the highest-priority hit rule with a proposal type, breaking ties by ascending rule id. `updateRecoveryStreak` advances or resets the consecutive no-hit streak and reports whether the cycle recovered.
+`computeScore(hitRuleScores, multiHitBonus)` returns `min(100, max(score) + bonus * (count - 1))`, or `null` for no hit. `scoreToSeverity(score, bands)` maps a score to a severity using the supplied bands (`DEFAULT_SEVERITY_BANDS` holds the frozen bands). `selectProposalRule(hitRules)` picks the highest-priority hit rule with a proposal type, breaking ties by ascending rule id. `updateRecoveryStreak` advances the consecutive no-hit streak on `NO_HIT` with `NORMAL` data quality, resets it on `HIT`, leaves it unchanged otherwise, and reports recovery when the count reaches `requiredNoHitWindows`.
 
 -----
 
@@ -52,8 +60,10 @@ Every transition and evaluation is a pure function. Callers read state from thei
 | `src/enums.ts` | Closed enum value lists for every object, state, and query vocabulary |
 | `src/errors.ts` | Tool error codes with retry flags and task failure reasons |
 | `src/rules.ts` | Rule DSL AST schemas, literal and duration primitives, rule-set validation |
-| `src/objects.ts` | Domain objects, state enums, and category-to-proposal-type mapping |
+| `src/objects.ts` | Domain objects including `RiskEventHistory`, state enums, and category-to-proposal-type mapping |
 | `src/state-machines.ts` | Transition row type, lookup helpers, all transition tables, AttackEvent derivation, task-to-collection mapping |
+| `src/attack-events.ts` | AttackEvent link filtering, linked state derivation, and rule-hit association candidate selection |
+| `src/proposals.ts` | Proposal category mapping, catalog checks, terminal states, legal next operations, and intent comparison |
 | `src/scoring.ts` | Three-valued result type, severity bands, score and severity computation, proposal selection, recovery streak |
 | `src/rule-evaluation.ts` | Metric observation and evaluation context, AST evaluation over the rule DSL |
 | `src/index.ts` | Public re-exports |

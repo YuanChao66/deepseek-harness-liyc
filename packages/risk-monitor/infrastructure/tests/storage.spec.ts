@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { SCHEMA_V1_TABLES } from '@deepseek-ai/dsh-risk-monitor-contracts'
+import { ALL_SCHEMA_TABLES } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import { SqliteBootstrapStorageAdapter } from '@deepseek-ai/dsh-risk-monitor-infrastructure'
 
 const dirs: string[] = []
@@ -55,29 +55,41 @@ afterEach(async () => {
 })
 
 describe('SqliteBootstrapStorageAdapter', () => {
-  it('creates the schema directory, applies schema v1, and records the migration', async () => {
+  it('creates the schema directory, applies schema migrations, and records them', async () => {
     const sqlitePath = await tempDbPath()
     const adapter = createAdapter(sqlitePath, () => '2026-01-01T00:00:00.000Z')
     await adapter.openAndMigrate()
     await withRawDb(sqlitePath, (db) => {
       const rows = db.prepare('SELECT version, name, applied_at, checksum FROM schema_migration').all()
-      expect(rows).toHaveLength(2)
+      expect(rows).toHaveLength(4)
       expect(rows[0]).toMatchObject({
         version: 1,
         name: 'initial',
         applied_at: '2026-01-01T00:00:00.000Z',
       })
+      expect(rows[1]).toMatchObject({
+        version: 2,
+        name: 'append-only-guards',
+      })
+      expect(rows[2]).toMatchObject({
+        version: 3,
+        name: 'risk_event_history',
+      })
+      expect(rows[3]).toMatchObject({
+        version: 4,
+        name: 'outbox_report_context',
+      })
       expect(String((rows[0] as { checksum?: unknown }).checksum)).toMatch(/^[0-9a-f]{64}$/u)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()
       const names = new Set(tables.map(row => String((row as { name?: unknown }).name)))
-      for (const table of SCHEMA_V1_TABLES) expect(names.has(table)).toBe(true)
+      for (const table of ALL_SCHEMA_TABLES) expect(names.has(table)).toBe(true)
     })
     await adapter.close()
     const reopened = createAdapter(sqlitePath)
     await reopened.openAndMigrate()
     await withRawDb(sqlitePath, (db) => {
       const rows = db.prepare('SELECT version FROM schema_migration').all()
-      expect(rows).toHaveLength(2)
+      expect(rows).toHaveLength(4)
     })
   })
 

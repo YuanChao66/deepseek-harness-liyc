@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-testkit` 提供 risk-monitor 各包共享的测试替身：`RecordingLifecyclePorts` 按顺序记录每次生命周期端口调用并可模拟锁冲突，`RecordingToolUseCases` 记录工具调用并返回或抛出配置的结果，`FixedClock`、`SequentialIdGenerator`、`RecordingAuditPort`、`RecordingLogger` 与 `TestReadiness` 提供确定性行为，`makeTestRuntimeConfig` 与 `EMPTY_RECOVERY_SUMMARY` 提供合法默认值。它只用于测试支持，不会被 Host 插件加载。
+`@deepseek-ai/dsh-risk-monitor-testkit` 提供 risk-monitor 各包共享的测试替身：`RecordingLifecyclePorts` 按顺序记录每次生命周期端口调用并可模拟锁冲突，`RecordingToolUseCases` 记录工具调用并返回或抛出配置的结果，`FixedClock`、`SequentialIdGenerator`、`RecordingAuditPort`、`RecordingLogger` 与 `TestReadiness` 提供确定性行为，`makeTestRuntimeConfig`、`makeTestBusinessConfig` 与 `EMPTY_RECOVERY_SUMMARY` 提供合法默认值。它只用于测试支持，不会被 Host 插件加载。
 
 ## 目录
 
@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-`RecordingLifecyclePorts` 实现应用包的 `LifecyclePorts`。它的 `calls` 数组按调用顺序记录每个端口方法名，使生命周期测试可以断言精确的启动与关闭顺序。传入 `{ lockConflict: true, lockConflictOwner }` 可让 `lock.acquire` 抛出 `RiskMonitorLockConflictError`，设置 `recovery` 为某个 `RecoverySummary` 可控制 `storage.restore` 的返回值。`makeTestRuntimeConfig(overrides)` 返回符合模式的 `DshRuntimeConfig`，包含默认的 `logging` 轮转限制；`RecordingToolUseCases` 记录 `ToolUseCaseContext` 对象，并暴露可变的 `result` 与 `error` 字段供工具服务测试使用。
+`RecordingLifecyclePorts` 实现应用包的 `LifecyclePorts`。其 `calls` 数组按调用顺序包含每个端口方法名，使生命周期测试可以断言精确的启动与关闭顺序。传入 `{ lockConflict: true, lockConflictOwner }` 可让 `lock.acquire` 抛出 `RiskMonitorLockConflictError`，设置 `recovery` 为 `RecoverySummary` 可控制 `storage.restore` 的返回值。`makeTestRuntimeConfig(overrides)` 返回符合模式的 `DshRuntimeConfig`，包含默认 `logging` 轮转上限；`RecordingToolUseCases` 记录 `ToolUseCaseContext` 对象，并暴露可变的 `result` 与 `error` 字段供工具服务测试使用。`makeTestBusinessConfig(overrides)` 返回符合模式的 `BusinessConfig`，包含一个 MySQL 业务源、一个带 `errorClassMapping` 的 `MYSQL_LOG_TABLE` 日志源、一个命令模板声明 `keyword` 参数的 `SSH_FILE` 日志源，以及全局日志查询上限。
 
 -----
 

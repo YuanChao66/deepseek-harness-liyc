@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-risk-monitor-infrastructure` 为 Host 端口提供适配器：单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照存储、带迁移、备份、回滚、串行写入、快照读、风险聚合 Journal 记录、任务租约、取消、Outbox/Inbox 幂等、恢复、导出、演练、仅追加审计持久化与带审计 Evidence 保留删除的权威 SQLite 持久化、确定性调度器外壳、带 ACL 检查、Ed25519 签名或 OS 身份认证、命令与结果文件、崩溃恢复及审计的本地管理员命令 watcher、PII vault 与脱敏器、轮转 JSONL 日志器、Evidence 归档写入器、系统时钟与标识符生成器，以及未实现用例适配器。
+`@deepseek-ai/dsh-risk-monitor-infrastructure` 提供 Host 端口适配器：带 PID 与租约陈旧锁清理的单实例目录锁、YAML 业务配置加载器与运行时配置校验器、不可变配置快照内容存储、带事务迁移/迁移前备份/回滚/单写者串行化/快照读取/风险聚合 Journal 记录/任务租约/协作取消/Outbox 与 Inbox 幂等/启动恢复协调/导出与恢复演练的权威 SQLite 持久化、仅追加审计持久化与带审计的 Evidence 保留删除、只读 MySQL、SSH 与 HTTPS 数据源适配器、确定性调度器外壳、带 ACL 检查的本地管理员命令监视器（支持 Ed25519 签名或 OS 身份认证、命令与结果文件、崩溃恢复与审计）、PII vault 与脱敏器、轮转 JSONL 日志、Evidence 归档写入器、系统时钟与标识符生成器，以及不可用用例适配器。
 
 ## 目录
 
@@ -34,13 +34,29 @@ kind: "package-reference"
 
 ### SQLite 持久化
 
-`SqlitePersistenceAdapter`（同时以兼容别名 `SqliteBootstrapStorageAdapter` 导出）使用 `node:sqlite` 以 WAL 模式打开 SQLite 文件，并通过单个连接串行化所有写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，在向已有数据库应用待处理迁移前用 `VACUUM INTO` 创建备份，在单个事务中执行待处理迁移并重建索引（`REINDEX`）、校验完整性与外键；迁移失败时回滚并保留原数据库。`restore` 读取未完成工作摘要，不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，随后 `coordinateRecovery` 在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可幂等处理，RUNNING 巡检周期变为 UNKNOWN；每一步协调都写入审计记录。适配器还实现任务租约领取、心跳、过期与按持有者校验的释放；`TASK_CANCEL` 协作取消请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 时的 WAL 检查点。作为 `ConfigStorePort`，它持久化不可变配置快照，在同一事务中执行带审计记录的比较并交换激活与回滚状态转换，拒绝 `previousActiveStatus` 与观察到的活动快照不一致或版本已存在的提交，存储带幂等与重放检查的管理员命令与 nonce，为崩溃恢复列出已存管理员命令，并按幂等键查询或插入巡检周期。它还持久化提案与提案评审，并读取风险周期版本以支持乐观并发校验。
+`SqlitePersistenceAdapter`（同时导出兼容别名 `SqliteBootstrapStorageAdapter`）以 WAL 模式用 `node:sqlite` 打开 SQLite 文件，并通过单一连接串行化每次写入。`openAndMigrate` 检查 `schema_migration` 版本与校验和，对已有数据库在应用待执行迁移前创建 `VACUUM INTO` 备份，在单个事务中执行待执行迁移（含索引重建 `REINDEX`、完整性与外键校验），迁移失败时回滚并保留原数据库。待执行迁移包括 v2 的审计与 Evidence 仅追加触发器、v3 的 `risk_event_history`，以及 v4 为 `outbox` 增加的 `config_snapshot_id` 与 `source_versions_json`；schema 校验从适配器配置的迁移推导预期表。`restore` 读取未完成工作摘要而不改变数据库状态。`rebuildIndexes` 执行 `REINDEX`，`coordinateRecovery` 随后在单个事务中协调报告的工作：RUNNING 任务变为 UNKNOWN 并清除租约，PROCESSING Outbox 行变为 UNKNOWN，RECEIVED Inbox 行保持可供幂等处理，RUNNING 巡检周期变为 UNKNOWN；每个协调步骤都写入审计记录。适配器还实现任务租约领取、心跳、过期与属主校验释放；协作式 `TASK_CANCEL` 请求与 Worker 检查点；Outbox 领取、重试、UNKNOWN 与 SENT 转换；Inbox 去重与处理；固定快照读取；在单个读事务中按 rowid 顺序导出 JSON/JSONL；以及 `flushOutbox` 上的 WAL checkpoint。它通过 `putEvent` 与 `putEventLifecycle` 存储 `Event` 与 `EventLifecycle` 行：事件写入拒绝就地修改不可变字段、只允许合法状态转换、检测幂等键冲突，并在读回冻结的 schema v1 行时推导 `piiLevel`、`auditRef` 等仅契约字段。它通过 `putAttackEvent`、`insertAttackEventLink` 与 `putAttackEventLink` 持久化 AttackEvent 与仅追加 AttackEventLink，并按 id、攻击事件、风险事件与攻击类型读取；更新不存在的关联行以 `RISK_MONITOR_ATTACK_LINK_NOT_FOUND` 失败，失效时保留原 `validFrom` 并记录 `validTo`。它通过 `putProposal` 与 `insertProposalReview` 持久化 Proposal 与仅追加 ProposalReviewRecord，并按 id、风险事件、风险周期、到期时间与提案读取；`expiresAt` 不晚于扫描时间的已提交提案会被列为待过期。作为 `ConfigStorePort`，它持久化不可变配置快照，在单个事务中执行带审计记录的比较并交换激活与回滚转换，拒绝 `previousActiveStatus` 与观测到的活动快照不符或版本已存在的提交，存储带幂等与重放检查的管理员命令与 nonce，列出已存管理员命令用于恢复，并按幂等键查找或插入巡检周期。它还读取风险周期版本用于乐观并发检查。
 
-适配器还提供 `appendAuditRecord`（按审计 ID 幂等；不同记录复用已有 ID 时抛出 `RISK_MONITOR_AUDIT_CONFLICT`）、按动作、角色、执行者、含起点 `from`、不含终点 `to` 的时间窗与上限过滤的 `queryAuditRecords`、返回到期 Evidence 版本的 `listEvidenceOlderThan`，以及在单个事务中删除一个 Evidence 版本并插入保留审计记录的 `deleteEvidenceWithAudit`。`openAndMigrate` 应用模式 v2 触发器，使 `audit_log` 仅可追加、拒绝更新 `evidence`，并要求在删除 Evidence 行前存在成功的 `retention.evidence.delete` 审计记录。
+适配器还暴露 `appendAuditRecord`（按审计 id 幂等，不同记录复用已有 id 时抛 `RISK_MONITOR_AUDIT_CONFLICT`）、`queryAuditRecords`（按动作、执行者类型、执行者 id、含端点 `from`、不含端点 `to` 与 limit 过滤）、`listEvidenceOlderThan`（返回已过期的 Evidence 版本）与 `deleteEvidenceWithAudit`（在单个事务中删除一个 Evidence 版本并插入其保留审计记录）。`openAndMigrate` 应用 schema v2 触发器，使 `audit_log` 仅可追加、拒绝更新 `evidence`，并要求在删除 Evidence 行前存在成功的 `retention.evidence.delete` 审计记录。
+
+任务写事务为应用任务管理器提供按幂等键查找任务、按状态列出任务，以及租约行的读取、写入与删除。
+
+`PersistenceSnapshotReader` 与写事务按稳定创建顺序暴露 RiskEvent、RiskCycle、AttackEvent 与 Evidence 的全量读取器，写事务还暴露 `getOutbox` 以支持确定性报告触发复用。schema v4 的 `outbox` 表在逻辑载荷引用与哈希之外保存 `configSnapshotId` 与 `sourceVersions`，因此 `report-requested` 行可从 SQLite 读回这些字段。
+
+### SSH 采集源
+
+`Ssh2SourceClientFactory` 用 `ssh2` 实现应用 `SshSourceClientFactory` 端口。它在连接时解析 `username:password`、与端点用户名配对的裸密码，或带密码/私钥及可选口令的 JSON 对象形式的凭证。`hostVerifier` 回调将服务器主机密钥与配置的固定 SHA-256 指纹比较且永不跳过校验；不匹配以 `HOST_KEY_MISMATCH` 失败，错误中不包含凭证或主机地址。共享信号量执行 `maxConcurrentConnections`，等待空闲槽位并在 `close` 时释放。可重试的连接与命令失败（含超时）按 `maxAttempts` 与 `retryBackoffMs` 重试。命令由校验后的模板渲染为单引号 argv 令牌，通过 `exec` 执行，并受 `timeoutMs` 与 `maxBytes` 限制；超过 `maxBytes` 的输出被截断并报告 `truncated: true`，服务据此视为 `PARTIAL`，超时与非零退出映射为结构化 `TIMEOUT` 或 `EXEC_FAILED` 错误。
+
+### HTTPS 采集源
+
+`HttpsSourceClientFactory` 用 `node:https` 实现应用 `HttpSourceClientFactory` 端口。每次请求必须是绑定到已配置端点的只读 `GET`；适配器在打开连接前拒绝其他方法与控制字符。每次尝试都会重新解析端点主机，按 `allowedHosts` 与端点策略校验归一化主机，要求每个解析地址落在 `allowedCidrs` 与地址策略内，并把连接 lookup 固定到已校验地址，避免 DNS 在验证与连接之间重绑定。TLS 校验始终开启，可配置最低版本、可选 CA 证书与可选服务器名；不可信证书以 `TLS_VERIFICATION_FAILED` 失败。从不跟随重定向，遇到时以 `REDIRECT_BLOCKED` 失败。回环、私有、链路本地、元数据、保留、组播与未指定地址被阻止；`TEST_FIXTURE` 来源允许回环与私有地址，但绝不允许元数据或链路本地网段。响应体在 `maxBytes` 处截断并报告 `truncated: true`；超时、HTTP 状态失败、按端点与模板的速率限制及连接数限制映射为不含密钥的结构化错误。凭证仅作为 bearer `Authorization` 头发送，永不记录或持久化，可重试尝试会重新执行地址校验。共享信号量执行 `maxConcurrentRequests`。
+
+### MySQL 采集源
+
+`MySql2SourceClientFactory` 用 `mysql2/promise` 实现应用 `MySqlSourceClientFactory` 端口。它把配置的端点引用解析为主机、端口、数据库与可选 TLS，在连接时从 `user:password` 或 JSON 对象解析凭证值，且永不把凭证写入错误、日志或持久化状态。连接始终使用 `multipleStatements: false`、`dateStrings: true` 与以源超时为连接超时；连接后适配器发出 `SET SESSION TRANSACTION READ ONLY`，若会话无法变为只读则以 `READ_ONLY_REQUIRED` 拒绝连接。每次查询以 `QUERY_REJECTED` 拒绝多语句文本、注释、字面量与非 `SELECT` 语句，在 `START TRANSACTION READ ONLY` 中以绑定位置参数执行，即使超时也会回滚，并在请求的行数或字节上限处截断，分别报告 `ROW_LIMIT` 或 `BYTE_LIMIT`。驱动失败映射为带固定无密钥消息的 `QUERY_TIMEOUT`、`AUTHENTICATION_FAILED`、`QUERY_REJECTED` 或 `DATA_SOURCE_UNAVAILABLE`。同一工厂为 `MYSQL_LOG_TABLE` 源的 `collect_application_logs` 与 MySQL 日志源的 `query_application_logs` 服务；应用服务把每个过滤条件与时间边界绑定为位置参数，并利用适配器的行与字节截断报告 `PARTIAL` 结果。
 
 ### 导出与恢复演练
 
-`exportRiskMonitorDatabase` 把每个冻结模式表写成 JSON 或 JSONL，带 `schemaVersion`、`generatedAt` 与对规范化行计算的确定性 SHA-256 哈希。`createDatabaseBackup` 使用 `VACUUM INTO`。`runRecoveryDrill` 把迁移前备份恢复到目标路径，通过适配器迁移，并校验模式版本、`PRAGMA integrity_check`、外键与表计数。在仓库根目录运行脚本：
+`exportRiskMonitorDatabase` 把每个模式表（包括 `risk_event_history`）写成 JSON 或 JSONL，带 `schemaVersion`、`generatedAt` 与对规范化行计算的确定性 SHA-256 哈希。`createDatabaseBackup` 使用 `VACUUM INTO`。`runRecoveryDrill` 把迁移前备份恢复到目标路径，通过适配器迁移，并校验当前模式版本、`PRAGMA integrity_check`、外键与表计数。在仓库根目录运行脚本：
 
 ```sh
 pnpm exec tsx packages/risk-monitor/infrastructure/scripts/export.ts --db data/risk-monitor.sqlite --output export.json --format json
@@ -77,7 +93,10 @@ pnpm exec tsx packages/risk-monitor/infrastructure/scripts/recovery-drill.ts --b
 | `src/runtime-config.ts` | 校验 Host 配置的 `RuntimeConfigAdapter` |
 | `src/business-config.ts` | 加载并校验业务 YAML 的 `YamlBusinessConfigAdapter` |
 | `src/config-snapshot-content.ts` | 保存不可变配置快照旁路文件的 `FileConfigSnapshotContentAdapter` |
-| `src/persistence.ts` | `SqlitePersistenceAdapter`：迁移、备份与回滚、事务、租约、Outbox/Inbox、恢复协调、导出、配置快照与管理员命令 |
+| `src/persistence.ts` | `SqlitePersistenceAdapter`：迁移、备份与回滚、事务、租约、Outbox/Inbox、攻击事件、关联与 Proposal 持久化、恢复协调、导出、配置快照与管理员命令 |
+| `src/mysql-source.ts` | `MySql2SourceClientFactory`：只读 MySQL 连接、参数化单语句查询、截断与脱敏错误映射 |
+| `src/ssh-source.ts` | `Ssh2SourceClientFactory`：固定主机密钥校验、凭证解析、并发与重试上限、只读命令执行、输出截断与脱敏错误映射 |
+| `src/http-source.ts` | `HttpsSourceClientFactory`：固定 HTTPS GET 传输、TLS 校验、主机/地址白名单与 DNS 重绑定检查、重定向拒绝、响应上限、速率限制、并发与重试上限以及脱敏错误映射 |
 | `src/storage.ts` | 以 `SqliteBootstrapStorageAdapter` 兼容再导出持久化适配器 |
 | `src/export.ts` | 带确定性哈希的 JSON/JSONL 导出与 `VACUUM INTO` 备份 |
 | `src/recovery-drill.ts` | 备份恢复与迁移后完整性演练 |
@@ -126,3 +145,8 @@ P2 用权威持久化适配器替换引导存储，同时保持 P1 的 `StorageP
 - 凭证解析已在应用包中实现；PII vault、脱敏与结构化日志在此实现，外部日志投递与完整的 TBD-012 PII 字段分类仍暂缓。管理员命令 watcher 传输在此由 `AdminCommandAdapter` 实现；其目录 ACL 检查依赖本机平台（POSIX 仅所有者模式与 Windows `icacls` 宽泛写权限拒绝）。配置快照持久化与配置存储在此实现；配置服务与回滚策略位于应用包。
 - 调用 `RetentionPort.run` 时会删除到期 Evidence 并清理 PII vault 令牌；周期性保留调度触发仍暂缓。保留周期由业务 YAML 承载；Host 配置只增加日志轮转与配额上限。
 - `DeterministicSchedulerAdapter` 不执行定时采集，`UnavailableToolUseCaseAdapter` 在业务用例实现前对每个业务工具返回结构化 `INTERNAL_ERROR`。
+- `tests/mysql-source.integration.spec.ts` 中的真实 MySQL 集成测试由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，未设置变量时跳过；其余单元与集成测试使用注入的假源客户端。生产表与列映射依赖 TBD-001 与 G1，仓库只附带 `TEST_FIXTURE` 样例。
+- 插件运行时构造 `MySql2SourceClientFactory` 时不带部署 MySQL 端点配置（`resolveProfile` 返回 `undefined`），因为运行时配置没有 MySQL 端点块；嵌入方与测试注入工厂。应用日志集成测试用进程内 `ssh2` 服务器覆盖 `SSH_FILE` 查询、用注入的假 MySQL 源客户端覆盖日志表采集；真实 MySQL 测试仍由 `RISK_MONITOR_MYSQL_TEST_URL` 门控，生产日志源映射依赖 TBD-001 与 G1。
+- `tests/ssh-source.integration.spec.ts` 中的 SSH 集成测试用临时 RSA 主机密钥启动进程内 `ssh2` 服务器；生产端点与命令模板依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例。C7 的测试夹具组件指标解析器由 `tests/component-mapping.integration.spec.ts` 通过真实 SSH 连接验证；这些测试夹具不替代生产验收。
+- `tests/http-source.integration.spec.ts` 中的 HTTP 集成测试用临时自签证书与 `TEST_FIXTURE` 来源启动进程内 `https` 服务器；生产端点依赖 TBD-002 与 G1，仓库只附带 `TEST_FIXTURE` 样例。C7 的测试夹具组件指标解析器由 `tests/component-mapping.integration.spec.ts` 通过真实 HTTPS 连接验证；这些测试夹具不替代生产验收。
+- `tests/component-mapping.integration.spec.ts` 通过真实 SSH 与 HTTPS 传输和 `TEST_FIXTURE` 解析器注册表采集八类组件的最小指标集，断言缺失的必需指标存储为 `null` 的 `PARTIAL` 观测而不是零，并把无法解析的响应按清单的失败映射处理。

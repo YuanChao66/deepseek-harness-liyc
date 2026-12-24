@@ -9,8 +9,8 @@
   en: bd69f920ea3c637f
   zh: 7d07bd18083c9ab0
 /deepseek-ai-dsh-risk-monitor-infrastructure/summary:
-  en: 5c4cd18cb21b531b
-  zh: 7804f8762added40
+  en: 19b16addb6b4afdc
+  zh: 73770d98f17e150d
 /deepseek-ai-dsh-risk-monitor-infrastructure/table-of-contents:
   en: b04936ef3db07bfb
   zh: 1df90e1f0f378878
@@ -24,11 +24,20 @@
   en: d4ce100e98c04270
   zh: 9aa8a1a35a3e3537
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/sqlite-persistence:
-  en: 07be630c1e09fd8c
-  zh: e10c72e5eee2ed27
+  en: dc29c9687401e16d
+  zh: dbf51a366aedc818
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/ssh-collection-source:
+  en: 8759db1d9bf85d70
+  zh: 0e3a6c779049ea6c
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/https-collection-source:
+  en: c0425fb4a091c87e
+  zh: 519d5239afbf96f5
+/deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/mysql-collection-source:
+  en: 3a48d8c591d271b6
+  zh: ac2ebf68b64c9d98
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/export-and-recovery-drill:
-  en: 475dca0e13a4060c
-  zh: f173a9aae0ddb7d7
+  en: c9d5754462adb597
+  zh: 92e3e0d56ac2358a
 /deepseek-ai-dsh-risk-monitor-infrastructure/use-this-package/scheduler-administrator-and-system-adapters:
   en: 047afae293ddaf4a
   zh: 57e1adbe986455dd
@@ -42,8 +51,8 @@
   en: b44d2d498ab4e69f
   zh: cc341fcc1a8f9c41
 /deepseek-ai-dsh-risk-monitor-infrastructure/understand-the-implementation:
-  en: 739e786bccdd78c8
-  zh: b34e6e2cf28503d9
+  en: 4573c4bcf943f50b
+  zh: 51ebb9307a580e6f
 /deepseek-ai-dsh-risk-monitor-infrastructure/further-exploration:
   en: 4a245876db397542
   zh: a19cf04f61fc7797
@@ -51,5 +60,5 @@
   en: 58951a764e9fd179
   zh: 5b41d5e838aca828
 /deepseek-ai-dsh-risk-monitor-infrastructure/known-limitations-and-deferred-work:
-  en: 41eacd03699b0571
-  zh: b74189f2c886203f
+  en: 4f53506d8ee6163a
+  zh: 508941567a6db57a

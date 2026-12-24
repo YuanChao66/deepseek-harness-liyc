@@ -163,6 +163,56 @@ describe('risk-monitor configuration runtime integration', () => {
     expect(toolsCalls).toEqual([])
   })
 
+  it('fails startup on an invalid mapping or schema drift before acquiring the lock', async () => {
+    const dir = await makeTempDir()
+    const sample = await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8')
+    const invalidMappingPath = join(dir, 'invalid-mapping.yaml')
+    await writeFile(
+      invalidMappingPath,
+      sample.replace(
+        '- { metricKey: QPS, unit: count/s, aggregation: AVG, window: 1m, required: true }',
+        '- { metricKey: Other, unit: count/s, aggregation: AVG, window: 1m, required: true }',
+      ),
+      'utf8',
+    )
+    const toolsCalls: string[] = []
+    const runtime = await createRuntime({
+      audit: new RecordingAuditPort(),
+      logger: new RecordingLogger(),
+      tools: recordingRegistrar(toolsCalls),
+    })
+    await expect(runtime.start(realConfig(dir, invalidMappingPath))).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: expect.arrayContaining([expect.objectContaining({ code: 'MISSING_COMPONENT_METRIC' })]),
+    })
+    expect(runtime.state).toBe('failed')
+    expect(runtime.readiness.isReady()).toBe(false)
+    expect(existsSync(join(dir, '.risk-monitor.lock'))).toBe(false)
+    expect(toolsCalls).toEqual([])
+
+    const driftPath = join(dir, 'drift.yaml')
+    await writeFile(
+      driftPath,
+      sample.replace(
+        '- { name: created_at, type: datetime, nullable: false }',
+        '- { name: created_at, type: datetime, nullable: false }\n        - { name: extra_col, type: string, nullable: true }',
+      ),
+      'utf8',
+    )
+    const second = await createRuntime({
+      audit: new RecordingAuditPort(),
+      logger: new RecordingLogger(),
+      tools: recordingRegistrar(toolsCalls),
+    })
+    await expect(second.start(realConfig(dir, driftPath))).rejects.toMatchObject({
+      code: 'RISK_MONITOR_BUSINESS_CONFIG_INVALID',
+      issues: expect.arrayContaining([expect.objectContaining({ code: 'UNKNOWN_SOURCE_COLUMN' })]),
+    })
+    expect(second.state).toBe('failed')
+    expect(existsSync(join(dir, '.risk-monitor.lock'))).toBe(false)
+    expect(toolsCalls).toEqual([])
+  })
+
   it('retains the active snapshot and warns when a running reload is invalid', async () => {
     const dir = await makeTempDir()
     const configPath = join(dir, 'business-config.yaml')
@@ -178,7 +228,7 @@ describe('risk-monitor configuration runtime integration', () => {
     const before = await runtime.getActiveSnapshot()
     expect(before).toMatchObject({ version: 1, status: 'ACTIVE' })
     const sample = await readFile(SAMPLE_BUSINESS_CONFIG, 'utf8')
-    await writeFile(configPath, sample.replace('      sourceId: src-mysql-tx\n', '      sourceId: src-missing\n'), 'utf8')
+    await writeFile(configPath, sample.replace('      sourceId: src-mysql-tx\n      template:', '      sourceId: src-missing\n      template:'), 'utf8')
     const result = await runtime.adminCommands.handle(adminCommand(
       'CONFIG_RELOAD',
       reloadPayload(1, 'invalid reload'),
@@ -278,7 +328,7 @@ describe('risk-monitor configuration runtime integration', () => {
       logger: new RecordingLogger(),
       tools: recordingRegistrar([]),
     })
-    await runtime.start(realConfig(dir, configPath))
+    await runtime.start({ ...realConfig(dir, configPath), scheduler: { enabled: false } })
     const v1 = await runtime.getActiveSnapshot()
     const adapter = runtime.persistence
     expect(adapter).toBeInstanceOf(SqlitePersistenceAdapter)

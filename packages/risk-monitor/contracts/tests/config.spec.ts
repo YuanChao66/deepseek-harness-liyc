@@ -75,6 +75,7 @@ const metricDefinitions: MetricProfileConfig['metrics'] = [
 
 const businessConfig: BusinessConfig = {
   schemaVersion: '1.0',
+  provenance: 'TEST_FIXTURE',
   schedule: {
     scheduleId: 'default',
     timezone: 'Asia/Shanghai',
@@ -83,6 +84,13 @@ const businessConfig: BusinessConfig = {
     missedWindowPolicy: 'MARK_MISSED',
     catchUpPolicy: 'LATEST_ONLY',
     enabled: true,
+  },
+  concurrency: {
+    global: 8,
+    collection: 3,
+    evaluation: 2,
+    notification: 1,
+    report: 1,
   },
   sources: [
     {
@@ -96,7 +104,57 @@ const businessConfig: BusinessConfig = {
       maxRows: 10000,
       maxBytes: 1048576,
       readOnly: true,
-      fieldWhitelist: ['subjectId', 'accountId', 'authResult', 'sourceIp', 'channel', 'applicationId'],
+      fieldWhitelist: [
+        'id', 'subject_id', 'account_id', 'auth_result', 'source_ip', 'channel', 'application_id', 'event_time', 'updated_at',
+      ],
+      enabled: true,
+      mapping: {
+        mappingId: 'login-mapping',
+        version: '1',
+        sourceId: 'biz-mysql',
+        eventType: 'LOGIN',
+        table: 'login_events',
+        primaryKey: ['id'],
+        eventTimeColumn: 'event_time',
+        eventTimeFormat: 'Asia/Shanghai timestamp',
+        sourceVersionColumn: 'updated_at',
+        watermark: { type: 'TIMESTAMP', column: 'updated_at', initialValue: '1970-01-01T00:00:00.000Z', overlapMs: 5000 },
+        deleteSemantics: 'NONE',
+        statusMapping: [
+          { sourceValue: 'OK', normalizedValue: 'SUCCESS' },
+          { sourceValue: 'FAIL', normalizedValue: 'AUTH_FAILURE' },
+        ],
+        fieldMappings: [
+          { sourceColumn: 'subject_id', targetField: 'subjectId', type: 'string', transform: 'trim', required: true, piiClass: 'SUBJECT' },
+          { sourceColumn: 'account_id', targetField: 'accountId', type: 'string', transform: 'trim', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'auth_result', targetField: 'authResult', type: 'enum', transform: 'statusMapping', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'source_ip', targetField: 'sourceIp', type: 'string', transform: 'trim', required: true, piiClass: 'SUBJECT' },
+          { sourceColumn: 'channel', targetField: 'channel', type: 'string', transform: 'trim', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'application_id', targetField: 'applicationId', type: 'string', transform: 'trim', required: true, piiClass: 'NONE' },
+        ],
+        piiFields: [
+          { field: 'subjectId', class: 'SUBJECT', tokenize: true, retention: '90d' },
+          { field: 'sourceIp', class: 'SUBJECT', tokenize: true, retention: '90d' },
+        ],
+        schemaDrift: { mode: 'QUARANTINE', maxUnknownColumns: 0 },
+        timezone: 'Asia/Shanghai',
+        configSnapshotId: null,
+      },
+      sourceSchema: {
+        table: 'login_events',
+        statusValues: ['OK', 'FAIL'],
+        columns: [
+          { name: 'id', type: 'string', nullable: false },
+          { name: 'subject_id', type: 'string', nullable: false },
+          { name: 'account_id', type: 'string', nullable: false },
+          { name: 'auth_result', type: 'enum', nullable: false },
+          { name: 'source_ip', type: 'string', nullable: false },
+          { name: 'channel', type: 'string', nullable: false },
+          { name: 'application_id', type: 'string', nullable: false },
+          { name: 'event_time', type: 'datetime', nullable: false },
+          { name: 'updated_at', type: 'datetime', nullable: false },
+        ],
+      },
     },
     {
       sourceId: 'app-log-mysql',
@@ -109,12 +167,90 @@ const businessConfig: BusinessConfig = {
       maxRows: 5000,
       maxBytes: 1048576,
       readOnly: true,
-      fieldWhitelist: ['timestamp', 'level', 'logger', 'message', 'applicationId', 'traceId'],
+      fieldWhitelist: ['id', 'application_id', 'ts', 'level', 'logger', 'message'],
+      enabled: true,
+      mapping: {
+        mappingId: 'app-log-mapping',
+        version: '1',
+        sourceId: 'app-log-mysql',
+        eventType: 'APPLICATION_LOG',
+        table: 'app_logs',
+        primaryKey: ['id'],
+        eventTimeColumn: 'ts',
+        eventTimeFormat: 'UTC timestamp',
+        watermark: { type: 'TIMESTAMP', column: 'ts', initialValue: '1970-01-01T00:00:00.000Z', overlapMs: 60000 },
+        deleteSemantics: 'NONE',
+        statusMapping: [],
+        fieldMappings: [
+          { sourceColumn: 'application_id', targetField: 'applicationId', type: 'string', transform: 'trim', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'ts', targetField: 'timestamp', type: 'datetime', transform: 'toUtcIso', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'level', targetField: 'level', type: 'enum', transform: 'none', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'logger', targetField: 'logger', type: 'string', transform: 'trim', required: true, piiClass: 'NONE' },
+          { sourceColumn: 'message', targetField: 'message', type: 'string', transform: 'trim', required: true, piiClass: 'NONE' },
+        ],
+        piiFields: [],
+        schemaDrift: { mode: 'QUARANTINE', maxUnknownColumns: 0 },
+        timezone: 'UTC',
+        configSnapshotId: null,
+      },
+      sourceSchema: {
+        table: 'app_logs',
+        columns: [
+          { name: 'id', type: 'string', nullable: false },
+          { name: 'application_id', type: 'string', nullable: false },
+          { name: 'ts', type: 'datetime', nullable: false },
+          { name: 'level', type: 'enum', nullable: false },
+          { name: 'logger', type: 'string', nullable: false },
+          { name: 'message', type: 'string', nullable: false },
+        ],
+      },
     },
   ],
   targets: [
-    { targetId: 'app-1', hostRef: 'host:app-1', components: ['JAVA', 'TOMCAT'], enabled: true },
+    {
+      targetId: 'app-1',
+      hostRef: 'host:app-1',
+      components: ['JAVA', 'TOMCAT'],
+      enabled: true,
+      mapping: [componentManifest('JAVA'), componentManifest('TOMCAT')],
+    },
   ],
+  commandTemplates: [
+    {
+      commandTemplateId: 'template-java',
+      version: '1',
+      command: ['cat', '/opt/risk-monitor/metrics/java.json'],
+      readOnly: true,
+      timeoutMs: 5000,
+      maxBytes: 65536,
+    },
+    {
+      commandTemplateId: 'template-tomcat',
+      version: '1',
+      command: ['cat', '/opt/risk-monitor/metrics/tomcat.json'],
+      readOnly: true,
+      timeoutMs: 5000,
+      maxBytes: 65536,
+    },
+  ],
+  ssh: {
+    endpoints: [
+      {
+        endpointRef: 'host:java',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'risk-monitor',
+        hostKeyFingerprints: ['SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'],
+      },
+      {
+        endpointRef: 'host:tomcat',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'risk-monitor',
+        hostKeyFingerprints: ['SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'],
+      },
+    ],
+  },
   metricProfiles: [
     {
       metricProfileId: 'default-metrics',
@@ -154,8 +290,8 @@ const businessConfig: BusinessConfig = {
     ],
   },
   proposalCatalog: [
-    { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW', 'ACCOUNT_LOCK'] },
-    { category: 'GENERAL', proposalTypes: ['ESCALATE'] },
+    { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW', 'ACCOUNT_LOCK'], allowedTargets: ['ACCOUNT'] },
+    { category: 'GENERAL', proposalTypes: ['ESCALATE'], allowedTargets: ['SERVICE', 'ACCOUNT'] },
   ],
   notification: {
     types: ['CYCLE_COMPLETED', 'RISK_ALERT', 'COVERAGE_ALERT', 'DELIVERY_FAILURE'],
@@ -198,7 +334,13 @@ const businessConfig: BusinessConfig = {
       otherSyncMs: 5000,
       asyncCreateMs: 5000,
     },
+    sortWhitelist: ['UPDATED_DESC', 'CREATED_DESC', 'SEVERITY_DESC'],
   },
+  reportTrigger: {
+    enabled: true,
+    triggers: { newRisk: true, cycleCompleted: true, recovery: true, manualClose: true },
+  },
+  logSources: [],
 }
 
 const transactionManifest: SourceMappingManifest = {
@@ -209,6 +351,7 @@ const transactionManifest: SourceMappingManifest = {
   table: 'login_events',
   primaryKey: ['id'],
   eventTimeColumn: 'event_time',
+  eventTimeFormat: 'Asia/Shanghai timestamp',
   sourceVersionColumn: 'updated_at',
   watermark: { type: 'TIMESTAMP', column: 'updated_at', initialValue: '1970-01-01T00:00:00.000Z', overlapMs: 5000 },
   deleteSemantics: 'NONE',
@@ -251,7 +394,7 @@ function componentManifest(component: ComponentMappingManifest['component']): Co
       window: '1m',
       required: true,
     })),
-    failureMapping: { unavailable: 'DATA_SOURCE_UNAVAILABLE' },
+    failureMapping: { connectFailed: 'TASK_ERROR', timeout: 'TASK_ERROR', outputLimit: 'DATA_QUALITY', parseFailed: 'DATA_QUALITY' },
     sampleInterval: '1m',
     timeoutMs: 5000,
     maxBytes: 65536,
@@ -301,6 +444,64 @@ describe('business config', () => {
     expect(validateBusinessConfig(parsed)).toEqual([])
     expect(businessConfigSchema.safeParse({ ...businessConfig, admin: {} }).success).toBe(false)
     expect(businessConfigSchema.safeParse({ ...businessConfig, tenantId: 'tenant-1' }).success).toBe(false)
+  })
+
+  it('requires five positive integer concurrency budgets and rejects unknown keys', () => {
+    const { concurrency: _concurrency, ...withoutConcurrency } = businessConfig
+    expect(businessConfigSchema.safeParse(withoutConcurrency).success).toBe(false)
+    for (const bad of [
+      { ...businessConfig.concurrency, global: 0 },
+      { ...businessConfig.concurrency, collection: -1 },
+      { ...businessConfig.concurrency, evaluation: 1.5 },
+      { global: 8, collection: 3, evaluation: 2, notification: 1 },
+      { ...businessConfig.concurrency, extra: 1 },
+    ]) {
+      expect(businessConfigSchema.safeParse({ ...businessConfig, concurrency: bad }).success).toBe(false)
+    }
+    const parsed = businessConfigSchema.parse(businessConfig)
+    expect(parsed.concurrency).toEqual({ global: 8, collection: 3, evaluation: 2, notification: 1, report: 1 })
+  })
+
+  it('accepts an optional late-data policy and defaults version retention to two', () => {
+    const withoutLateData = businessConfigSchema.parse(businessConfig)
+    expect(withoutLateData.lateData).toBeUndefined()
+    const withThreshold = businessConfigSchema.parse({
+      ...businessConfig,
+      lateData: { threshold: '1h' },
+    })
+    expect(withThreshold.lateData).toEqual({ threshold: '1h', recalcVersionRetention: 2 })
+    const explicit = businessConfigSchema.parse({
+      ...businessConfig,
+      lateData: { threshold: '30m', recalcVersionRetention: 3 },
+    })
+    expect(explicit.lateData).toEqual({ threshold: '30m', recalcVersionRetention: 3 })
+  })
+
+  it('rejects an invalid late-data threshold or retention limit', () => {
+    expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '0m' } }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', recalcVersionRetention: 0 } }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({ ...businessConfig, lateData: { threshold: '1h', extra: true } }).success).toBe(false)
+  })
+
+  it('defaults the risk recovery policy and rejects invalid values', () => {
+    const { risk: _risk, ...withoutRisk } = businessConfig
+    const defaults = businessConfigSchema.parse(withoutRisk)
+    expect(defaults.risk).toEqual({ requiredNoHitWindows: 2, dataQualityRequired: 'NORMAL' })
+    const explicit = businessConfigSchema.parse({
+      ...businessConfig,
+      risk: { requiredNoHitWindows: 3, dataQualityRequired: 'NORMAL' },
+    })
+    expect(explicit.risk).toEqual({ requiredNoHitWindows: 3, dataQualityRequired: 'NORMAL' })
+    for (const bad of [
+      { requiredNoHitWindows: 0 },
+      { requiredNoHitWindows: -1 },
+      { requiredNoHitWindows: 1.5 },
+      { requiredNoHitWindows: '2' },
+      { dataQualityRequired: 'STALE' },
+      { dataQualityRequired: 'NORMAL', extra: true },
+    ]) {
+      expect(businessConfigSchema.safeParse({ ...businessConfig, risk: bad }).success).toBe(false)
+    }
   })
 
   it('rejects non-POSIX credential reference values', () => {
@@ -367,10 +568,26 @@ describe('business config', () => {
     ).toEqual(expect.arrayContaining(['SCORING_BANDS_COVERAGE', 'SCORING_BANDS_ORDER']))
     expect(
       validateProposalCatalog([
-        { category: 'ACCOUNT', proposalTypes: ['IP_BLOCK'] },
-        { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW'] },
+        { category: 'ACCOUNT', proposalTypes: ['IP_BLOCK'], allowedTargets: ['ACCOUNT'] },
+        { category: 'ACCOUNT', proposalTypes: ['ACCOUNT_REVIEW'], allowedTargets: ['ACCOUNT'] },
       ]).map(issue => issue.code),
     ).toEqual(expect.arrayContaining(['INVALID_PROPOSAL_TYPE', 'DUPLICATE_PROPOSAL_CATEGORY']))
+  })
+
+  it('defaults the proposal expiry policy and requires allowed targets in the catalog', () => {
+    expect(businessConfigSchema.parse(businessConfig).proposalExpiry).toEqual({ submittedTtl: '7d', sweepInterval: '1m' })
+    expect(() =>
+      businessConfigSchema.parse({
+        ...businessConfig,
+        proposalCatalog: [{ category: 'GENERAL', proposalTypes: ['ESCALATE'] }],
+      }),
+    ).toThrow()
+    expect(() =>
+      businessConfigSchema.parse({
+        ...businessConfig,
+        proposalExpiry: { submittedTtl: 'forever' },
+      }),
+    ).toThrow()
   })
 
   it('rejects unknown references and invalid rules in a business config', () => {
@@ -412,6 +629,62 @@ describe('business config', () => {
     const codes = validateBusinessConfig(broken).map(issue => issue.code)
     expect(codes).toContain('DUPLICATE_SOURCE_ID')
     expect(codes).toContain('UNKNOWN_QUERY_SOURCE')
+  })
+
+  it('defaults the query sort whitelist and report trigger flags', () => {
+    const parsed = businessConfigSchema.parse({
+      ...businessConfig,
+      queries: {
+        templates: businessConfig.queries.templates,
+        limits: businessConfig.queries.limits,
+      },
+      reportTrigger: undefined,
+    })
+    expect(parsed.queries.sortWhitelist).toEqual(['UPDATED_DESC', 'CREATED_DESC', 'SEVERITY_DESC'])
+    expect(parsed.reportTrigger).toEqual({
+      enabled: true,
+      triggers: { newRisk: true, cycleCompleted: true, recovery: true, manualClose: true },
+    })
+  })
+
+  it('rejects an empty, duplicate, or unknown query sort whitelist', () => {
+    for (const sortWhitelist of [[], ['UPDATED_DESC', 'UPDATED_DESC'], ['SEVERITY_ASC']]) {
+      const result = businessConfigSchema.safeParse({
+        ...businessConfig,
+        queries: { ...businessConfig.queries, sortWhitelist },
+      })
+      expect(result.success).toBe(false)
+    }
+  })
+
+  it('rejects risk query limits above the hard cap or with default above max', () => {
+    const overDefault = validateBusinessConfig({
+      ...businessConfig,
+      queries: {
+        ...businessConfig.queries,
+        limits: { ...businessConfig.queries.limits, risksDefault: 201 },
+      },
+    })
+    expect(overDefault.map(issue => issue.code)).toContain('RISK_QUERY_LIMIT_INVALID')
+    const overMax = validateBusinessConfig({
+      ...businessConfig,
+      queries: {
+        ...businessConfig.queries,
+        limits: { ...businessConfig.queries.limits, risksMax: 201 },
+      },
+    })
+    expect(overMax.map(issue => issue.code)).toContain('RISK_QUERY_LIMIT_INVALID')
+  })
+
+  it('rejects unknown report trigger flags and keys', () => {
+    expect(businessConfigSchema.safeParse({
+      ...businessConfig,
+      reportTrigger: { enabled: true, triggers: { newRisk: true, extra: true } },
+    }).success).toBe(false)
+    expect(businessConfigSchema.safeParse({
+      ...businessConfig,
+      reportTrigger: { enabled: true, templates: [] },
+    }).success).toBe(false)
   })
 
   it('defers operation registry checks to runtime rule loading', () => {

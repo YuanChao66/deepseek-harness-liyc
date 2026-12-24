@@ -147,6 +147,9 @@ function makeProposal(overrides: Record<string, unknown> = {}) {
     createdBy: 'agent-1',
     createdAt: AT,
     submittedAt: AT,
+    withdrawnAt: null,
+    supersededBy: null,
+    expiresAt: null,
     idempotencyKeyHash: 'a'.repeat(64),
     ...overrides,
   })

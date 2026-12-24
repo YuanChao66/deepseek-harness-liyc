@@ -287,6 +287,8 @@ export const manageActionProposalsOutputSchema = z.strictObject({
   allowedNextOperations: z.array(z.enum(PROPOSAL_OPERATION_TYPES)),
   auditRef: idSchema,
 })
+/** TOOL-007 output. */
+export type ManageActionProposalsOutput = z.infer<typeof manageActionProposalsOutputSchema>
 
 /** Narrative attachment size limit in UTF-8 bytes (16 KiB). */
 export const NARRATIVE_ATTACHMENT_MAX_BYTES = 16 * 1024
@@ -345,6 +347,8 @@ export const componentCoverageSchema = z.strictObject({
   lastSuccessAt: isoDateTimeSchema.nullable(),
   reason: z.string().min(1).nullable(),
 })
+/** Component coverage entry (§3.9). */
+export type ComponentCoverage = z.infer<typeof componentCoverageSchema>
 /** Source coverage entry (§3.9). */
 export const sourceCoverageSchema = z.strictObject({
   sourceId: idSchema,

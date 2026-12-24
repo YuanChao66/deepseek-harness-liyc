@@ -6,7 +6,9 @@
     "dataDir": "./data/risk-monitor",
     "sqlitePath": "./data/risk-monitor/risk-monitor.sqlite",
     "businessConfigPath": "./config/business-config.yaml",
-    "scheduler": { "enabled": true },
+    "scheduler": {
+      "enabled": true
+    },
     "admin": {
       "authMode": "SIGNATURE",
       "commandDir": "./data/risk-monitor/admin/commands",
@@ -32,14 +34,25 @@
   },
   "business": {
     "schemaVersion": "1.0",
+    "provenance": "TEST_FIXTURE",
     "schedule": {
       "scheduleId": "sched-5m",
       "timezone": "Asia/Shanghai",
-      "trigger": { "mode": "rrule", "rrule": "FREQ=MINUTELY;INTERVAL=5" },
+      "trigger": {
+        "mode": "rrule",
+        "rrule": "FREQ=MINUTELY;INTERVAL=5"
+      },
       "window": "5m",
       "missedWindowPolicy": "MARK_MISSED",
       "catchUpPolicy": "LATEST_ONLY",
       "enabled": true
+    },
+    "concurrency": {
+      "global": 8,
+      "collection": 3,
+      "evaluation": 2,
+      "notification": 1,
+      "report": 1
     },
     "sources": [
       {
@@ -53,16 +66,718 @@
         "maxRows": 10000,
         "maxBytes": 1048576,
         "readOnly": true,
-        "fieldWhitelist": ["transaction_id", "customer_id", "account_id", "amount", "currency", "scale", "status", "type", "created_at", "updated_at"],
-        "configSnapshotId": null
+        "fieldWhitelist": [
+          "transaction_id",
+          "customer_id",
+          "account_id",
+          "amount",
+          "currency",
+          "scale",
+          "status",
+          "type",
+          "created_at",
+          "updated_at"
+        ],
+        "configSnapshotId": null,
+        "enabled": true,
+        "mapping": {
+          "mappingId": "map-tx",
+          "version": "1",
+          "sourceId": "src-mysql-tx",
+          "eventType": "TRANSACTION",
+          "table": "transactions",
+          "primaryKey": [
+            "transaction_id"
+          ],
+          "eventTimeColumn": "created_at",
+          "eventTimeFormat": "UTC timestamp",
+          "sourceVersionColumn": "updated_at",
+          "watermark": {
+            "type": "TIMESTAMP",
+            "column": "updated_at",
+            "initialValue": "2026-01-01T00:00:00Z",
+            "overlapMs": 60000
+          },
+          "deleteSemantics": "NONE",
+          "statusMapping": [
+            {
+              "sourceValue": "SUCCESS",
+              "normalizedValue": "SUCCESS"
+            },
+            {
+              "sourceValue": "FAILED",
+              "normalizedValue": "FAILED"
+            }
+          ],
+          "fieldMappings": [
+            {
+              "sourceColumn": "transaction_id",
+              "targetField": "transactionId",
+              "type": "string",
+              "transform": "none",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "customer_id",
+              "targetField": "customerId",
+              "type": "string",
+              "transform": "tokenize",
+              "required": true,
+              "piiClass": "CUSTOMER_ID"
+            },
+            {
+              "sourceColumn": "account_id",
+              "targetField": "accountId",
+              "type": "string",
+              "transform": "tokenize",
+              "required": true,
+              "piiClass": "CUSTOMER_ID"
+            },
+            {
+              "sourceColumn": "amount",
+              "targetField": "amount",
+              "type": "decimal",
+              "transform": "toDecimalString",
+              "required": true,
+              "piiClass": "NONE",
+              "precision": 18,
+              "scale": 2
+            },
+            {
+              "sourceColumn": "currency",
+              "targetField": "currency",
+              "type": "string",
+              "transform": "none",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "scale",
+              "targetField": "scale",
+              "type": "int",
+              "transform": "none",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "status",
+              "targetField": "transactionStatus",
+              "type": "string",
+              "transform": "statusMapping",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "type",
+              "targetField": "transactionType",
+              "type": "string",
+              "transform": "none",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "created_at",
+              "targetField": "transactionTime",
+              "type": "datetime",
+              "transform": "toUtcIso",
+              "required": true,
+              "piiClass": "NONE"
+            }
+          ],
+          "piiFields": [
+            {
+              "field": "customerId",
+              "class": "CUSTOMER_ID",
+              "tokenize": true,
+              "retention": "180d"
+            },
+            {
+              "field": "accountId",
+              "class": "CUSTOMER_ID",
+              "tokenize": true,
+              "retention": "180d"
+            }
+          ],
+          "schemaDrift": {
+            "mode": "FAIL",
+            "maxUnknownColumns": 0
+          },
+          "timezone": "UTC",
+          "configSnapshotId": null
+        },
+        "sourceSchema": {
+          "table": "transactions",
+          "statusValues": [
+            "SUCCESS",
+            "FAILED"
+          ],
+          "columns": [
+            {
+              "name": "transaction_id",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "customer_id",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "account_id",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "amount",
+              "type": "decimal",
+              "nullable": false,
+              "precision": 18,
+              "scale": 2
+            },
+            {
+              "name": "currency",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "scale",
+              "type": "int",
+              "nullable": false
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "type",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "created_at",
+              "type": "datetime",
+              "nullable": false
+            },
+            {
+              "name": "updated_at",
+              "type": "datetime",
+              "nullable": false
+            }
+          ]
+        }
       }
     ],
     "targets": [
       {
         "targetId": "target-app-1",
         "hostRef": "host-ref/app-1",
-        "components": ["JAVA", "TOMCAT", "REDIS", "MYSQL", "NGINX", "DOCKER", "ZOOKEEPER", "APACHE"],
-        "enabled": true
+        "components": [
+          "JAVA",
+          "TOMCAT",
+          "REDIS",
+          "MYSQL",
+          "NGINX",
+          "DOCKER",
+          "ZOOKEEPER",
+          "APACHE"
+        ],
+        "enabled": true,
+        "mapping": [
+          {
+            "mappingId": "cm-java",
+            "version": "1",
+            "component": "JAVA",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-java-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-java",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "CPU",
+                "unit": "percent",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Heap",
+                "unit": "bytes",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "OldGen",
+                "unit": "bytes",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "GC",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Thread",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "QPS",
+                "unit": "count/s",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Error",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/java",
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-tomcat",
+            "version": "1",
+            "component": "TOMCAT",
+            "targetId": "target-app-1",
+            "collectionMode": "HTTP",
+            "endpointRef": "endpoint-ref/http-app-1",
+            "credentialRef": "RISK_MONITOR_HTTP_RO",
+            "commandTemplateId": null,
+            "httpTemplateId": "tpl-tomcat-metrics",
+            "parserId": "parser-tomcat",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "Thread Pool",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Connections",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "QPS",
+                "unit": "count/s",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "ResponseTime",
+                "unit": "ms",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "5xx",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": {
+              "type": "HTTP_TEMPLATE",
+              "id": "tpl-tomcat-metrics",
+              "version": "1"
+            },
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-redis",
+            "version": "1",
+            "component": "REDIS",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-redis-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-redis",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "Memory",
+                "unit": "bytes",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "QPS",
+                "unit": "count/s",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "HitRate",
+                "unit": "ratio",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Connections",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "SlowLog",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/redis",
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-mysql",
+            "version": "1",
+            "component": "MYSQL",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-mysql-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-mysql",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "CPU",
+                "unit": "percent",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Connections",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "SlowSQL",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Lock",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "QPS",
+                "unit": "count/s",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Replication",
+                "unit": "seconds",
+                "aggregation": "MAX",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/mysql",
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-nginx",
+            "version": "1",
+            "component": "NGINX",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-nginx-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-nginx",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "QPS",
+                "unit": "count/s",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "4xx",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "5xx",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "ResponseTime",
+                "unit": "ms",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Connections",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/nginx",
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-docker",
+            "version": "1",
+            "component": "DOCKER",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-docker-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-docker",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "Container Status",
+                "unit": "state",
+                "aggregation": "MAX",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "CPU",
+                "unit": "percent",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Memory",
+                "unit": "bytes",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Restart",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/docker",
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-zookeeper",
+            "version": "1",
+            "component": "ZOOKEEPER",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-zookeeper-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-zookeeper",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "Connections",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Session",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Latency",
+                "unit": "ms",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Znode",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/zookeeper",
+            "configSnapshotId": null
+          },
+          {
+            "mappingId": "cm-apache",
+            "version": "1",
+            "component": "APACHE",
+            "targetId": "target-app-1",
+            "collectionMode": "SSH",
+            "endpointRef": "endpoint-ref/ssh-app-1",
+            "credentialRef": "RISK_MONITOR_SSH_RO",
+            "commandTemplateId": "tpl-apache-metrics",
+            "httpTemplateId": null,
+            "parserId": "parser-apache",
+            "parserVersion": "1",
+            "requiredMetrics": [
+              {
+                "metricKey": "QPS",
+                "unit": "count/s",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "Connection",
+                "unit": "count",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "ResponseTime",
+                "unit": "ms",
+                "aggregation": "AVG",
+                "window": "1m",
+                "required": true
+              },
+              {
+                "metricKey": "5xx",
+                "unit": "count",
+                "aggregation": "SUM",
+                "window": "1m",
+                "required": true
+              }
+            ],
+            "failureMapping": {
+              "connectFailed": "TASK_ERROR",
+              "timeout": "TASK_ERROR",
+              "outputLimit": "DATA_QUALITY",
+              "parseFailed": "DATA_QUALITY"
+            },
+            "sampleInterval": "60s",
+            "timeoutMs": 5000,
+            "maxBytes": 65536,
+            "sourceReference": "ssh://app-1/apache",
+            "configSnapshotId": null
+          }
+        ]
       }
     ],
     "metricProfiles": [
@@ -78,9 +793,15 @@
             "aggregation": "COUNT",
             "formulaRef": null,
             "inputRefs": [],
-            "validRange": { "min": 0 },
+            "validRange": {
+              "min": 0
+            },
             "status": "ACTIVE",
-            "baseline": { "type": "HISTORICAL_MEAN", "window": "7d", "minSamples": 10 }
+            "baseline": {
+              "type": "HISTORICAL_MEAN",
+              "window": "7d",
+              "minSamples": 10
+            }
           }
         ]
       }
@@ -97,7 +818,12 @@
             "name": "High transaction count",
             "category": "BR-001",
             "entityType": "RISK_EVENT",
-            "when": { "kind": "compare", "metric": "transaction.count", "op": "gt", "value": 1000 },
+            "when": {
+              "kind": "compare",
+              "metric": "transaction.count",
+              "op": "gt",
+              "value": 1000
+            },
             "score": 60,
             "priority": 50,
             "proposalType": "ESCALATE",
@@ -110,32 +836,93 @@
       "scoreFormulaVersion": "1",
       "multiHitBonus": 10,
       "severityBands": [
-        { "minScore": 0, "severity": "INFO" },
-        { "minScore": 20, "severity": "LOW" },
-        { "minScore": 40, "severity": "MEDIUM" },
-        { "minScore": 60, "severity": "HIGH" },
-        { "minScore": 80, "severity": "CRITICAL" }
+        {
+          "minScore": 0,
+          "severity": "INFO"
+        },
+        {
+          "minScore": 20,
+          "severity": "LOW"
+        },
+        {
+          "minScore": 40,
+          "severity": "MEDIUM"
+        },
+        {
+          "minScore": 60,
+          "severity": "HIGH"
+        },
+        {
+          "minScore": 80,
+          "severity": "CRITICAL"
+        }
       ]
     },
     "proposalCatalog": [
-      { "category": "GENERAL", "proposalTypes": ["ESCALATE", "NOTIFY", "SUPPRESS"] },
-      { "category": "ACCOUNT", "proposalTypes": ["ACCOUNT_REVIEW", "ACCOUNT_LOCK"] }
+      {
+        "category": "GENERAL",
+        "proposalTypes": [
+          "ESCALATE",
+          "NOTIFY",
+          "SUPPRESS"
+        ],
+        "allowedTargets": [
+          "SERVICE",
+          "ACCOUNT"
+        ]
+      },
+      {
+        "category": "ACCOUNT",
+        "proposalTypes": [
+          "ACCOUNT_REVIEW",
+          "ACCOUNT_LOCK"
+        ],
+        "allowedTargets": [
+          "ACCOUNT"
+        ]
+      }
     ],
+    "proposalExpiry": {
+      "submittedTtl": "7d",
+      "sweepInterval": "1m"
+    },
     "notification": {
-      "types": ["CYCLE_COMPLETED", "RISK_ALERT", "COVERAGE_ALERT", "DELIVERY_FAILURE"],
+      "types": [
+        "CYCLE_COMPLETED",
+        "RISK_ALERT",
+        "COVERAGE_ALERT",
+        "DELIVERY_FAILURE"
+      ],
       "webhook": {
         "endpointRef": "endpoint-ref/webhook",
         "credentialRef": "RISK_MONITOR_WEBHOOK",
         "enabled": true,
         "timeoutMs": 5000
       },
-      "retry": { "maxAttempts": 3, "backoffSeconds": 60 },
+      "retry": {
+        "maxAttempts": 3,
+        "backoffSeconds": 60
+      },
       "dedupeWindowSeconds": 300
     },
-    "retention": { "factsDays": 180, "evidenceDays": 365, "proposalDays": 180, "reportDays": 365, "auditDays": 730 },
+    "retention": {
+      "factsDays": 180,
+      "evidenceDays": 365,
+      "proposalDays": 180,
+      "reportDays": 365,
+      "auditDays": 730
+    },
     "pii": {
       "classes": [
-        { "piiClass": "CUSTOMER_ID", "fields": ["customerId", "accountId"], "redaction": "TOKENIZE", "retentionDays": 180 }
+        {
+          "piiClass": "CUSTOMER_ID",
+          "fields": [
+            "customerId",
+            "accountId"
+          ],
+          "redaction": "TOKENIZE",
+          "retentionDays": 180
+        }
       ]
     },
     "queries": {
@@ -144,8 +931,26 @@
           "queryTemplateId": "qtpl-tx",
           "sourceId": "src-mysql-tx",
           "template": "SELECT transaction_id, customer_id, account_id, amount, currency, scale, status, type, created_at FROM transactions WHERE created_at >= ? AND created_at < ?",
-          "fieldWhitelist": ["transaction_id", "created_at"],
+          "fieldWhitelist": [
+            "transaction_id",
+            "created_at"
+          ],
           "timeColumn": "created_at"
+        },
+        {
+          "queryTemplateId": "qtpl-app-log",
+          "sourceId": "src-mysql-app-log",
+          "template": "SELECT log_id, app_id, logged_at, level, logger, message, trace_id FROM application_logs WHERE logged_at >= ? AND logged_at < ?",
+          "fieldWhitelist": [
+            "log_id",
+            "app_id",
+            "logged_at",
+            "level",
+            "logger",
+            "message",
+            "trace_id"
+          ],
+          "timeColumn": "logged_at"
         }
       ],
       "limits": {
@@ -160,6 +965,411 @@
         "otherSyncMs": 5000,
         "asyncCreateMs": 5000
       }
-    }
+    },
+    "commandTemplates": [
+      {
+        "commandTemplateId": "tpl-java-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/java.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-redis-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/redis.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-mysql-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/mysql.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-nginx-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/nginx.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-docker-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/docker.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-zookeeper-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/zookeeper.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-apache-metrics",
+        "version": "1",
+        "command": [
+          "cat",
+          "/opt/risk-monitor/metrics/apache.json"
+        ],
+        "params": [],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 65536
+      },
+      {
+        "commandTemplateId": "tpl-app-log-query",
+        "version": "1",
+        "description": "Read the application log fixture through a fixed grep template",
+        "command": [
+          "grep",
+          "-F",
+          "-e",
+          "{keyword}",
+          "/var/log/risk-monitor/app.log"
+        ],
+        "params": [
+          {
+            "name": "keyword",
+            "type": "STRING",
+            "required": false,
+            "maxLength": 256
+          }
+        ],
+        "readOnly": true,
+        "timeoutMs": 5000,
+        "maxBytes": 262144
+      }
+    ],
+    "ssh": {
+      "endpoints": [
+        {
+          "endpointRef": "endpoint-ref/ssh-app-1",
+          "host": "127.0.0.1",
+          "port": 22,
+          "username": "risk-monitor",
+          "hostKeyFingerprints": [
+            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          ]
+        }
+      ],
+      "connectTimeoutMs": 5000,
+      "maxConcurrentConnections": 4,
+      "maxAttempts": 2,
+      "retryBackoffMs": 200
+    },
+    "httpTemplates": [
+      {
+        "httpTemplateId": "tpl-tomcat-metrics",
+        "version": "1",
+        "description": "Read Tomcat metrics fixture over HTTPS GET",
+        "method": "GET",
+        "readOnly": true,
+        "path": "/metrics/tomcat",
+        "query": [],
+        "params": [],
+        "parserId": "parser-tomcat",
+        "parserVersion": "1",
+        "timeoutMs": 5000,
+        "maxBytes": 65536,
+        "maxRequestsPerMinute": 60
+      }
+    ],
+    "http": {
+      "endpoints": [
+        {
+          "endpointRef": "endpoint-ref/http-app-1",
+          "baseUrl": "https://127.0.0.1:8443",
+          "allowedHosts": [
+            "127.0.0.1"
+          ],
+          "allowedCidrs": [
+            "127.0.0.1/32"
+          ],
+          "tls": {
+            "minVersion": "TLSv1.2"
+          },
+          "timeoutMs": 5000,
+          "maxBytes": 65536,
+          "maxRequestsPerMinute": 60
+        }
+      ],
+      "maxConcurrentRequests": 4,
+      "maxAttempts": 2,
+      "retryBackoffMs": 200
+    },
+    "logSources": [
+      {
+        "logSourceId": "src-mysql-app-log",
+        "type": "MYSQL_LOG_TABLE",
+        "applicationId": "app-payments",
+        "enabled": true,
+        "endpointRef": "endpoint-ref/mysql-prod",
+        "credentialRef": "RISK_MONITOR_MYSQL_RO",
+        "queryTemplateId": "qtpl-app-log",
+        "mappingId": "map-app-log",
+        "mapping": {
+          "mappingId": "map-app-log",
+          "version": "1",
+          "sourceId": "src-mysql-app-log",
+          "eventType": "APPLICATION_LOG",
+          "table": "application_logs",
+          "primaryKey": [
+            "log_id"
+          ],
+          "eventTimeColumn": "logged_at",
+          "eventTimeFormat": "UTC timestamp",
+          "sourceVersionColumn": null,
+          "watermark": {
+            "type": "TIMESTAMP",
+            "column": "logged_at",
+            "initialValue": "2026-01-01T00:00:00Z",
+            "overlapMs": 60000
+          },
+          "deleteSemantics": "NONE",
+          "statusMapping": [],
+          "fieldMappings": [
+            {
+              "sourceColumn": "app_id",
+              "targetField": "applicationId",
+              "type": "string",
+              "transform": "trim",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "logged_at",
+              "targetField": "timestamp",
+              "type": "datetime",
+              "transform": "toUtcIso",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "level",
+              "targetField": "level",
+              "type": "string",
+              "transform": "none",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "logger",
+              "targetField": "logger",
+              "type": "string",
+              "transform": "trim",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "message",
+              "targetField": "message",
+              "type": "string",
+              "transform": "none",
+              "required": true,
+              "piiClass": "NONE"
+            },
+            {
+              "sourceColumn": "trace_id",
+              "targetField": "traceId",
+              "type": "string",
+              "transform": "trim",
+              "required": false,
+              "piiClass": "NONE"
+            }
+          ],
+          "piiFields": [],
+          "schemaDrift": {
+            "mode": "FAIL",
+            "maxUnknownColumns": 0
+          },
+          "timezone": "UTC",
+          "configSnapshotId": null
+        },
+        "sourceSchema": {
+          "table": "application_logs",
+          "columns": [
+            {
+              "name": "log_id",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "app_id",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "logged_at",
+              "type": "datetime",
+              "nullable": false
+            },
+            {
+              "name": "level",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "logger",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "message",
+              "type": "string",
+              "nullable": false
+            },
+            {
+              "name": "trace_id",
+              "type": "string",
+              "nullable": true
+            }
+          ]
+        },
+        "timeoutMs": 5000,
+        "maxRows": 1000,
+        "maxBytes": 1048576,
+        "fieldWhitelist": [
+          "log_id",
+          "app_id",
+          "logged_at",
+          "level",
+          "logger",
+          "message",
+          "trace_id"
+        ],
+        "errorClassMapping": [
+          {
+            "errorClass": "DATABASE_TIMEOUT",
+            "level": "ERROR",
+            "messageContains": [
+              "SQLTimeoutException"
+            ]
+          },
+          {
+            "errorClass": "PAYMENT_DECLINED",
+            "loggerPrefix": "com.acme.payments",
+            "messageContains": [
+              "declined"
+            ]
+          },
+          {
+            "errorClass": "AUTH_FAILURE",
+            "level": "WARN",
+            "messageContains": [
+              "authentication failed"
+            ]
+          }
+        ],
+        "queryLimits": {
+          "maxRangeSeconds": 3600,
+          "maxLimit": 200,
+          "maxBytes": 1048576,
+          "timeoutMs": 5000
+        },
+        "retention": {
+          "logsDays": 180
+        },
+        "pii": {
+          "classes": [
+            {
+              "piiClass": "LOG_CUSTOMER_DATA",
+              "fields": [
+                "message",
+                "customerId",
+                "accountId"
+              ],
+              "redaction": "MASK",
+              "retentionDays": 180
+            }
+          ]
+        }
+      },
+      {
+        "logSourceId": "log-ssh-app-1",
+        "type": "SSH_FILE",
+        "applicationId": "app-payments",
+        "enabled": true,
+        "endpointRef": "endpoint-ref/ssh-app-1",
+        "commandTemplateId": "tpl-app-log-query",
+        "credentialRef": "RISK_MONITOR_SSH_RO",
+        "fieldWhitelist": [
+          "message"
+        ],
+        "errorClassMapping": [
+          {
+            "errorClass": "DATABASE_TIMEOUT",
+            "level": "ERROR",
+            "messageContains": [
+              "SQLTimeoutException"
+            ]
+          },
+          {
+            "errorClass": "PAYMENT_DECLINED",
+            "loggerPrefix": "com.acme.payments",
+            "messageContains": [
+              "declined"
+            ]
+          }
+        ],
+        "queryLimits": {
+          "maxRangeSeconds": 3600,
+          "maxLimit": 200,
+          "maxBytes": 262144,
+          "timeoutMs": 5000
+        },
+        "retention": {
+          "logsDays": 30
+        },
+        "pii": {
+          "classes": [
+            {
+              "piiClass": "LOG_CUSTOMER_DATA",
+              "fields": [
+                "message",
+                "customerId",
+                "accountId"
+              ],
+              "redaction": "MASK",
+              "retentionDays": 30
+            }
+          ]
+        }
+      }
+    ]
   }
 }

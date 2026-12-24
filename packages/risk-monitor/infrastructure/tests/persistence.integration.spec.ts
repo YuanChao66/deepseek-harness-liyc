@@ -283,7 +283,7 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(taskAudits.map(record => record.action)).toEqual(['task.lease_claimed', 'task.cancel_requested', 'task.cancelled'])
   })
 
-  it('creates a pre-migration backup that passes a recovery drill after a v2 migration', async () => {
+  it('creates a pre-migration backup that passes a recovery drill to the current schema', async () => {
     const dir = await tempDir()
     const sqlitePath = join(dir, 'data', 'risk-monitor.sqlite')
     const baseMigrations: readonly SchemaMigration[] = [{ version: 1, name: 'initial', ddl: SCHEMA_V1_DDL }]
@@ -293,7 +293,7 @@ describe('risk-monitor P2 persistence integration', () => {
     ]
     const initial = createAdapter(sqlitePath, () => T0, { migrations: baseMigrations })
     await initial.openAndMigrate()
-    await new PersistenceTransactionCoordinator(initial).commitRiskAggregate(makeCommit())
+    await new PersistenceTransactionCoordinator(initial).commitRiskAggregate({ ...makeCommit(), outbox: [] })
     await initial.close()
     const migrated = createAdapter(sqlitePath, () => T1, { migrations: v2Migrations })
     await migrated.openAndMigrate()
@@ -320,7 +320,7 @@ describe('risk-monitor P2 persistence integration', () => {
     const targetPath = join(dir, 'drill', 'restored.sqlite')
     const drill = await runRecoveryDrill({ backupPath, targetPath, now: () => T1 })
     expect(drill.ok).toBe(true)
-    expect(drill.schemaVersion).toBe(2)
+    expect(drill.schemaVersion).toBe(4)
     expect(drill.integrityCheck).toBe('ok')
     expect(drill.foreignKeyViolations).toBe(0)
     expect(drill.tableCounts.risk_event).toBe(1)
@@ -332,7 +332,7 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(drill.targetPath).toBe(targetPath)
   })
 
-  it('migrates a real v1 database to v2 with a backup and active append-only guards', async () => {
+  it('migrates a real v1 database to the current schema with a backup and active append-only guards', async () => {
     const dir = await tempDir()
     const sqlitePath = join(dir, 'data', 'risk-monitor.sqlite')
     mkdirSync(dirname(sqlitePath), { recursive: true })
@@ -361,7 +361,7 @@ describe('risk-monitor P2 persistence integration', () => {
     }
     const currentDb = new DatabaseSync(sqlitePath)
     try {
-      expect(currentDb.prepare('SELECT version FROM schema_migration ORDER BY version').all()).toEqual([{ version: 1 }, { version: 2 }])
+      expect(currentDb.prepare('SELECT version FROM schema_migration ORDER BY version').all()).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
       expect(currentDb.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_audit_log_no_update', 'trg_audit_log_no_delete', 'trg_evidence_no_update', 'trg_evidence_delete_requires_audit') ORDER BY name").all())
         .toEqual([
           { name: 'trg_audit_log_no_delete' },
@@ -382,7 +382,7 @@ describe('risk-monitor P2 persistence integration', () => {
     await adapter.openAndMigrate()
     await new PersistenceTransactionCoordinator(adapter).commitRiskAggregate(makeCommit())
     const json = await adapter.exportData({ format: 'json', generatedAt: T0 })
-    expect(json).toMatchObject({ schemaVersion: 2, generatedAt: T0, format: 'json' })
+    expect(json).toMatchObject({ schemaVersion: 4, generatedAt: T0, format: 'json' })
     expect(json.hash).toMatch(/^[0-9a-f]{64}$/u)
     const parsed = JSON.parse(json.content) as {
       schemaVersion: number
@@ -390,7 +390,7 @@ describe('risk-monitor P2 persistence integration', () => {
       hash: string
       tables: Record<string, Array<Record<string, unknown>>>
     }
-    expect(parsed.schemaVersion).toBe(2)
+    expect(parsed.schemaVersion).toBe(4)
     expect(parsed.generatedAt).toBe(T0)
     expect(parsed.hash).toBe(json.hash)
     expect(parsed.tables.risk_event).toHaveLength(1)
@@ -401,11 +401,12 @@ describe('risk-monitor P2 persistence integration', () => {
     expect(parsed.tables.attack_event_link).toHaveLength(1)
     expect(parsed.tables.outbox).toHaveLength(1)
     expect(parsed.tables.audit_log).toHaveLength(1)
+    expect(parsed.tables.risk_event_history).toHaveLength(0)
     const jsonl = await adapter.exportData({ format: 'jsonl', generatedAt: T0 })
     expect(jsonl.hash).toBe(json.hash)
     expect(jsonl.content.endsWith('\n')).toBe(true)
     const rows = jsonl.content.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
-    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 2, generatedAt: T0, hash: json.hash })
+    expect(rows[0]).toMatchObject({ type: 'meta', schemaVersion: 4, generatedAt: T0, hash: json.hash })
     const dataRows = rows.slice(1)
     expect(dataRows.some(row => row.type === 'row' && row.table === 'risk_event')).toBe(true)
     expect(dataRows.filter(row => row.type === 'row' && row.table === 'risk_event')).toHaveLength(1)

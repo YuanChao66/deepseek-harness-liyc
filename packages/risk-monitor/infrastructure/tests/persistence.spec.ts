@@ -331,6 +331,19 @@ describe('outbox and inbox idempotency', () => {
     expect((await adapter.retryOutbox('outbox-2')).status).toBe('PROCESSING')
     expect((await adapter.claimOutbox('missing', T0)).kind).toBe('NOT_FOUND')
     expect(await adapter.getOutbox('missing')).toBeNull()
+    await adapter.enqueueOutbox(makeOutbox({
+      outboxId: 'outbox-context',
+      configSnapshotId: 'config-1',
+      sourceVersions: { configSnapshotVersion: '1', businessConfigHash: HASH_A },
+    }))
+    expect(await adapter.getOutbox('outbox-context')).toMatchObject({
+      outboxId: 'outbox-context',
+      configSnapshotId: 'config-1',
+      sourceVersions: { configSnapshotVersion: '1', businessConfigHash: HASH_A },
+    })
+    const plain = await adapter.getOutbox('outbox-1')
+    expect(plain?.configSnapshotId).toBeUndefined()
+    expect(plain?.sourceVersions).toBeUndefined()
   })
 
   it('deduplicates inbox messages by id and source key, and rejects conflicting payloads', async () => {

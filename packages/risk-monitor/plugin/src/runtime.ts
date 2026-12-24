@@ -1,19 +1,33 @@
 /** Runtime wiring of the Host plugin around explicit lifecycle ports. */
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { errorMessage } from '@deepseek-ai/dsh-error'
+import { errorMessage, HarnessError } from '@deepseek-ai/dsh-error'
 import type { ConfigSnapshot, DshRuntimeConfig } from '@deepseek-ai/dsh-risk-monitor-contracts'
 import {
   AdminCommandService,
+  ApplicationLogQueryService,
+  AttackEventService,
+  CollectApplicationLogsUseCase,
   ConfigService,
   CredentialAdapter,
   InMemoryConfigSnapshotContentPort,
   RetentionService,
   InMemoryConfigStore,
+  InspectionCycleCatchUpService,
+  InspectionScheduler,
   LifecycleOrchestrator,
   PersistenceTransactionCoordinator,
+  ProposalService,
+  ProposalExpiryScheduler,
+  QueryApplicationLogsUseCase,
+  RiskQueryService,
+  QueryTaskStatusService,
+  QueryTaskStatusUseCase,
   RiskMonitorConfigError,
+  RiskLifecycleService,
   ToolService,
+  type AdminProposalReviewHandler,
+  type AdminRiskLifecycleHandler,
   type AdminWatcherPort,
   type AuditPort,
   type BusinessConfigPort,
@@ -26,12 +40,15 @@ import {
   type LifecycleState,
   type LifecycleStep,
   type LoggerPort,
+  type MySqlSourceClientFactory,
   type PersistencePort,
   type PiiVaultPort,
   type RetentionPort,
   type ReadinessPort,
   type RuntimeConfigPort,
   type SchedulerPort,
+  type SchedulerTimers,
+  type SshSourceClientFactory,
   type StoragePort,
   type ToolRegistrarPort,
   type ToolUseCasePort,
@@ -42,11 +59,13 @@ import {
   DeterministicSchedulerAdapter,
   DirectoryLockAdapter,
   EvidenceArchiveAdapter,
+  MySql2SourceClientFactory,
   PiiVaultAdapter,
   SqliteAuditAdapter,
   SqlitePersistenceAdapter,
   RandomIdGeneratorAdapter,
   RuntimeConfigAdapter,
+  Ssh2SourceClientFactory,
   StructuredJsonlLoggerAdapter,
   SystemClockAdapter,
   UnavailableToolUseCaseAdapter,
@@ -74,6 +93,8 @@ export interface RiskMonitorRuntimeOverrides {
   readonly persistence?: PersistencePort
   /** Deterministic scheduler adapter. */
   readonly scheduler?: SchedulerPort
+  /** Timer implementation injected into the default inspection scheduler. */
+  readonly schedulerTimers?: SchedulerTimers
   /** Administrator watcher adapter. */
   readonly admin?: AdminWatcherPort
   /** Tool registrar; defaults to ctx.tools through ToolRegistrar. */
@@ -102,6 +123,10 @@ export interface RiskMonitorRuntimeOverrides {
   readonly adminIdentity?: AdminIdentityPort
   /** Administrator command polling cadence override in milliseconds; defaults to ADMIN_POLL_INTERVAL_MS. */
   readonly adminPollIntervalMs?: number
+  /** MySQL source client factory override for application log collection and query. */
+  readonly mysqlClientFactory?: MySqlSourceClientFactory
+  /** SSH source client factory override for application log queries. */
+  readonly sshClientFactory?: SshSourceClientFactory
 }
 
 /** Runtime construction options. */
@@ -120,7 +145,7 @@ export class RiskMonitorRuntime {
   readonly orchestrator: LifecycleOrchestrator
   /** Configuration service owning snapshots, reload, rollback, and work bindings. */
   readonly configService: ConfigService
-  /** Administrator command handler for CONFIG_RELOAD and CONFIG_ROLLBACK. */
+  /** Administrator command handler for configuration, catch-up, risk-lifecycle, and proposal-review operations. */
   readonly adminCommands: AdminCommandService
   /** Credential adapter used for reference validation, resolution, and rotation audit. */
   readonly credentialAdapter: CredentialAdapter
@@ -128,6 +153,12 @@ export class RiskMonitorRuntime {
   readonly vault: PiiVaultPort | null
   /** Retention enforcement port for Evidence archive/deletion and PII token purge. */
   readonly retention: RetentionPort | null
+  /** Deterministic scheduler driving inspection-cycle creation. */
+  readonly scheduler: SchedulerPort
+  /** Application-layer handler for explicit CYCLE_CATCHUP requests, when wired. */
+  readonly cycleCatchUp: InspectionCycleCatchUpService | null
+  /** Default inspection scheduler when the runtime was not given a scheduler override. */
+  readonly inspectionScheduler: InspectionScheduler | null
   private readonly persistenceHandle: { current: PersistencePort | null }
   private readonly credentialUpdateDisposer: (() => void) | null
   private credentialUpdatesDisposed = false
@@ -142,6 +173,11 @@ export class RiskMonitorRuntime {
    * @param adminCommands - administrator command handler bound to the runtime.
    * @param credentialAdapter - credential adapter bound to the runtime.
    * @param credentialUpdateDisposer - disposer for the reference-updated subscription.
+   * @param vault - PII vault used for redaction and retention purge.
+   * @param retention - retention enforcement port.
+   * @param scheduler - scheduler port used by the lifecycle orchestrator.
+   * @param cycleCatchUp - catch-up service used by the administrator handler.
+   * @param inspectionScheduler - default scheduler instance, or null when overridden.
    */
   constructor(
     readiness: ReadinessPort,
@@ -154,6 +190,9 @@ export class RiskMonitorRuntime {
     credentialUpdateDisposer: (() => void) | null = null,
     vault: PiiVaultPort | null = null,
     retention: RetentionPort | null = null,
+    scheduler: SchedulerPort = new DeterministicSchedulerAdapter(),
+    cycleCatchUp: InspectionCycleCatchUpService | null = null,
+    inspectionScheduler: InspectionScheduler | null = null,
   ) {
     this.readiness = readiness
     this.toolService = toolService
@@ -165,6 +204,9 @@ export class RiskMonitorRuntime {
     this.credentialUpdateDisposer = credentialUpdateDisposer
     this.vault = vault
     this.retention = retention
+    this.scheduler = scheduler
+    this.cycleCatchUp = cycleCatchUp
+    this.inspectionScheduler = inspectionScheduler
   }
 
   /** Current lifecycle state. */
@@ -245,6 +287,7 @@ export function createRiskMonitorRuntime(
   const idGenerator: IdGeneratorPort = overrides.idGenerator ?? new RandomIdGeneratorAdapter()
   let configService: ConfigService | null = null
   const persistenceHandle: { current: PersistencePort | null } = { current: overrides.persistence ?? null }
+  const queryTaskStatus = new QueryTaskStatusService({ getStore: () => persistenceHandle.current })
   const vault: PiiVaultPort = overrides.vault ?? new PiiVaultAdapter({
     dataDir: () => requireConfig().dataDir,
     config: () => configService?.getActiveBusinessConfig() ?? null,
@@ -263,7 +306,6 @@ export function createRiskMonitorRuntime(
     persistence: () => persistenceHandle.current,
     logger,
   })
-  const useCases: ToolUseCasePort = overrides.toolUseCases ?? new UnavailableToolUseCaseAdapter()
   const defaultCredentialResolver = createCredentialProviderResolver(ctx)
   const credentialProviderOverride = overrides.credentialProvider
   const credentialAdapter = new CredentialAdapter({
@@ -274,17 +316,6 @@ export function createRiskMonitorRuntime(
     logger,
     configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
   })
-  const toolService = new ToolService({
-    readiness,
-    useCases,
-    audit,
-    clock,
-    idGenerator,
-    logger,
-    configSnapshotIdProvider: () => configService?.getActiveSnapshotId() ?? null,
-    redactor: vault,
-  })
-
   const configPort: RuntimeConfigPort = {
     async resolve(raw: unknown): Promise<DshRuntimeConfig> {
       const adapter = overrides.config ?? new RuntimeConfigAdapter()
@@ -337,6 +368,9 @@ export function createRiskMonitorRuntime(
     getInspectionCycleByIdempotencyKey: hash => resolveStore().getInspectionCycleByIdempotencyKey(hash),
     createInspectionCycleIfAbsent: cycle => resolveStore().createInspectionCycleIfAbsent(cycle),
     listAdminCommands: () => resolveStore().listAdminCommands(),
+    getInspectionCycle: cycleId => resolveStore().getInspectionCycle(cycleId),
+    listInspectionCyclesBySchedule: scheduleId => resolveStore().listInspectionCyclesBySchedule(scheduleId),
+    updateInspectionCycle: cycle => resolveStore().updateInspectionCycle(cycle),
   }
   const memoryContent = new InMemoryConfigSnapshotContentPort()
   let fileContent: FileConfigSnapshotContentAdapter | null = null
@@ -379,6 +413,129 @@ export function createRiskMonitorRuntime(
   const businessConfigPort: BusinessConfigPort = {
     loadAndValidate: () => service.loadAndValidate(),
   }
+  const mysqlClientFactory: MySqlSourceClientFactory = overrides.mysqlClientFactory
+    ?? new MySql2SourceClientFactory({ resolveProfile: () => undefined })
+  const sshClientFactory: SshSourceClientFactory = overrides.sshClientFactory ?? new Ssh2SourceClientFactory()
+  const collectLogsUseCase = new CollectApplicationLogsUseCase({
+    getPersistence: () => persistenceHandle.current,
+    loadConfig: () => businessConfigPort.loadAndValidate(),
+    getConfigSnapshotId: () => configService.getActiveSnapshotId() ?? null,
+    clock,
+    idGenerator,
+    fallback: new UnavailableToolUseCaseAdapter(),
+  })
+  const queryLogsUseCase = new QueryApplicationLogsUseCase({
+    getService: () => {
+      const persistence = persistenceHandle.current
+      if (persistence === null) return null
+      return new ApplicationLogQueryService({
+        persistence,
+        businessConfig: businessConfigPort,
+        credentials: credentialAdapter,
+        mysqlClientFactory,
+        sshClientFactory,
+        clock,
+        idGenerator,
+        logger,
+      })
+    },
+    fallback: collectLogsUseCase,
+  })
+  const useCases: ToolUseCasePort = overrides.toolUseCases
+    ?? new QueryTaskStatusUseCase(queryTaskStatus, {
+      async execute(context) {
+        if (context.toolName !== 'query_risks') return queryLogsUseCase.execute(context)
+        const persistence = persistenceHandle.current
+        if (persistence === null) {
+          throw new HarnessError('Risk-monitor persistence is not open for risk queries', 'PERSISTENCE_ERROR')
+        }
+        const service = new RiskQueryService({
+          persistence,
+          businessConfig: businessConfigPort,
+          clock,
+          idGenerator,
+          logger,
+        })
+        const output = await service.query(context.input, {
+          sessionId: context.sessionId,
+          requestId: context.requestId,
+          traceId: context.requestId,
+        })
+        return { output: { ...output } }
+      },
+    })
+  const toolService = new ToolService({
+    readiness,
+    useCases,
+    audit,
+    clock,
+    idGenerator,
+    logger,
+    configSnapshotIdProvider: () => configService.getActiveSnapshotId() ?? null,
+    redactor: vault,
+  })
+  const cycleCatchUp = new InspectionCycleCatchUpService({
+    configService: service,
+    store: dynamicStore,
+    clock,
+    idGenerator,
+  })
+  let adminRiskServices: {
+    persistence: PersistencePort
+    lifecycle: RiskLifecycleService
+    proposals: ProposalService
+  } | null = null
+  const resolveAdminRiskServices = () => {
+    const persistence = persistenceHandle.current
+    if (persistence === null) {
+      throw new HarnessError('Risk-monitor persistence is not open for administrator risk commands', 'PERSISTENCE_ERROR')
+    }
+    if (adminRiskServices?.persistence !== persistence) {
+      const transactions = new PersistenceTransactionCoordinator(persistence)
+      const proposals = new ProposalService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        config: service,
+        logger,
+      })
+      const attackEvents = new AttackEventService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        logger,
+      })
+      const lifecycle = new RiskLifecycleService({
+        persistence: transactions,
+        clock,
+        idGenerator,
+        audit,
+        config: service,
+        proposals,
+        attackEvents,
+        logger,
+      })
+      adminRiskServices = { persistence, lifecycle, proposals }
+    }
+    return adminRiskServices
+  }
+  const riskLifecycleHandler: AdminRiskLifecycleHandler = {
+    closeRiskCycle: input => resolveAdminRiskServices().lifecycle.closeRiskCycle(input),
+    reopenRiskCycle: input => resolveAdminRiskServices().lifecycle.reopenRiskCycle(input),
+    observeRiskEvent: input => resolveAdminRiskServices().lifecycle.observeRiskEvent(input),
+    resolveUnknown: input => resolveAdminRiskServices().lifecycle.resolveUnknown(input),
+  }
+  const proposalReviewHandler: AdminProposalReviewHandler = {
+    recordReview: (input, actor) => resolveAdminRiskServices().proposals.recordReview(input, actor),
+  }
+  const proposalExpiry = new ProposalExpiryScheduler({
+    configService: service,
+    proposals: () => resolveAdminRiskServices().proposals,
+    logger,
+    ...(overrides.schedulerTimers === undefined ? {} : { timers: overrides.schedulerTimers }),
+  })
   const adminCommands = new AdminCommandService({
     configService: service,
     store: dynamicStore,
@@ -388,6 +545,9 @@ export function createRiskMonitorRuntime(
     logger,
     runtimeConfig: () => resolvedConfig,
     persistence: () => persistenceHandle.current,
+    cycleCatchUp,
+    riskLifecycle: riskLifecycleHandler,
+    proposalReviews: proposalReviewHandler,
   })
   const retention: RetentionPort = overrides.retention ?? new RetentionService({
     persistence: {
@@ -448,13 +608,38 @@ export function createRiskMonitorRuntime(
     },
   }
 
-  const baseScheduler: SchedulerPort = overrides.scheduler ?? new DeterministicSchedulerAdapter()
+  let defaultScheduler: InspectionScheduler | null = null
+  if (overrides.scheduler === undefined) {
+    const timers = overrides.schedulerTimers
+    defaultScheduler = new InspectionScheduler({
+      configService: service,
+      store: dynamicStore,
+      clock,
+      idGenerator,
+      logger,
+      ...(timers === undefined ? {} : { timers }),
+    })
+  }
+  const baseScheduler: SchedulerPort = overrides.scheduler ?? defaultScheduler ?? new DeterministicSchedulerAdapter()
   const schedulerEnabled = (): boolean => resolvedConfig?.scheduler.enabled !== false
   const scheduler: SchedulerPort = {
-    start: () => schedulerEnabled() ? baseScheduler.start() : Promise.resolve(),
-    stopAcceptingSchedules: () => schedulerEnabled() ? baseScheduler.stopAcceptingSchedules() : Promise.resolve(),
-    stopClaimingTasks: () => schedulerEnabled() ? baseScheduler.stopClaimingTasks() : Promise.resolve(),
-    drainInFlightOrReleaseLeases: () => schedulerEnabled() ? baseScheduler.drainInFlightOrReleaseLeases() : Promise.resolve(),
+    async start() {
+      if (!schedulerEnabled()) return
+      await baseScheduler.start()
+      await proposalExpiry.start()
+    },
+    stopAcceptingSchedules() {
+      void proposalExpiry.stop()
+      return schedulerEnabled() ? baseScheduler.stopAcceptingSchedules() : Promise.resolve()
+    },
+    stopClaimingTasks() {
+      return schedulerEnabled() ? baseScheduler.stopClaimingTasks() : Promise.resolve()
+    },
+    drainInFlightOrReleaseLeases() {
+      const expiryStop = proposalExpiry.stop()
+      const baseStop = schedulerEnabled() ? baseScheduler.drainInFlightOrReleaseLeases() : Promise.resolve()
+      return Promise.all([expiryStop, baseStop]).then(() => undefined)
+    },
   }
   const admin: AdminWatcherPort = overrides.admin ?? new AdminCommandAdapter({
     adminCommands,
@@ -511,6 +696,9 @@ export function createRiskMonitorRuntime(
     disposeCredentialUpdates,
     vault,
     retention,
+    scheduler,
+    cycleCatchUp,
+    defaultScheduler,
   )
 }
 

@@ -136,10 +136,12 @@ export class ToolService {
         objectRefs: [],
       })
       const first = inputIssues[0]
+      const overLogRange = toolName === 'query_application_logs'
+        && inputIssues.some(issue => issue.path === 'range' && issue.message.includes('must not exceed 24 hours'))
       this.deps.logger.warn('risk-monitor tool invocation rejected', { ...baseLog, auditId, resultStatus: 'REJECTED', reason: 'VALIDATION_ERROR' })
       return this.failedEnvelope({
         toolName, requestId, auditId, at,
-        code: 'VALIDATION_ERROR',
+        code: overLogRange ? 'LIMIT_EXCEEDED' : 'VALIDATION_ERROR',
         message: first === undefined ? 'Invalid tool input' : `${first.path}: ${first.message}`,
         field: first === undefined ? null : first.path.length === 0 ? null : first.path,
         details: { issues: inputIssues },

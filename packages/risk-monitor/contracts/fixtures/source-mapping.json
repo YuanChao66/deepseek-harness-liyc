@@ -11,6 +11,7 @@
     "table": "transactions",
     "primaryKey": ["transaction_id"],
     "eventTimeColumn": "created_at",
+    "eventTimeFormat": "UTC timestamp",
     "sourceVersionColumn": "updated_at",
     "watermark": {
       "type": "TIMESTAMP",
@@ -27,7 +28,7 @@
       { "sourceColumn": "transaction_id", "targetField": "transactionId", "type": "string", "transform": "none", "required": true, "piiClass": "NONE" },
       { "sourceColumn": "customer_id", "targetField": "customerId", "type": "string", "transform": "tokenize", "required": true, "piiClass": "CUSTOMER_ID" },
       { "sourceColumn": "account_id", "targetField": "accountId", "type": "string", "transform": "tokenize", "required": true, "piiClass": "CUSTOMER_ID" },
-      { "sourceColumn": "amount", "targetField": "amount", "type": "decimal", "transform": "toDecimalString", "required": true, "piiClass": "NONE" },
+      { "sourceColumn": "amount", "targetField": "amount", "type": "decimal", "transform": "toDecimalString", "required": true, "piiClass": "NONE", "precision": 18, "scale": 2 },
       { "sourceColumn": "currency", "targetField": "currency", "type": "string", "transform": "none", "required": true, "piiClass": "NONE" },
       { "sourceColumn": "scale", "targetField": "scale", "type": "int", "transform": "none", "required": true, "piiClass": "NONE" },
       { "sourceColumn": "status", "targetField": "transactionStatus", "type": "string", "transform": "statusMapping", "required": true, "piiClass": "NONE" },

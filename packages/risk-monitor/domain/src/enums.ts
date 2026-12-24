@@ -146,6 +146,23 @@ export const PROPOSAL_TYPES_BY_CATEGORY: Readonly<Record<ProposalCategory, reado
   INVESTIGATION: ['SECURITY_INVESTIGATION'],
   GENERAL: ['SUPPRESS', 'ESCALATE', 'NOTIFY'],
 }
+/** Owning category for every closed proposal type. */
+export const PROPOSAL_CATEGORY_BY_TYPE: Readonly<Record<ProposalType, ProposalCategory>> = {
+  LOGIN_ANOMALY_ALERT: 'ACCOUNT',
+  ACCOUNT_REVIEW: 'ACCOUNT',
+  ACCOUNT_LOCK: 'ACCOUNT',
+  DEVICE_RESTRICT: 'ACCOUNT',
+  MFA_ENHANCE: 'ACCOUNT',
+  IP_BLOCK: 'NETWORK',
+  RATE_LIMIT: 'API',
+  API_PAUSE: 'API',
+  AUTH_ENHANCE: 'API',
+  SUBJECT_RESTRICT: 'API',
+  SECURITY_INVESTIGATION: 'INVESTIGATION',
+  SUPPRESS: 'GENERAL',
+  ESCALATE: 'GENERAL',
+  NOTIFY: 'GENERAL',
+}
 
 /** Agent-callable proposal operations. */
 export const PROPOSAL_OPERATION_TYPES = ['CREATE_DRAFT', 'SUBMIT', 'WITHDRAW', 'APPEND_VERSION'] as const

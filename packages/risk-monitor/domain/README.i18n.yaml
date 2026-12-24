@@ -20,15 +20,21 @@
 /deepseek-ai-dsh-risk-monitor-domain/use-this-package/state-machines:
   en: 458c8414c220e32a
   zh: 9941b26c3e0d9d04
+/deepseek-ai-dsh-risk-monitor-domain/use-this-package/attack-events:
+  en: 500feb34b4c3e8c6
+  zh: e25fd12cb5b6e0e6
+/deepseek-ai-dsh-risk-monitor-domain/use-this-package/proposals:
+  en: 8cfb972c41a41a80
+  zh: 3c529aa261e18e5e
 /deepseek-ai-dsh-risk-monitor-domain/use-this-package/rule-evaluation:
   en: 7115eb8e9b4abd48
   zh: 4cb7417e81e875d3
 /deepseek-ai-dsh-risk-monitor-domain/use-this-package/scoring-and-recovery:
-  en: 95f527c3c949f313
-  zh: 272aeba8cd2f918e
+  en: b8d0f0fc604be27d
+  zh: cd16bccd1b9b5d9d
 /deepseek-ai-dsh-risk-monitor-domain/understand-the-implementation:
-  en: 76b8a5e3ee534e95
-  zh: 543741881711d3af
+  en: 8e9014d5b70141b9
+  zh: b2ece498adfd6b7b
 /deepseek-ai-dsh-risk-monitor-domain/further-exploration:
   en: 54f9e65241fe79a5
   zh: 19616f5c6b9a49f8

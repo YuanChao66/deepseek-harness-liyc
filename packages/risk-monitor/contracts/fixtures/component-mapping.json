@@ -17,13 +17,13 @@
         { "metricKey": "QPS", "unit": "count/s", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "Error", "unit": "count", "aggregation": "SUM", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/java", "configSnapshotId": null
     },
     {
       "mappingId": "cm-tomcat", "version": "1", "component": "TOMCAT", "targetId": "target-app-1",
-      "collectionMode": "HTTP", "endpointRef": "https://app-1:8443/metrics", "credentialRef": "RISK_MONITOR_HTTP_RO",
+      "collectionMode": "HTTP", "endpointRef": "endpoint-ref/http-app-1", "credentialRef": "RISK_MONITOR_HTTP_RO",
       "commandTemplateId": null, "httpTemplateId": "tpl-tomcat-metrics",
       "parserId": "parser-tomcat", "parserVersion": "1",
       "requiredMetrics": [
@@ -33,9 +33,9 @@
         { "metricKey": "ResponseTime", "unit": "ms", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "5xx", "unit": "count", "aggregation": "SUM", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
-      "sourceReference": "https://app-1:8443/metrics", "configSnapshotId": null
+      "sourceReference": { "type": "HTTP_TEMPLATE", "id": "tpl-tomcat-metrics", "version": "1" }, "configSnapshotId": null
     },
     {
       "mappingId": "cm-redis", "version": "1", "component": "REDIS", "targetId": "target-app-1",
@@ -49,7 +49,7 @@
         { "metricKey": "Connections", "unit": "count", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "SlowLog", "unit": "count", "aggregation": "SUM", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/redis", "configSnapshotId": null
     },
@@ -66,7 +66,7 @@
         { "metricKey": "QPS", "unit": "count/s", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "Replication", "unit": "seconds", "aggregation": "MAX", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/mysql", "configSnapshotId": null
     },
@@ -82,7 +82,7 @@
         { "metricKey": "ResponseTime", "unit": "ms", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "Connections", "unit": "count", "aggregation": "AVG", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/nginx", "configSnapshotId": null
     },
@@ -97,7 +97,7 @@
         { "metricKey": "Memory", "unit": "bytes", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "Restart", "unit": "count", "aggregation": "SUM", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/docker", "configSnapshotId": null
     },
@@ -112,7 +112,7 @@
         { "metricKey": "Latency", "unit": "ms", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "Znode", "unit": "count", "aggregation": "AVG", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/zookeeper", "configSnapshotId": null
     },
@@ -127,7 +127,7 @@
         { "metricKey": "ResponseTime", "unit": "ms", "aggregation": "AVG", "window": "1m", "required": true },
         { "metricKey": "5xx", "unit": "count", "aggregation": "SUM", "window": "1m", "required": true }
       ],
-      "failureMapping": { "TIMEOUT": "QUERY_TIMEOUT" },
+      "failureMapping": { "connectFailed": "TASK_ERROR", "timeout": "TASK_ERROR", "outputLimit": "DATA_QUALITY", "parseFailed": "DATA_QUALITY" },
       "sampleInterval": "60s", "timeoutMs": 5000, "maxBytes": 65536,
       "sourceReference": "ssh://app-1/apache", "configSnapshotId": null
     }
