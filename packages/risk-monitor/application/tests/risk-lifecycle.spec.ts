@@ -226,6 +226,33 @@ describe('RiskLifecycleService evaluation', () => {
     expect(hit.evidence).not.toBeNull()
   })
 
+  it('does not recover an UNKNOWN cycle on NO_HIT with non-NORMAL data quality when the streak already met the threshold', async () => {
+    for (const initialStatus of ['NORMAL', 'PENDING'] as const) {
+      const { service } = await setup()
+      const created = await service.applyEvaluation(evaluation())
+      if (created.riskEvent === null || created.riskCycle === null) throw new Error('expected aggregate')
+      await service.closeRiskCycle({ riskCycleId: created.riskCycle.riskCycleId, operator: 'admin', reason: 'close' })
+      const observed = await service.observeRiskEvent({ riskEventId: created.riskEvent.riskEventId, initialStatus, operator: 'admin', reason: 'observe' })
+      await service.applyEvaluation(evaluation({ evaluationStatus: 'NO_HIT', score: 0, severity: 'INFO', matchedRules: [] }))
+      const capped = await service.applyEvaluation(evaluation({ evaluationStatus: 'NO_HIT', score: 0, severity: 'INFO', matchedRules: [] }))
+      expect(capped.riskCycle).toMatchObject({ status: initialStatus, consecutiveNoHitWindows: 2 })
+      await service.markUnknown({ riskCycleId: observed.riskCycle.riskCycleId, operator: 'admin', reason: 'quality drop' })
+      const stale = await service.applyEvaluation(evaluation({
+        evaluationStatus: 'NO_HIT',
+        dataQuality: { status: 'STALE', missingFields: [], reasons: ['stale'], sampledAt: '2026-01-01T00:00:00.000Z' },
+        score: 0,
+        severity: 'INFO',
+        matchedRules: [],
+      }))
+      expect(stale.riskCycle).toMatchObject({ status: 'UNKNOWN', consecutiveNoHitWindows: 2 })
+      expect(stale.transition).toBeNull()
+      expect(stale.history).toBeNull()
+      const recovered = await service.applyEvaluation(evaluation({ evaluationStatus: 'NO_HIT', score: 0, severity: 'INFO', matchedRules: [] }))
+      expect(recovered.riskCycle).toMatchObject({ status: 'RECOVERED', closureSource: 'AUTO_RECOVERY' })
+      expect(recovered.transition).toMatchObject({ fromStatus: 'UNKNOWN', toStatus: 'RECOVERED', trigger: 'DATA_QUALITY_RECOVERED_RECOVERED' })
+    }
+  })
+
   it('does not count NO_HIT windows with non-NORMAL data quality', async () => {
     const { service } = await setup()
     await service.applyEvaluation(evaluation())

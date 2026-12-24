@@ -168,9 +168,10 @@ export interface RecoveryStreakResult {
  * Update the consecutive NO_HIT window count (01 FR-RISK-006): only a NO_HIT
  * window with NORMAL data quality increments the streak; a HIT resets it;
  * INSUFFICIENT_DATA or non-NORMAL quality leaves it unchanged. Recovery is
- * reached when the streak reaches requiredNoHitWindows.
+ * satisfied only when the current window is a qualifying NO_HIT window and
+ * the streak reaches requiredNoHitWindows.
  * @param input - current streak and window evaluation.
- * @returns updated streak and whether recovery is satisfied.
+ * @returns updated streak and whether this evaluation satisfies recovery.
  */
 export function updateRecoveryStreak(input: RecoveryStreakInput): RecoveryStreakResult {
   if (!Number.isInteger(input.requiredNoHitWindows) || input.requiredNoHitWindows < 1) {
@@ -180,11 +181,12 @@ export function updateRecoveryStreak(input: RecoveryStreakInput): RecoveryStreak
     throw /* plain-error: contract guard on caller-supplied recovery streak; persisted streaks are validated before use. */ new RangeError('consecutiveNoHitWindows must be a non-negative integer')
   }
   const required = input.requiredNoHitWindows
+  const qualifying = input.evaluationStatus === 'NO_HIT' && input.dataQualityStatus === 'NORMAL'
   let next = input.consecutiveNoHitWindows
-  if (input.evaluationStatus === 'NO_HIT' && input.dataQualityStatus === 'NORMAL') {
+  if (qualifying) {
     next += 1
   } else if (input.evaluationStatus === 'HIT') {
     next = 0
   }
-  return { consecutiveNoHitWindows: next, recovered: next >= required }
+  return { consecutiveNoHitWindows: next, recovered: qualifying && next >= required }
 }

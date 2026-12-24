@@ -134,4 +134,19 @@ describe('recovery streak', () => {
       dataQualityStatus: 'NORMAL',
     })).toEqual({ consecutiveNoHitWindows: 1, recovered: false })
   })
+
+  it('does not report recovery when a retained streak meets the threshold on a non-qualifying window', () => {
+    expect(updateRecoveryStreak({
+      consecutiveNoHitWindows: 2,
+      requiredNoHitWindows: 2,
+      evaluationStatus: 'NO_HIT',
+      dataQualityStatus: 'STALE',
+    })).toEqual({ consecutiveNoHitWindows: 2, recovered: false })
+    expect(updateRecoveryStreak({
+      consecutiveNoHitWindows: 2,
+      requiredNoHitWindows: 2,
+      evaluationStatus: 'INSUFFICIENT_DATA',
+      dataQualityStatus: 'NORMAL',
+    })).toEqual({ consecutiveNoHitWindows: 2, recovered: false })
+  })
 })
